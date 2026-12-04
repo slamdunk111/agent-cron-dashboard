@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// NOTE: the json backend's per-record unit only accepts path-safe keys
+// (^[a-zA-Z0-9_-]+$), so the seed stores path-safe keys; the snapshot projects
+// identifiers from the row values, never from the storage key.
 /**
  * P7b E2E seed: opens the six workbench storage domains against the isolated
  * host storage root and plants one row per domain, so the real host E2E has
@@ -92,9 +95,9 @@ if (service === undefined) {
   process.exit(1)
 }
 const domains = service.domains
-await domains.workbench_snapshot_pr.table('snapshots').put('github/slamdunk111/agent-cron-dashboard/1', pr)
-await domains.workbench_snapshot_issue.table('snapshots').put('gitcode/slamdunk111/agent-cron-dashboard/7', issue)
-await domains.workbench_fleet_jobs.table('jobs').put('hermes-nas/cron-1', job)
+await domains.workbench_snapshot_pr.table('snapshots').put('github-slamdunk111-agent-cron-dashboard-1', pr)
+await domains.workbench_snapshot_issue.table('snapshots').put('gitcode-slamdunk111-agent-cron-dashboard-7', issue)
+await domains.workbench_fleet_jobs.table('jobs').put('hermes-nas-cron-1', job)
 await domains.workbench_fleet_health.table('health').put('hermes-nas', health)
 await domains.workbench_fleet_errors.table('records').put(RECORD_ID, record)
 await domains.workbench_events.table('events').put(eventKey(NOW, SUBJECT, event.kind, 1), event)

@@ -356,6 +356,8 @@ def gate_g1(log: Path) -> int:
     append(log, f"probe home-isolation ok=yes home={home} at={now()}")
     if seed_rows(home, log) != 0:
         append(log, "probe snapshot rows=seed-failed at=" + now())
+        newer = owner_storage_probe(stamp)
+        append(log, f"probe owner-storage untouched={'yes' if newer == 0 else 'no'} newer={newer} at={now()}")
         append(log, "EXIT rc=1")
         judge("G1", log)
         return 1
