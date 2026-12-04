@@ -86,7 +86,7 @@ await ctx.plugin(storageJson, { root: storageRoot })
 await ctx.plugin(storageDomain, { backend: 'json' })
 await wait(() => ctx.get('storageDomain'))
 
-index.apply(ctx, {})
+index.apply(ctx, { withFleet: true })
 const service = await wait(() => {
   const candidate = index.getWorkbenchService()
   return candidate !== undefined && Object.keys(candidate.domains ?? {}).length >= 6 ? candidate : undefined
