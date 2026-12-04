@@ -330,7 +330,7 @@ def token_cookie_and_probe(log: Path, url: str) -> dict:
         len(parsed.get("ledger", [])), len(parsed.get("fleet", {}).get("jobs", [])),
         len(parsed.get("fleet", {}).get("health", [])), len(parsed.get("events", [])),
         len(parsed.get("missing", [])), now()))
-    return {"base": base, "cookie": cookie, "html": page_html, "snapshot": parsed, "status": snapshot.status}
+    return {"base": base, "html": page_html, "snapshot": parsed, "status": snapshot.status}
 
 
 def nodeshot(log: Path, url: str, root: Path, plan: str, out_dir: Path, index: int) -> int:
