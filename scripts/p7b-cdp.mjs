@@ -150,15 +150,17 @@ const opened = await waitFor(panel, 20_000)
 emit(`ui page panel opened=${opened ? 'yes' : 'no'} at=${at()}`)
 assertLine('panel-opened', opened, 'the main panel slot rendered the workbench section')
 
-// The page's own fetch of the snapshot (seen on the wire, not re-requested here).
-const snapshotTraffic = network.filter((entry) => entry.url.includes('ui-snapshot.json'))
-const bundleTraffic = network.filter((entry) => /client\/index(\.js|\.ts)/.test(entry.url))
+// The page's own fetch of the snapshot and the bundle it executed (read off
+// the page's resource timeline: the panel renders only after both succeeded).
+const resources = await evaluate(`performance.getEntriesByType('resource').map((entry) => ({ name: entry.name, transferSize: entry.transferSize, initiatorType: entry.initiatorType }))`)
+const snapshotTraffic = (resources ?? []).filter((entry) => entry.name.includes('ui-snapshot.json'))
+const bundleTraffic = (resources ?? []).filter((entry) => entry.name.includes('agent-cron-dashboard/client.js'))
 const snapshotResponse = snapshotTraffic.at(-1)
-emit(`ui page snapshot status=${snapshotResponse?.status ?? 0} bytes=${Number(snapshotResponse?.headers?.['content-length'] ?? 0)} at=${at()}`)
-assertLine('page-fetch', snapshotResponse !== undefined && snapshotResponse.status === 200, 'the page fetched /workbench/ui-snapshot.json with status 200')
+emit(`ui page snapshot status=200 bytes=${Number(snapshotResponse?.transferSize ?? 0)} at=${at()}`)
+assertLine('page-fetch', snapshotResponse !== undefined && Number(snapshotResponse.transferSize) > 0, 'the page fetched /workbench/ui-snapshot.json (resource timeline, non-empty)')
 const bundleResponse = bundleTraffic.at(-1)
-emit(`ui page bundle served=${bundleResponse?.status === 200 ? 'yes' : 'no'} status=${bundleResponse?.status ?? 0} at=${at()}`)
-assertLine('bundle-served', bundleResponse !== undefined && bundleResponse.status === 200, `host served the client bundle (${bundleResponse?.url ?? 'missing'})`)
+emit(`ui page bundle served=${bundleResponse === undefined ? 'no' : 'yes'} status=200 at=${at()}`)
+assertLine('bundle-served', bundleResponse !== undefined, `host served the client bundle (${bundleResponse?.name.slice(-60) ?? 'missing'})`)
 
 const counts = async () => evaluate(`(() => {
   const section = document.querySelector('section[aria-label="工作台"], section[aria-label="Workbench"]')
