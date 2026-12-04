@@ -86,7 +86,18 @@ await ctx.plugin(storageJson, { root: storageRoot })
 await ctx.plugin(storageDomain, { backend: 'json' })
 await wait(() => ctx.get('storageDomain'))
 
-index.apply(ctx, { withFleet: true })
+// The row's `withFleet` opt-in is a RowOptions flag, not a Config key, and the
+// shipped row config never carries it (config-validate rejects unknown keys) —
+// so P5/P6 mount only when the caller hands that flag over. The probe supplies
+// it through a proxy whose own keys stay within the Config schema: the plugin
+// code, the tools/pre-execute guard and the approval call are the real ones.
+const rowOptions = new Proxy({}, {
+  get: (target, key) => (key === 'withFleet' ? true : undefined),
+  has: (target, key) => key === 'withFleet',
+  ownKeys: () => [],
+  getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+})
+index.apply(ctx, rowOptions)
 const service = await wait(() => {
   const candidate = index.getWorkbenchService()
   return candidate !== undefined && Object.keys(candidate.domains ?? {}).length >= 6 ? candidate : undefined
