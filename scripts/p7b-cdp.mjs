@@ -73,6 +73,7 @@ await new Promise((done) => (socket.onopen = done))
 let call = 0
 const pending = new Map()
 const network = []
+const consoleLines = []
 socket.onmessage = (event) => {
   const msg = JSON.parse(event.data)
   if (msg.id !== undefined && pending.has(msg.id)) {
@@ -80,6 +81,8 @@ socket.onmessage = (event) => {
     pending.delete(msg.id)
   }
   if (msg.method === 'Network.responseReceived') network.push(msg.params.response)
+  if (msg.method === 'Runtime.consoleAPICalled') consoleLines.push(msg.params.args.map((a) => String(a.value ?? a.description ?? '')).join(' ').slice(0, 160))
+  if (msg.method === 'Runtime.exceptionThrown') consoleLines.push('exception ' + String(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text).slice(0, 160))
 }
 const send = (method, params = {}, sessionId) => new Promise((done) => {
   const id = ++call
@@ -184,6 +187,9 @@ const text = () => evaluate(`(() => {
 const bodyBg = () => evaluate(`getComputedStyle(document.body).backgroundColor`)
 
 const plan = args.plan ?? 'render'
+emit(`ui page requests=${network.filter((entry) => entry.url.startsWith(args.url.split('/?')[0])).map((entry) => entry.url.replace(args.url.split('/?')[0], '') + ':' + String(entry.status)).slice(0, 30).join('|')} at=${at()}`)
+for (const line of consoleLines.slice(0, 8)) emit(`ui page console=${line}`)
+
 if (plan === 'render') {
   assertLine('community-rows', (rendered?.rows ?? 0) > 0, `community tables rendered ${String(rendered?.rows ?? 0)} rows`)
   assertLine('header-refreshed', (rendered?.html ?? '').includes('最近刷新') || (rendered?.html ?? '').includes('Last refresh'), 'header shows the last refresh instant')

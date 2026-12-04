@@ -297,8 +297,19 @@ def token_cookie_and_probe(log: Path, url: str) -> dict:
     page_html = page.read()
     append(log, f"probe page html status={page.status} bytes={len(page_html)} at={now()}")
 
+    deadline = time.time() + 20
+    last_error = None
+    while time.time() < deadline:
+        try:
+            snapshot = opener.open(urllib.request.Request(base + "/workbench/ui-snapshot.json", method="GET"), timeout=10)
+            break
+        except urllib.error.HTTPError as error:
+            last_error = error
+            time.sleep(0.5)
+    if last_error is not None and 'snapshot' not in locals():
+        raise last_error
     try:
-        snapshot = opener.open(urllib.request.Request(base + "/workbench/ui-snapshot.json", method="GET"), timeout=30)
+        snapshot
         body = snapshot.read()
     except urllib.error.HTTPError as error:
         body = error.read()
