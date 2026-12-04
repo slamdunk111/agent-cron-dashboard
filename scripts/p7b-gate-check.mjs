@@ -51,6 +51,63 @@ function judgeG4(lines) {
   note(lines.some((line) => line.startsWith('EXIT rc=')), 'closing EXIT rc= line')
 }
 
+/** G1: the real host end to end — boot, token exchange, the page's own fetch, the render. */
+function judgeG1(lines) {
+  note(lines.length > 0, 'log not empty')
+  note(lines.some((line) => line.startsWith('run head=') && /dirty=0/.test(line)), 'run head=… dirty=0 line present')
+  note(/status=303|status=200/.test(find(lines, 'probe token exchange ')), 'launch token exchanged for the session cookie')
+  const route = find(lines, 'probe route http ')
+  note(field(route, 'status') === '200', 'probe route http status=200')
+  note(field(route, 'route') === 'resource', 'the snapshot answered from the registered route (not the fallback)')
+  note(lines.some((line) => line.startsWith('probe host booted port=')), 'the real host booted on an OS-assigned port')
+  note(lines.some((line) => line.startsWith('ui env chrome=') && /chrome=\d+\.\d+/.test(line)), 'ui env chrome=<measured version>')
+  for (const name of ['sidebar-glyph', 'panel-opened', 'page-fetch', 'bundle-served']) {
+    const row = lines.find((line) => line.startsWith(`ui dom assert=${name} `))
+    note(row !== undefined && field(row, 'verdict') === 'PASS', `ui dom assert=${name} verdict=PASS`)
+  }
+  const snapshot = find(lines, 'ui page snapshot ')
+  note(field(snapshot, 'status') === '200', 'the page fetched the snapshot with status 200')
+  note(field(find(lines, 'ui page panel '), 'opened') === 'yes', 'ui page panel opened=yes')
+  note(field(find(lines, 'probe owner-storage untouched='), 'untouched') === 'yes', 'owner ~/.dsh/storages untouched=yes')
+  note(lines.some((line) => line.startsWith('EXIT rc=')), 'closing EXIT rc= line')
+}
+
+/** G3: the six verification screenshots, each with its DOM assertion. */
+const SHOTS = ['p7b-community-light', 'p7b-fleet-ledger-light', 'p7b-drawer-light', 'p7b-fleet-dark', 'p7b-empty-light', 'p7b-narrow-768']
+
+function judgeG3(lines) {
+  note(lines.length > 0, 'log not empty')
+  note(lines.some((line) => line.startsWith('run head=') && /dirty=0/.test(line)), 'run head=… dirty=0 line present')
+  note(lines.some((line) => line.startsWith('ui env chrome=') && /chrome=\d+\.\d+/.test(line)), 'ui env chrome=<measured version>')
+  for (const name of SHOTS) {
+    const shot = lines.find((line) => line.startsWith(`ui screenshot name=${name} `))
+    note(shot !== undefined && Number(field(shot, 'bytes')) > 0, `ui screenshot ${name} written (bytes>0)`)
+  }
+  const asserts = lines.filter((line) => line.startsWith('ui dom assert='))
+  note(asserts.length >= 10, `ui dom asserts present (${asserts.length})`)
+  note(asserts.every((line) => field(line, 'verdict') === 'PASS'), 'every dom assertion PASS')
+  const required = ['community-table', 'ledger-rows', 'ledger-unresolved', 'drawer-dialog', 'drawer-fields', 'resolve-visible',
+    'dark-mode', 'dark-rendered', 'empty-community', 'empty-health', 'empty-jobs', 'empty-ledger', 'narrow-768']
+  for (const name of required) {
+    const row = asserts.find((line) => line.startsWith(`ui dom assert=${name} `))
+    note(row !== undefined && field(row, 'verdict') === 'PASS', `dom assert=${name} verdict=PASS`)
+  }
+  note(lines.some((line) => line.startsWith('EXIT rc=')), 'closing EXIT rc= line')
+}
+
+/** G4B: the tool half of the resolve conjunction, through the approval seam. */
+function judgeG4B(lines) {
+  note(lines.length > 0, 'log not empty')
+  note(lines.some((line) => line.startsWith('run head=') && /dirty=0/.test(line)), 'run head=… dirty=0 line present')
+  const row = find(lines, 'tool resolve ')
+  note(field(row, 'record') !== '', 'tool resolve names the record')
+  note(['fix-applied', 'wontfix', 'reopen'].includes(field(row, 'action')), 'tool resolve names a legal action')
+  note(field(row, 'ok') === 'yes', 'tool resolve ok=yes')
+  note(field(row, 'approval') === 'allowed-once', 'tool resolve approval=allowed-once')
+  note(/at=\d{4}-\d{2}-\d{2}T/.test(row), 'tool resolve carries at=<ISO>')
+  note(lines.some((line) => line.startsWith('EXIT rc=')), 'closing EXIT rc= line')
+}
+
 /** One control log per gate plus six negative mutations; selftest passes only if all seven behave. */
 function selftest() {
   const controlG2 = [
@@ -104,6 +161,9 @@ else {
   const minTotal = Number(argOf('--min-total', '0'))
   if (gate === 'G2') judgeG2(lines, minTotal)
   else if (gate === 'G4') judgeG4(lines)
+  else if (gate === 'G1') judgeG1(lines)
+  else if (gate === 'G3') judgeG3(lines)
+  else if (gate === 'G4B') judgeG4B(lines)
   else {
     console.log(`FAIL unknown gate ${gate}`)
     process.exit(2)
