@@ -889,15 +889,38 @@ function mountP5(ctx: Context, options: RowOptions): () => void {
  * @returns the uninstaller for the effect.
  */
 function mountP6(ctx: Context, options: RowOptions): () => void {
-  const service = workbenchService
-  if (service === undefined || options.withFleet !== true || options.withErrors === false) return () => undefined
   const log = (line: string) => {
     ctx.logger?.('workbench')?.info?.(line)
     console.log(line)
   }
   const disposers: Array<(() => void)> = []
   let stopped = false
+  let mounted: WorkbenchService | undefined
   void Promise.resolve().then(async () => {
+    // The registration predicate derives from the fleet storage domains being
+    // in seat, not from the `RowOptions.withFleet` flag: the row service is
+    // published one microtask after `apply` registers this effect (cordis
+    // `Fiber#_reload` awaits `Promise.resolve()` before constructing it), so a
+    // flag read at effect time sees `undefined` even when the caller handed
+    // the flag over. Wait (bounded) for the service, then read its domains.
+    const service = await waitForRowService()
+    if (stopped) return
+    if (service === undefined) {
+      log('p6 skipped: the workbench row service never published; the error pipeline stays unmounted')
+      return
+    }
+    mounted = service
+    // The domains open as their own effect after the service publishes, so the
+    // predicate waits for the fleet tables rather than sampling once.
+    const fleetInSeat = await waitForFleetDomains(service)
+    if (!fleetInSeat) {
+      log('p6 skipped: the fleet storage domains are not in seat; the error pipeline stays unmounted')
+      return
+    }
+    if (options.withErrors === false) {
+      log('p6 skipped: withErrors=false; the error pipeline stays unmounted (named)')
+      return
+    }
     const tables = await waitForPipelineTables(service)
     if (tables === undefined) {
       log('p6 skipped: error/fingerprint/event domains did not open; the error pipeline stays unmounted')
@@ -939,8 +962,26 @@ function mountP6(ctx: Context, options: RowOptions): () => void {
   return () => {
     stopped = true
     for (const dispose of disposers.splice(0).reverse()) dispose()
-    service.errorPipeline = null
+    if (mounted !== undefined) mounted.errorPipeline = null
   }
+}
+
+/** Wait (bounded) for the row to publish its service (`mountP6` reads its domains). */
+async function waitForRowService(waitedMs = 0): Promise<WorkbenchService | undefined> {
+  const service = workbenchService
+  if (service !== undefined) return service
+  if (waitedMs >= 10_000) return undefined
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  return waitForRowService(waitedMs + 250)
+}
+
+/** Wait (bounded) for the fleet storage domains to open (`workbench_fleet_jobs`/`health` in seat). */
+async function waitForFleetDomains(service: WorkbenchService, waitedMs = 0): Promise<boolean> {
+  const domains = service.domains as Record<string, unknown>
+  if (domains.workbench_fleet_jobs !== undefined || domains.workbench_fleet_health !== undefined) return true
+  if (service.domainError !== null || waitedMs >= 10_000) return false
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  return waitForFleetDomains(service, waitedMs + 250)
 }
 
 /** Wait (bounded) for the three P6 tables to be open. */

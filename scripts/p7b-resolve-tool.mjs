@@ -92,8 +92,8 @@ await wait(() => ctx.get('storageDomain'))
 // it through a proxy whose own keys stay within the Config schema: the plugin
 // code, the tools/pre-execute guard and the approval call are the real ones.
 const rowOptions = new Proxy({}, {
-  get: (target, key) => (key === 'withFleet' ? true : undefined),
-  has: (target, key) => key === 'withFleet',
+  get: (target, key) => (key === 'withFleet' || key === 'withErrors' ? true : undefined),
+  has: (target, key) => key === 'withFleet' || key === 'withErrors',
   ownKeys: () => [],
   getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
 })
@@ -113,10 +113,13 @@ if (registered === undefined) {
 }
 
 const NOW = new Date().toISOString()
+// The state machine only lets a repair be registered from `analyzed`
+// (`open -> analyzed -> fix-applied`); the fixture therefore plants an
+// analysed record, not a fresh `open` one.
 await service.domains.workbench_fleet_errors.table('records').put(RECORD_ID, {
   recordId: RECORD_ID, signature: 'p7bapproval0001', sourceId: 'hermes-nas', jobId: 'cron-1',
-  state: 'open', severity: 'error', count: 2, firstSeen: NOW, lastSeen: NOW,
-  samples: [], analysis: { state: 'pending', rootCauseHypothesis: null, impact: null, suggestedFix: [], confidence: null, needMoreInfo: [], analyzedAt: null, model: null },
+  state: 'analyzed', severity: 'error', count: 2, firstSeen: NOW, lastSeen: NOW,
+  samples: [], analysis: { state: 'done', rootCauseHypothesis: 'p7b e2e fixture', impact: 'none', suggestedFix: [], confidence: 0.5, needMoreInfo: [], analyzedAt: NOW, model: 'fixture' },
   resolution: [], verifiedAt: null,
 })
 
