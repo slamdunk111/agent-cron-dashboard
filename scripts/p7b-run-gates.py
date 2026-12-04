@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -229,6 +230,8 @@ def e2e_root(log: Path) -> tuple[Path, str]:
 def prepare_home(root: Path, name: str) -> Path:
     """Assemble an isolated HOME whose profile repeats the dev profile's link form."""
     home = root / name
+    if home.exists():
+        shutil.rmtree(home)
     profile = home / ".dsh" / "profiles" / "workbench"
     modules = profile / "node_modules"
     modules.mkdir(parents=True, exist_ok=True)

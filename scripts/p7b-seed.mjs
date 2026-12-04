@@ -45,7 +45,7 @@ const issue = {
 }
 const job = {
   sourceId: 'hermes-nas', jobId: 'cron-1', name: 'nightly-sync', schedule: '0 2 * * *', script: null,
-  lastRunAt: NOW, lastStatus: 'success', greenStreak: 5, collectedAt: NOW,
+  lastRunAt: null, lastStatus: null, greenStreak: 0, collectedAt: NOW,
 }
 const health = {
   sourceId: 'hermes-nas', state: 'up', latencyMs: 42, checkedAt: NOW, message: null, consecutiveFailures: 0,
@@ -91,7 +91,8 @@ const service = await wait(() => {
   return candidate !== undefined && Object.keys(candidate.domains ?? {}).length >= 6 ? candidate : undefined
 }, 160)
 if (service === undefined) {
-  console.error('seed: the workbench domains never opened')
+  const late = index.getWorkbenchService()
+  console.error('seed: the workbench domains never opened', late?.domainError ?? '-', Object.keys(late?.domains ?? {}).join(','))
   process.exit(1)
 }
 const domains = service.domains
