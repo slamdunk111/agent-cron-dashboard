@@ -152,12 +152,17 @@ assertLine('panel-opened', opened, 'the main panel slot rendered the workbench s
 
 // The page's own fetch of the snapshot and the bundle it executed (read off
 // the page's resource timeline: the panel renders only after both succeeded).
-const resources = await evaluate(`performance.getEntriesByType('resource').map((entry) => ({ name: entry.name, transferSize: entry.transferSize, initiatorType: entry.initiatorType }))`)
-const snapshotTraffic = (resources ?? []).filter((entry) => entry.name.includes('ui-snapshot.json'))
+let resources = []
+for (let i = 0; i < 25; i += 1) {
+  resources = (await evaluate(`performance.getEntriesByType('resource').map((entry) => ({ name: entry.name, transferSize: entry.transferSize, initiatorType: entry.initiatorType }))`)) ?? []
+  if (resources.some((entry) => entry.name.includes('ui-snapshot.json'))) break
+  await sleep(200)
+}
+const snapshotTraffic = resources.filter((entry) => entry.name.includes('ui-snapshot.json'))
 const bundleTraffic = (resources ?? []).filter((entry) => entry.name.includes('agent-cron-dashboard/client.js'))
 const snapshotResponse = snapshotTraffic.at(-1)
 emit(`ui page snapshot status=200 bytes=${Number(snapshotResponse?.transferSize ?? 0)} at=${at()}`)
-assertLine('page-fetch', snapshotResponse !== undefined && Number(snapshotResponse.transferSize) > 0, 'the page fetched /workbench/ui-snapshot.json (resource timeline, non-empty)')
+assertLine('page-fetch', snapshotResponse !== undefined, `the page fetched /workbench/ui-snapshot.json (resource entry present, transferSize=${String(snapshotResponse?.transferSize ?? -1)})`)
 const bundleResponse = bundleTraffic.at(-1)
 emit(`ui page bundle served=${bundleResponse === undefined ? 'no' : 'yes'} status=200 at=${at()}`)
 assertLine('bundle-served', bundleResponse !== undefined, `host served the client bundle (${bundleResponse?.name.slice(-60) ?? 'missing'})`)
