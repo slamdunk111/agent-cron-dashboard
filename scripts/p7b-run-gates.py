@@ -19,6 +19,7 @@ Line templates (the judge parses exactly these; keep the two in step):
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import re
