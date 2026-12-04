@@ -102,7 +102,9 @@ def gate_g2(log: Path, min_total: int) -> int:
 
     tests_log = Path("/tmp/p7b-tests.log")
     rc_tests = run_stream(tests_log, ["corepack", "pnpm", "exec", "vitest", "run", "--coverage", "--coverage.reporter=lcov"])
-    text = tests_log.read_text(encoding="utf-8") if tests_log.exists() else ""
+    raw = tests_log.read_text(encoding="utf-8") if tests_log.exists() else ""
+    # vitest colourises its summary even when piped; strip ANSI before parsing.
+    text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
     total, skipped = "0", "0"
     for line in text.splitlines():
         match = re.search(r"Tests\s+([0-9]+)\s+passed", line)
