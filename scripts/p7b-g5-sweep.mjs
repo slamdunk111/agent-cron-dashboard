@@ -34,6 +34,8 @@ const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 const occurrences = (text, token) => text.split(token).length - 1
 const lineHits = (text) => text.split('\n').filter((line) => RETIRED.some((token) => line.includes(token))).length
 const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null)
+/** Line count as `wc -l` reads it: newline-terminated lines, not split segments. */
+const newlineLines = (text) => text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
 
 const head = git('rev-parse', 'HEAD')
 const branch = git('rev-parse', '--abbrev-ref', 'HEAD')
@@ -55,7 +57,7 @@ const sweepOf = (label, path, text) => {
         label,
         path,
         present: 'yes',
-        lines: String(text.split('\n').length),
+        lines: String(newlineLines(text)),
         hits: String(lineHits(text)),
         first: String(occurrences(text, RETIRED[0])),
         second: String(occurrences(text, RETIRED[1])),
