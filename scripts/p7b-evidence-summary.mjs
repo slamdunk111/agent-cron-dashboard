@@ -68,7 +68,17 @@ const document = {
   verdict: failures.length === 0 ? 'PASS' : 'FAIL',
   failures,
 }
-writeFileSync(existsSync(handoff) ? resolve(handoff, 'p7b-evidence.json') : resolve(fallback, 'p7b-evidence.json'), `${JSON.stringify(document, null, 2)}\n`)
+const target = (() => {
+  const preferred = resolve(handoff, 'p7b-evidence.json')
+  try {
+    writeFileSync(preferred, 'probe')
+    return preferred
+  } catch {
+    // A sandbox that refuses the handoff write keeps the evidence repo-local.
+    return resolve(fallback, 'p7b-evidence.json')
+  }
+})()
+writeFileSync(target, `${JSON.stringify(document, null, 2)}\n`)
 for (const [key, value] of Object.entries(facts)) console.log(`${key}=${value}`)
 console.log(`EVIDENCE ${document.verdict}${document.verdict === 'PASS' ? '' : ` (${document.failures.join(', ')})`}`)
 process.exit(document.verdict === 'PASS' ? 0 : 1)
