@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { SNAPSHOT_MAX_BYTES, SNAPSHOT_PATH, mountP7, snapshotOf } from '../packages/agent-cron-dashboard/src/ui/p7-routes.ts'
 
 /** The Host route contract `dsh-host-webserver` publishes for a resource route. */
@@ -142,4 +142,50 @@ describe('the resource refuses an oversized body', () => {
     expect(body.bytes).toBeGreaterThan(SNAPSHOT_MAX_BYTES)
     dispose()
   })
+})
+
+/** Storage domains are single-open per facility: this test composes its own host. */
+const contexts: { storageDomain?: { closeAll(): Promise<void> } }[] = []
+afterAll(async () => {
+  for (const ctx of contexts) await ctx.storageDomain?.closeAll?.().catch(() => undefined)
+})
+
+describe('the real apply owns the p7 effect (R8-002 wiring case)', () => {
+  it('registers the workbench:p7 effect and unmounts the route on teardown', async () => {
+    const { Context } = await import('@deepseek-ai/cordis')
+    const { Storage } = await import('@deepseek-ai/dsh-storage')
+    const StorageJson = await import('@deepseek-ai/dsh-storage-json')
+    const StorageDomain = await import('@deepseek-ai/dsh-storage-domain')
+    const { mkdtempSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const root = mkdtempSync(join(tmpdir(), 'workbench-p7-effect-'))
+    const ctx = new Context()
+    await ctx.plugin(Storage)
+    await ctx.plugin(StorageJson, { root })
+    await ctx.plugin(StorageDomain, { backend: 'json' })
+    contexts.push(ctx as never)
+    const routes: Array<{ path: string }> = []
+    let disposed = 0
+    ctx.reflect.provide('webServer', {
+      port: 0,
+      host: '127.0.0.1',
+      register(route: { path: string }) {
+        routes.push(route)
+        return () => {
+          disposed += 1
+          routes.splice(routes.indexOf(route), 1)
+        }
+      },
+    })
+    const { apply } = await import('../packages/agent-cron-dashboard/src/index.ts')
+    apply(ctx, {})
+    await vi.waitFor(() => expect(routes).toHaveLength(1), { timeout: 20_000, interval: 100 })
+    expect(routes[0]!.path).toBe(SNAPSHOT_PATH)
+    expect(ctx.fiber.getEffects().map((effect) => effect.label)).toContain('workbench:p7')
+    await ctx.fiber.dispose()
+    // Before the fix the effect only flipped a flag: the route stayed registered.
+    expect(disposed).toBe(1)
+    expect(routes).toHaveLength(0)
+  }, 30_000)
 })

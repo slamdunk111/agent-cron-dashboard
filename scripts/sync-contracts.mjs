@@ -52,11 +52,75 @@ COPIES.push({
   raw: true,
 })
 
+// P7b (D7): two generated copies the client half needs. Both carry zero
+// imports, so the browser bundle never reaches above the package.
+COPIES.push(
+  {
+    from: 'contracts/events.ts',
+    to: 'packages/agent-cron-dashboard/src/generated/change-levels.ts',
+    banner: `/**
+ * Generated copy of the \`CHANGE_LEVELS\` literal table (P7b D7).
+ *
+ * GENERATED COPY: the source of truth is \`contracts/events.ts\` in the release
+ * repository; \`pnpm sync:contracts\` extracts the table so the page half needs
+ * no import. Do not edit.
+ */
+`,
+    transform(source) {
+      const start = source.indexOf('export const CHANGE_LEVELS')
+      const end = source.indexOf('})\n', start)
+      if (start < 0 || end < 0) throw new Error('contracts/events.ts: CHANGE_LEVELS block not found')
+      const block = source.slice(start, end + 2).replace(/: Readonly<Record<ChangeKind, ChangeLevel>>/, '')
+      return `${block.slice(0, -1)} as const)\n`
+    },
+  },
+  {
+    from: 'contracts/records.ts',
+    to: 'packages/agent-cron-dashboard/src/generated/records-types.ts',
+    banner: `/**
+ * Generated copy of the record contracts (P7b D7).
+ *
+ * GENERATED COPY: the source of truth is \`contracts/records.ts\` in the release
+ * repository. \`pnpm sync:contracts\` strips the two imports and inlines the
+ * referenced types, so this copy has zero imports. Do not edit.
+ */
+`,
+    transform(source) {
+      const inlined = `/** Inlined stand-in of \`contracts/events.ts\` \`ChangeEvent\` (D7: no imports). */
+export type ChangeEvent = {
+  readonly at: string
+  readonly kind: string
+  readonly level: 'high' | 'medium'
+  readonly summary: string
+  readonly subject: {
+    readonly scope: 'community' | 'fleet'
+    readonly key: string
+    readonly label: string
+    readonly sourceId?: string
+  }
+  readonly evidence: readonly { readonly field: string; readonly before: unknown; readonly after: unknown }[]
+}
+
+/** Inlined stand-in of \`contracts/fleet-source.ts\` \`FleetRunStatus\` (D7: no imports). */
+export type FleetRunStatus = 'ok' | 'failed' | 'timeout' | 'running'
+
+`
+      return inlined + source.split('\n').filter((line) => !line.startsWith('import ')).join('\n')
+    },
+  },
+)
+
 let stale = 0
 for (const copy of COPIES) {
   const source = readFileSync(resolve(root, copy.from), 'utf8')
-  // JSON copies are byte-identical (no header to strip); TS copies drop the source header.
-  const body = copy.raw === true ? source : source.replace(/^\/\*\*[\s\S]*?\*\/\s*/, '')
+  // JSON copies are byte-identical (no header to strip); generated copies run
+  // their own transform; the rest drop the source header.
+  const body =
+    copy.transform !== undefined
+      ? copy.transform(source)
+      : copy.raw === true
+        ? source
+        : source.replace(/^\/\*\*[\s\S]*?\*\/\s*/, '')
   const expected = copy.raw === true ? body : `${copy.banner}${body}`
   const target = resolve(root, copy.to)
   const current = existsSync(target) ? readFileSync(target, 'utf8') : ''

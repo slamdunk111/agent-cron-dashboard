@@ -35,7 +35,6 @@ import { ErrorAnalyzer, type AnalysisChunk, type AnalysisPort, type AnalysisRequ
 import { ErrorResolver } from './fleet/resolver.ts'
 import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } from './fleet/tools-errors.ts'
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
-import { mountP7 as mountP7Direct } from './ui/p7-routes.ts'
 
 
 /** ISO 8601 timestamp string; stored verbatim, validated on read. */
@@ -558,6 +557,9 @@ export function apply(ctx: Context, raw: Config = {}): void {
   // profile without `webServer` simply gets no route (named in the log).
   ctx.effect(() => {
     let stopped = false
+    // The route disposer is kept here: an effect teardown that only set a flag
+    // left the registered route alive (R8-001 002 wiring case).
+    let disposeRoute: (() => void) | undefined
     // The row publishes its service asynchronously; wait for the provider the
     // route reads, then mount the route (a mount without a provider would
     // answer an empty snapshot forever).
@@ -583,7 +585,7 @@ export function apply(ctx: Context, raw: Config = {}): void {
       if (stopped) return
       // Hand the provider over explicitly: a plain row context has no
       // `workbenchUiSnapshot` service key for `ctx.set`.
-      mountP7Direct(ctx, uiSnapshotProvider)
+      disposeRoute = mountP7(ctx, uiSnapshotProvider)
     }).catch((error: unknown) => {
       const message = `workbench p7: the snapshot route did not mount (${String(error)})`
       ctx.logger?.('workbench')?.warn?.(message)
@@ -591,6 +593,8 @@ export function apply(ctx: Context, raw: Config = {}): void {
     })
     return () => {
       stopped = true
+      disposeRoute?.()
+      disposeRoute = undefined
     }
   }, 'workbench:p7')
 }

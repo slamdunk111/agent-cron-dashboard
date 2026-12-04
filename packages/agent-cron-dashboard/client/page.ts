@@ -1,0 +1,352 @@
+/**
+ * The workbench page component and its pure tree builder (P7b).
+ *
+ * `buildPage` is a pure function of (snapshot, view state, dictionary) so every
+ * layout branch — empty state, truncated segment, missing domain, open drawer,
+ * copy outcome — is unit-testable without React. `createPage` is the thin
+ * component: it owns the 30s fetch loop and hands the view state to the builder.
+ */
+import {
+  PAGE_CAPS,
+  PAGE_EVENT_LIMIT,
+  filterEvents,
+  filterIssue,
+  filterPr,
+  lastEventOf,
+  recordOf,
+  resolveCallText,
+  segmentTruncated,
+  timelineOf,
+  type Filters,
+  type UiSnapshot,
+} from '../src/ui/data.ts'
+import { analysisKey, badgeTone, formatTime, platformLabel, repoLabel, stateKey, streakLabel, summarizeList } from '../src/ui/formats.ts'
+
+/** The dictionary lookup the page uses (missing key falls back to English, then the key). */
+export type Tr = (key: string) => string
+/** `React.createElement` by another name. */
+type H = (tag: string, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
+/** The client-side view state the user drives. */
+export interface ViewState {
+  tab: 'community' | 'fleet'
+  platform: string
+  prState: string
+  issueState: string
+  level: string
+  note: string
+  recordId: string | null
+  copied: 'ok' | 'fail' | null
+}
+/** One page render input. */
+export interface PageInput {
+  snapshot: UiSnapshot | null
+  status: 'loading' | 'ok' | 'error'
+  message: string | null
+  view: ViewState
+}
+/** Callbacks the builder hangs on controls. */
+export interface Actions {
+  selectTab(tab: 'community' | 'fleet'): void
+  setFilter(field: 'platform' | 'prState' | 'issueState' | 'level' | 'note', value: string): void
+  openRecord(recordId: string): void
+  closeRecord(): void
+  copyResolve(action: string): void
+}
+
+/** Fresh view state (the page always opens on the community board). */
+export function initialView(): ViewState {
+  return { tab: 'community', platform: 'all', prState: 'all', issueState: 'all', level: 'all', note: '', recordId: null, copied: null }
+}
+
+/** Theme-token styles; a missing token only degrades the look (plan §3.8). */
+const STYLES = {
+  root: { background: 'var(--dsw-alias-fill-secondary, #f7f8fa)', color: 'var(--dsw-alias-font-primary, #1b1f27)', borderRadius: 12, padding: 16, font: '13px/1.5 system-ui, sans-serif', minHeight: 0, overflow: 'auto' },
+  header: { display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 12 },
+  title: { fontSize: 20, fontWeight: 600, margin: 0 },
+  muted: { color: 'var(--dsw-alias-font-secondary, #5b6472)', fontSize: 12 },
+  warn: { color: 'var(--dsw-alias-state-warn-primary, #a15c00)', fontSize: 12 },
+  badge: { border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', borderRadius: 8, padding: '1px 6px', fontSize: 11 },
+  banner: { border: '1px solid var(--dsw-alias-state-error-primary, #c0392b)', color: 'var(--dsw-alias-state-error-primary, #c0392b)', borderRadius: 8, padding: 8, marginBottom: 12 },
+  tabs: { display: 'flex', gap: 8, marginBottom: 12 },
+  tab: { border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', background: 'transparent', borderRadius: 8, padding: '4px 12px', cursor: 'pointer' },
+  activeTab: { border: '1px solid var(--dsw-alias-state-business-primary, #247bbf)', color: 'var(--dsw-alias-state-business-primary, #247bbf)', borderRadius: 8, padding: '4px 12px', cursor: 'pointer' },
+  section: { marginBottom: 16 },
+  sectionTitle: { fontSize: 14, fontWeight: 600, margin: '0 0 8px' },
+  table: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' },
+  cell: { borderBottom: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', padding: '4px 8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' },
+  rowButton: { background: 'transparent', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' },
+  drawer: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)', display: 'flex', justifyContent: 'flex-end' },
+  panel: { width: 460, maxWidth: '100%', background: 'var(--dsw-alias-fill-primary, #fff)', padding: 16, overflow: 'auto' },
+  field: { display: 'flex', gap: 8, padding: '2px 0' },
+  fieldKey: { minWidth: 96, color: 'var(--dsw-alias-font-secondary, #5b6472)' },
+  timeline: { margin: '8px 0', paddingLeft: 12, borderLeft: '2px solid var(--dsw-alias-border-l3, #d8dbe0)' },
+  controls: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 },
+} as const
+
+/** Small text node helper (keeps the tree builder readable). */
+const txt = (h: H, tag: string, style: unknown, value: string, extra?: Record<string, unknown>): unknown => h(tag, { style, ...extra }, value)
+
+/** Tone → badge colour (badgeTone's four buckets). */
+function toneStyle(tone: string): Record<string, unknown> {
+  if (tone === 'ok') return { color: 'var(--dsw-alias-state-success-primary, #1e8e3e)' }
+  if (tone === 'bad') return { color: 'var(--dsw-alias-state-error-primary, #c0392b)' }
+  if (tone === 'warn') return { color: 'var(--dsw-alias-state-warn-primary, #a15c00)' }
+  return { color: 'var(--dsw-alias-font-secondary, #5b6472)' }
+}
+
+/** One table: a header row plus one row per cell array. */
+function tableOf(h: H, columns: readonly string[], rows: readonly unknown[][], tr: Tr): unknown {
+  void tr
+  return h('table', { style: STYLES.table },
+    h('thead', null, h('tr', null, ...columns.map((column) => h('th', { style: STYLES.cell, scope: 'col' }, column)))),
+    h('tbody', null, ...rows.map((cells) => h('tr', null, ...cells.map((cell) => h('td', { style: STYLES.cell }, cell)))))
+  )
+}
+
+/** The per-segment "truncated" mark (shown when a segment reached its cap). */
+function capMark(h: H, count: number, cap: number, tr: Tr): unknown {
+  return segmentTruncated(count, cap) ? txt(h, 'span', STYLES.badge, tr('truncated.segment')) : null
+}
+
+/** Header: title, last refresh, the truncated mark and the missing-domain list. */
+function headerOf(h: H, input: PageInput, tr: Tr): unknown {
+  const { snapshot } = input
+  return h('div', { style: STYLES.header },
+    h('h2', { style: STYLES.title }, tr('title')),
+    txt(h, 'span', STYLES.muted, `${tr('refreshed')}: ${snapshot === null ? '—' : formatTime(snapshot.at)}`),
+    snapshot !== null && snapshot.truncated ? txt(h, 'span', STYLES.badge, tr('truncated.events')) : null,
+    snapshot !== null && snapshot.missing.length > 0 ? txt(h, 'span', STYLES.warn, `${tr('missingDomains')}: ${snapshot.missing.join(', ')}`) : null,
+  )
+}
+
+/** Error banner: the snapshot fetch failed (or answered non-200). */
+function bannerOf(h: H, input: PageInput, tr: Tr): unknown {
+  return input.status === 'error' ? h('div', { style: STYLES.banner, role: 'alert' }, `${tr('error.readFailed')}: ${input.message ?? ''}`) : null
+}
+
+/** Tabs: community / fleet. */
+function tabsOf(h: H, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const tab = (id: 'community' | 'fleet'): unknown =>
+    h('button', { type: 'button', style: view.tab === id ? STYLES.activeTab : STYLES.tab, 'aria-pressed': view.tab === id, onClick: () => actions.selectTab(id) }, tr(`tab.${id}`))
+  return h('div', { style: STYLES.tabs, role: 'tablist' }, tab('community'), tab('fleet'))
+}
+
+/** One labeled filter select. */
+function filterOf(h: H, label: string, field: 'platform' | 'prState' | 'issueState' | 'level', options: readonly string[], view: ViewState, tr: Tr, actions: Actions): unknown {
+  const value = view[field]
+  return h('label', { style: STYLES.muted }, `${label}:`,
+    h('select', { value, onChange: (event: { target: { value: string } }) => actions.setFilter(field, event.target.value) },
+      ...options.map((option) => h('option', { value: option }, option === 'all' ? tr('filters.all') : tr(`state.${option}`)))))
+}
+
+/** Community board: filter bar, PR table and issue table. */
+function communityOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const pr = filterPr(snapshot.community.pr, view as Filters)
+  const issue = filterIssue(snapshot.community.issue, view as Filters)
+  const prRows = pr.map((row) => {
+    const last = lastEventOf(snapshot, row.key)
+    return [
+      platformLabel(row.platform),
+      repoLabel(row.repo, row.number),
+      row.title,
+      tr(stateKey(row.state)),
+      row.draft ? tr('state.draft') : tr('state.none'),
+      row.mergeability,
+      row.reviewDecision,
+      row.checksRollup,
+      last === null ? '—' : formatTime(last.at),
+    ]
+  })
+  const issueRows = issue.map((row) => {
+    const last = lastEventOf(snapshot, row.key)
+    return [
+      platformLabel(row.platform),
+      repoLabel(row.repo, row.number),
+      row.title,
+      tr(stateKey(row.state)),
+      summarizeList(row.labels),
+      summarizeList(row.assignees),
+      String(row.comments),
+      row.lastCommentBy === null ? tr('issue.noCommenter') : `${row.lastCommentBy} ${formatTime(row.lastCommentAt)}`,
+      last === null ? '—' : formatTime(last.at),
+    ]
+  })
+  return h('div', { style: STYLES.section },
+    h('div', { style: STYLES.controls },
+      filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
+      filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions),
+      filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions)),
+    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.community')} · PR`),
+    capMark(h, snapshot.community.pr.length, PAGE_CAPS.pr, tr),
+    pr.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.community')) : tableOf(h, [tr('pr.repo'), tr('pr.title'), tr('pr.state'), tr('pr.draft'), tr('pr.mergeability'), tr('pr.reviewDecision'), tr('pr.ci'), tr('pr.lastEvent')], prRows, tr),
+    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.community')} · Issue`),
+    capMark(h, snapshot.community.issue.length, PAGE_CAPS.issue, tr),
+    issue.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.community')) : tableOf(h, [tr('issue.repo'), tr('issue.title'), tr('issue.state'), tr('issue.labels'), tr('issue.assignees'), tr('issue.comments'), tr('issue.lastComment')], issueRows, tr),
+  )
+}
+
+/** The watch form: disabled, because 0.2.2-rc.1 registers no watch tool (D4). */
+function watchOf(h: H, tr: Tr): unknown {
+  return h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('watch.title')),
+    h('form', { style: STYLES.controls },
+      h('input', { disabled: true, placeholder: tr('watch.toolAbsent'), 'aria-label': tr('watch.toolAbsent') }),
+      h('button', { type: 'button', disabled: true }, tr('watch.title')),
+      txt(h, 'span', STYLES.muted, tr('watch.toolAbsent'))))
+}
+
+/** Fleet board: source health, jobs, and the error ledger (unresolved first). */
+function fleetOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const healthRows = snapshot.fleet.health.map((row) => [
+    row.sourceId, tr(stateKey(row.state)), row.latencyMs === null ? '—' : `${String(row.latencyMs)} ms`, formatTime(row.checkedAt), String(row.consecutiveFailures),
+  ])
+  const jobRows = snapshot.fleet.jobs.map((row) => [
+    `${row.sourceId}/${row.jobId}`, row.name, row.schedule ?? '—', row.lastStatus === null ? '—' : tr(stateKey(row.lastStatus)), streakLabel(row.greenStreak), formatTime(row.lastRunAt),
+  ])
+  return h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.fleet')} · ${tr('health.state')}`),
+    capMark(h, snapshot.fleet.health.length, PAGE_CAPS.health, tr),
+    snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr),
+    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.fleet')} · ${tr('jobs.name')}`),
+    capMark(h, snapshot.fleet.jobs.length, PAGE_CAPS.jobs, tr),
+    snapshot.fleet.jobs.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.jobs')) : tableOf(h, [tr('jobs.name'), tr('jobs.schedule'), tr('jobs.lastStatus'), tr('jobs.streak'), tr('jobs.lastRunAt')], jobRows, tr),
+    h('h3', { style: STYLES.sectionTitle }, tr('ledger.record')),
+    capMark(h, snapshot.ledger.length, PAGE_CAPS.ledger, tr),
+    snapshot.ledger.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.ledger')) : ledgerList(h, snapshot, tr, actions, STYLES),
+    view.level === 'all' ? null : txt(h, 'p', STYLES.muted, tr('filters.level')),
+  )
+}
+
+/** The ledger list: one button per row, unresolved first (the snapshot already sorted). */
+function ledgerList(h: H, snapshot: UiSnapshot, tr: Tr, actions: Actions, styles: typeof STYLES): unknown {
+  const items = snapshot.ledger.map((row) => h('li', { key: row.recordId },
+    h('button', { type: 'button', style: styles.rowButton, onClick: () => actions.openRecord(row.recordId) },
+      `● ${row.recordId}`,
+      txt(h, 'span', { ...styles.muted, ...toneStyle(badgeTone(row.state)) }, ` ${tr(stateKey(row.state))} · ${String(row.count)}× · ${formatTime(row.lastSeen)}`))))
+  return h('ul', { style: { listStyle: 'none', padding: 0, margin: 0 } }, ...items)
+}
+
+/** The resolve form: three actions, a note field, and the copy outcome. */
+function resolveOf(h: H, view: ViewState, tr: Tr, actions: Actions): unknown {
+  return h('section', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('form.title')),
+    h('textarea', { value: view.note, maxLength: 200, 'aria-label': tr('form.note'), placeholder: tr('form.note'), onChange: (event: { target: { value: string } }) => actions.setFilter('note', event.target.value) }),
+    h('div', { style: STYLES.controls },
+      ...['fix-applied', 'wontfix', 'reopen'].map((action) => h('button', { type: 'button', onClick: () => actions.copyResolve(action) }, tr(`form.action.${action}`))),
+      txt(h, 'span', STYLES.muted, tr('form.hint'))),
+    view.copied === 'ok' ? txt(h, 'span', STYLES.muted, tr('form.copied')) : null,
+    view.copied === 'fail' ? txt(h, 'span', STYLES.warn, tr('form.copyFailed')) : null,
+  )
+}
+
+/** Detail drawer: six ledger fields, the record timeline, and the resolve form. */
+function drawerOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const record = recordOf(snapshot, view.recordId)
+  const timeline = timelineOf(snapshot, view.recordId ?? '')
+  const field = (key: string, value: string): unknown => h('div', { style: STYLES.field }, txt(h, 'span', STYLES.fieldKey, key), txt(h, 'span', null, value))
+  return h('div', { style: STYLES.drawer },
+    h('aside', { style: STYLES.panel, role: 'dialog', 'aria-modal': true, 'aria-label': tr('drawer.title') },
+      h('h3', { style: STYLES.sectionTitle }, tr('drawer.title')),
+      h('button', { type: 'button', onClick: () => actions.closeRecord() }, tr('close')),
+      record === null ? txt(h, 'p', STYLES.muted, tr('empty.ledger')) : h('div', null,
+        field(tr('drawer.record'), record.recordId),
+        field(tr('drawer.state'), tr(stateKey(record.state))),
+        field(tr('drawer.severity'), record.severity),
+        field(tr('drawer.count'), String(record.count)),
+        field(tr('drawer.lastSeen'), formatTime(record.lastSeen)),
+        field(tr('drawer.analysis'), tr(analysisKey(record.analysisState)))),
+      h('h4', { style: STYLES.sectionTitle }, tr('drawer.timeline')),
+      timeline.length === 0 ? txt(h, 'p', STYLES.muted, tr('drawer.noTimeline')) : h('div', { style: STYLES.timeline },
+        ...timeline.map((event) => h('div', { key: `${event.at}-${String(event.index)}` }, `${formatTime(event.at)} · ${event.kind} · ${event.summary}`))),
+      resolveOf(h, view, tr, actions),
+    ))
+}
+
+/**
+ * Build the whole page tree.
+ * @param h - `React.createElement`.
+ * @param input - snapshot, load status and view state.
+ * @param tr - dictionary lookup.
+ * @param actions - control callbacks.
+ */
+export function buildPage(h: H, input: PageInput, tr: Tr, actions: Actions): unknown {
+  const { snapshot, view } = input
+  const body = snapshot === null
+    ? txt(h, 'p', STYLES.muted, tr('loading'))
+    : view.tab === 'community' ? communityOf(h, snapshot, view, tr, actions) : fleetOf(h, snapshot, view, tr, actions)
+  return h('section', { style: STYLES.root, 'aria-label': tr('title') },
+    headerOf(h, input, tr),
+    bannerOf(h, input, tr),
+    tabsOf(h, view, tr, actions),
+    body,
+    view.recordId === null ? null : drawerOf(h, snapshot as UiSnapshot, view, tr, actions),
+    snapshot === null ? watchOf(h, tr) : null,
+  )
+}
+
+/** The runtime deps `createPage` needs (React table, fetch, dictionary lookup). */
+export interface PageDeps {
+  React: {
+    createElement: H
+    useState<T>(value: T): [T, (next: T | ((current: T) => T)) => void]
+    useEffect(run: () => () => void): void
+  }
+  fetchSnapshot(): Promise<UiSnapshot>
+  translate: Tr
+}
+
+/**
+ * The page component: 30s refresh loop in `useEffect`, view state in `useState`,
+ * and no timer in `apply` (the slot owns the component lifetime).
+ */
+export function createPage(deps: PageDeps): () => unknown {
+  const { React, fetchSnapshot, translate } = deps
+  const h = React.createElement
+  return function WorkbenchPage(): unknown {
+    const [snapshot, setSnapshot] = React.useState<UiSnapshot | null>(null)
+    const [status, setStatus] = React.useState<'loading' | 'ok' | 'error'>('loading')
+    const [message, setMessage] = React.useState<string | null>(null)
+    const [view, setView] = React.useState<ViewState>(initialView())
+    React.useEffect(() => {
+      let cancelled = false
+      const refresh = () => {
+        fetchSnapshot().then((body) => {
+          if (cancelled) return
+          setSnapshot(body)
+          setStatus('ok')
+          setMessage(null)
+        }, (error: unknown) => {
+          if (cancelled) return
+          setStatus('error')
+          setMessage(String(error))
+        })
+      }
+      refresh()
+      const timer = setInterval(refresh, 30_000)
+      return () => {
+        cancelled = true
+        clearInterval(timer)
+      }
+    })
+    const actions: Actions = {
+      selectTab: (tab) => setView((value) => ({ ...value, tab })),
+      setFilter: (field, value) => setView((current) => ({ ...current, [field]: value })),
+      openRecord: (recordId) => setView((current) => ({ ...current, recordId, copied: null })),
+      closeRecord: () => setView((current) => ({ ...current, recordId: null, copied: null })),
+      copyResolve: (action) => {
+        const text = resolveCallText(view.recordId ?? '', action, view.note)
+        const settle = (ok: boolean) => setView((current) => ({ ...current, copied: ok ? 'ok' : 'fail' }))
+        const clipboard = (globalThis as { navigator?: { clipboard?: { writeText(input: string): Promise<void> } } }).navigator?.clipboard
+        if (clipboard === undefined) {
+          settle(false)
+          return
+        }
+        clipboard.writeText(text).then(() => settle(true), () => settle(false))
+      },
+    }
+    return buildPage(h, { snapshot, status, message, view }, translate, actions)
+  }
+}
+
+/** Event-limit re-export so the page can name the same ceiling in tests. */
+export const EVENT_LIMIT = PAGE_EVENT_LIMIT
