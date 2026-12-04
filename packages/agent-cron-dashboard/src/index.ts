@@ -585,7 +585,14 @@ export function apply(ctx: Context, raw: Config = {}): void {
       if (stopped) return
       // Hand the provider over explicitly: a plain row context has no
       // `workbenchUiSnapshot` service key for `ctx.set`.
-      disposeRoute = mountP7(ctx, uiSnapshotProvider)
+      // The row declares only `storageDomain` in its inject list, so a service
+      // the row never injected is invisible to `ctx.get` (cordis isolate map);
+      // the route therefore mounts on an injected child context (measured on
+      // the real host: a bare `ctx.get('webServer')` answered 404, R8-001).
+      ctx.inject(['webServer'], (webCtx) => {
+        if (stopped) return
+        disposeRoute = mountP7(webCtx, uiSnapshotProvider)
+      })
     }).catch((error: unknown) => {
       const message = `workbench p7: the snapshot route did not mount (${String(error)})`
       ctx.logger?.('workbench')?.warn?.(message)
