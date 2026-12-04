@@ -283,6 +283,7 @@ def boot_host(home: Path, log: Path, wait_seconds: int = 45) -> tuple[subprocess
 def token_cookie_and_probe(log: Path, url: str) -> dict:
     """Exchange the launch token for the cookie and read the page + the snapshot route."""
     import http.cookiejar
+    import urllib.error
     import urllib.request
 
     jar = http.cookiejar.CookieJar()
@@ -296,8 +297,14 @@ def token_cookie_and_probe(log: Path, url: str) -> dict:
     page_html = page.read()
     append(log, f"probe page html status={page.status} bytes={len(page_html)} at={now()}")
 
-    snapshot = opener.open(urllib.request.Request(base + "/workbench/ui-snapshot.json", method="GET"), timeout=30)
-    body = snapshot.read()
+    try:
+        snapshot = opener.open(urllib.request.Request(base + "/workbench/ui-snapshot.json", method="GET"), timeout=30)
+        body = snapshot.read()
+    except urllib.error.HTTPError as error:
+        body = error.read()
+        append(log, f"probe route http status={error.code} body={body[:120]!r} at={now()}")
+        append(log, "probe snapshot rows pr=0 issue=0 ledger=0 jobs=0 health=0 events=0 missing=6 at=" + now())
+        return {"base": base, "html": page_html, "snapshot": {}, "status": error.code}
     sha = hashlib.sha256(body).hexdigest()
     route = snapshot.headers.get("x-workbench-route") or "unknown"
     append(log, "probe route http status={} content_type={} bytes={} sha256={} route={} at={}".format(
