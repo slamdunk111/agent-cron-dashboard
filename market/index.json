@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "title": {
+    "zh": "dsh 个人工作台",
+    "en": "dsh personal workbench"
+  },
+  "description": {
+    "zh": "跨社区 PR/Issue 监控与定时任务巡检插件，带错误分析与解决追踪。",
+    "en": "Community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
+  },
+  "metadata": {
+    "categories": {
+      "workbench": {
+        "title": {
+          "zh": "工作台",
+          "en": "Workbench"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "agent-cron-dashboard",
+      "title": {
+        "zh": "dsh 个人工作台",
+        "en": "dsh personal workbench"
+      },
+      "description": {
+        "zh": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking.",
+        "en": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
+      },
+      "icon": "https://raw.githubusercontent.com/nawenyu/agent-cron-dashboard/e5bffcb56efdd7fbeff56e1154dee6f4210ec0e8/packages/agent-cron-dashboard/icon.svg",
+      "author": "nawenyu",
+      "homepage": "https://github.com/nawenyu/agent-cron-dashboard",
+      "repository": {
+        "url": "https://github.com/nawenyu/agent-cron-dashboard",
+        "directory": "packages/agent-cron-dashboard"
+      },
+      "metadata": {
+        "category": "workbench",
+        "keywords": [
+          "dsh",
+          "cordis",
+          "cron",
+          "monitoring",
+          "github",
+          "gitcode",
+          "workbench"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796447339,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/nawenyu/agent-cron-dashboard.git",
+            "commit": "e5bffcb56efdd7fbeff56e1154dee6f4210ec0e8",
+            "path": "packages/agent-cron-dashboard"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1 <0.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-forge-gitcode",
+      "title": {
+        "zh": "GitCode forge 提供者",
+        "en": "GitCode forge provider"
+      },
+      "description": {
+        "zh": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability.",
+        "en": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability."
+      },
+      "icon": "https://raw.githubusercontent.com/nawenyu/agent-cron-dashboard/e5bffcb56efdd7fbeff56e1154dee6f4210ec0e8/packages/dsh-forge-gitcode/icon.svg",
+      "author": "nawenyu",
+      "homepage": "https://github.com/nawenyu/agent-cron-dashboard",
+      "repository": {
+        "url": "https://github.com/nawenyu/agent-cron-dashboard",
+        "directory": "packages/dsh-forge-gitcode"
+      },
+      "metadata": {
+        "category": "workbench",
+        "keywords": [
+          "dsh",
+          "cordis",
+          "forge",
+          "gitcode",
+          "pull-request"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796447339,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/nawenyu/agent-cron-dashboard.git",
+            "commit": "e5bffcb56efdd7fbeff56e1154dee6f4210ec0e8",
+            "path": "packages/dsh-forge-gitcode"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.1 <0.3"
+          }
+        }
+      ]
+    }
+  ]
+}

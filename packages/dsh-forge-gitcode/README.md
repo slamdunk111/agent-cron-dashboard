@@ -2,6 +2,16 @@
 
 GitCode（`https://gitcode.com/api/v5`）的 `dsh-experimental-forge` provider。装好后在 profile 中出现两行：`forge`（注册表）与 `forge-gitcode`（本包）。
 
+## 安装／Install
+
+```bash
+# 从 monorepo 根目录：corepack pnpm install && pnpm build
+dsh plugin --profile <profile> add build/packages/dsh-forge-gitcode
+dsh --profile <profile> --dump-config    # 确认 forge / forge-gitcode 两行
+```
+
+From the monorepo root run `corepack pnpm install && pnpm build`, then `dsh plugin --profile <profile> add build/packages/dsh-forge-gitcode`. The npm tarball keeps `main: ./src/index.ts` and cannot be loaded from `node_modules` on Node 22; install the bundle form (`build/packages`) instead.
+
 ## 用法
 
 ```yaml
