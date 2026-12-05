@@ -251,7 +251,7 @@ function gateG2(log, globalTree, lcov, report, ledger) {
   const startedAt = Date.now()
   rmSync(lcov, { force: true })
   const rcTests = runLogged(lines, ['corepack', 'pnpm', 'exec', 'vitest', 'run', '--coverage', '--coverage.reporter=lcov'])
-  const coverageText = lines.slice(-160).join('\n')
+  const coverageText = lines.slice(-160).join('\n').replace(/\x1b\[[0-9;]*m/g, '')
   const total = (/Tests\s+([0-9]+)\s+passed/.exec(coverageText) ?? [])[1] ?? '0'
   const skipped = (/([0-9]+) skipped/.exec(coverageText) ?? [])[1] ?? '0'
   lines.push(`tests total=${total} skipped=${skipped} rc=${rcTests} at=${at()}`)
