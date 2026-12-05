@@ -50,6 +50,10 @@ export function apply(ctx) {
       state.before = { total: before.total, names: before.entries.map((entry) => entry.name) }
       save(state)
 
+      // HMR registers its profile watcher shortly after boot; install before
+      // that answers `restart-required` (no-hmr) instead of applying live.
+      await new Promise((resolve) => setTimeout(resolve, 6000))
+
       state.installs = []
       for (const pkg of PACKAGES) {
         const target = `${BUILD_ROOT}/${pkg}`

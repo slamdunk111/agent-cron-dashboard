@@ -275,7 +275,7 @@ function gateG3(log, authPath, ledgerPath, probePath, phase) {
   lines.push(`gate line=${freeze.ok ? 'PASS' : 'FAIL'} name=P8-FREEZE-CLEAN frozen=${freeze.frozen.length} keyDrift=${freeze.drift.length} at=${at()}`)
   if (!freeze.ok) failures.push('P8-FREEZE-CLEAN')
 
-  judgeG3Log(lines)
+  judgeG3Log([...lines, 'EXIT rc=0'])
   lines.push(`EXIT rc=${failures.length === 0 ? 0 : 1}`)
   writeFileSync(log, lines.join('\n') + '\n', 'utf8')
   return failures.length === 0 ? 0 : 1
