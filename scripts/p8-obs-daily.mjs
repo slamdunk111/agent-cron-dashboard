@@ -126,12 +126,25 @@ function reasonOf(error) {
 export function apply(ctx) {
   const state = { startedAt: new Date().toISOString(), stage: 'boot', packages: [] }
   save(state)
-  ctx.inject(['cordisInspect'], async (scope) => {
+  ctx.inject(['cordisInspect', 'loader'], async (scope) => {
     try {
       const signal = new AbortController().signal
       const agent = { id: 'p8-obs-probe', session: undefined }
+      // The Host Config provider registers a moment after the inspect
+      // service exists; poll until it answers instead of failing on boot order.
+      const readConfigs = async (name) => {
+        const deadline = Date.now() + 30000
+        for (;;) {
+          try {
+            return await scope.cordisInspect.query('host', 'Config', 'listConfigs', { name, offset: 0, limit: 100 }, agent, signal)
+          } catch (error) {
+            if (Date.now() > deadline) throw error
+            await new Promise((resolveWait) => setTimeout(resolveWait, 1000))
+          }
+        }
+      }
       for (const pkg of PACKAGES) {
-        const page = await scope.cordisInspect.query('host', 'Config', 'listConfigs', { name: pkg, offset: 0, limit: 100 }, agent, signal)
+        const page = await readConfigs(pkg)
         state.packages.push({
           name: pkg,
           total: page.total,
