@@ -726,7 +726,8 @@ function mountP4(ctx: Context, options: RowOptions): () => void {
             schema: {
               type: 'object',
               additionalProperties: false,
-              properties: { text: { type: 'string', required: true } },
+              properties: { text: { type: 'string' } },
+              required: ['text'],
             },
             render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }],
           },
@@ -1094,7 +1095,7 @@ function registerErrorTools(ctx: Context, pipeline: ErrorPipeline, resolver: Err
         severity: { type: 'string', description: 'Severity filter.' },
         limit: { type: 'number', description: 'Maximum records.' },
       },
-      output: { schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true } } }, render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }] },
+      output: { schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string' } }, required: ['text'] }, render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }] },
       execute: async (args: { source?: string; state?: string; severity?: string; limit?: number }) =>
         ({ text: (await import('./fleet/tools-errors.ts')).renderErrors(pipeline.records(), args as never) }),
     }),
@@ -1123,7 +1124,7 @@ function registerErrorTools(ctx: Context, pipeline: ErrorPipeline, resolver: Err
         note: { type: 'string', description: 'What was done.' },
       },
       output: {
-        schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true }, ok: { type: 'boolean', required: true } } },
+        schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, ok: { type: 'boolean' } }, required: ['text', 'ok'] },
         render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }],
       },
       execute: async (args: { recordId: string; action: 'fix-applied' | 'wontfix' | 'reopen'; note?: string }) => {
