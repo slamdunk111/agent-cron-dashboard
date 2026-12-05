@@ -103,7 +103,7 @@ for (const gate of payload.gates) {
     continue
   }
   const failing = Object.entries(gate.judgments).filter(([, verdict]) => verdict !== 'PASS')
-  console.log(`gate ${gate.id} judgments=${Object.keys(gate.judgments).length} rc=${gate.rc} exitLines=${gate.exiLines} failing=${failing.length}`)
+  console.log(`gate ${gate.id} judgments=${Object.keys(gate.judgments).length} rc=${gate.rc} exitLines=${gate.exitLines} failing=${failing.length}`)
 }
 console.log(`artifacts present=${payload.artifacts.filter((entry) => entry.present).length}/${payload.artifacts.length}`)
 process.exit(payload.gates.some((gate) => gate.present && (gate.rc !== 0 || Object.values(gate.judgments).some((verdict) => verdict !== 'PASS'))) ? 1 : 0)
