@@ -252,7 +252,7 @@ function gateG2(log, globalTree, lcov, report, ledger) {
   rmSync(lcov, { force: true })
   const rcTests = runLogged(lines, ['corepack', 'pnpm', 'exec', 'vitest', 'run', '--coverage', '--coverage.reporter=lcov'])
   const coverageText = lines.slice(-160).join('\n')
-  const total = (/([0-9]+) passed/.exec(coverageText) ?? [])[1] ?? '0'
+  const total = (/Tests\s+([0-9]+)\s+passed/.exec(coverageText) ?? [])[1] ?? '0'
   const skipped = (/([0-9]+) skipped/.exec(coverageText) ?? [])[1] ?? '0'
   lines.push(`tests total=${total} skipped=${skipped} rc=${rcTests} at=${at()}`)
   const rcCoverageGate = runLogged(lines, ['node', 'scripts/p2-coverage-gate.mjs', '--lcov', 'coverage/lcov.info', '--scope', 'client/messages.ts', '--scope', 'src/fleet/event-key.ts', '--scope', 'src/fleet/fleet-watch.ts'])
