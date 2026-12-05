@@ -33,7 +33,7 @@
  * never touched.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -257,7 +257,7 @@ function readInstalled() {
 function bootHost() {
   const overlay = join(OUT_DIR, 'obs-overlay.yml')
   const bootLog = join(OUT_DIR, 'boot.log')
-  const out = createWriteStream(bootLog)
+  const bootFd = openSync(bootLog, 'w')
   const block = spawn('dsh', ['--profile', PROFILE_NAME, '--patch', overlay, '--no-open', '--port', '0'], {
     cwd: ROOT,
     env: {
@@ -268,9 +268,9 @@ function bootHost() {
       npm_config_cache: join(EVIDENCE, 'e2e-s3-151343', 'npm-cache'),
       P8_OBS_OUT: join(OUT_DIR, 'obs-probe.json'),
     },
-    stdio: ['ignore', out, out],
+    stdio: ['ignore', bootFd, bootFd],
   })
-  return { block, bootLog }
+  return { block, bootLog, bootFd }
 }
 
 /** Wait for the launch URL in the boot log. */
@@ -352,12 +352,18 @@ async function main() {
 
   // 2. Boot the host and read the live config rows (observation only).
   writeProbe(join(OUT_DIR, 'obs-probe.json'))
-  const { block, bootLog } = bootHost()
+  const { block, bootLog, bootFd } = bootHost()
   const host = await waitUrl(bootLog, block, 60_000)
   append(`obs host boot url=${host ? `${host.base}/?token=redacted` : 'none'} pid=${block.pid} at=${now()}`)
   if (!host) {
     block.kill('SIGTERM')
     await sleep(1000)
+    if (block.exitCode === null) block.kill('SIGKILL')
+    try {
+      closeSync(bootFd)
+    } catch {
+      // already closed with the child
+    }
     append('detail host did not print its launch URL within 60s; the day is unavailable')
     append('gate line=UNAVAILABLE name=P8-OBS-INSTALL reason=host-unavailable at=' + now())
     writeExit(0)
@@ -389,6 +395,12 @@ async function main() {
 
   block.kill('SIGTERM')
   await sleep(2000)
+  if (block.exitCode === null) block.kill('SIGKILL')
+  try {
+    closeSync(bootFd)
+  } catch {
+    // already closed with the child
+  }
 
   const pageOk =
     page !== null &&
