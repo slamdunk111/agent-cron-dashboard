@@ -185,6 +185,13 @@ def main() -> int:
 
     # 4. Final phase: transcribe the probe, freeze, judge, close.
     rc_final = run_logged(["node", "scripts/p8-gate-check.mjs", "--gate", "g3", "--phase", "final", "--auth", str(AUTH), "--ledger", str(LEDGER), "--log", str(LOG), "--probe", str(probe_out)])
+    # The judge prints its PASS lines after it has closed the log; keep the log
+    # file ending at its single EXIT rc= line.
+    text = LOG.read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(text):
+        if line.startswith("EXIT rc="):
+            LOG.write_text("\n".join(text[: index + 1]) + "\n", encoding="utf-8")
+            break
     return rc_final
 
 
