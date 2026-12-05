@@ -182,6 +182,105 @@ function freezeClean() {
   return { ok: frozen.length === 0 && drift.length === 0, frozen, drift }
 }
 
+/** G3 auth shape: four fields, the registered sha256, and the scope of the steps actually executed. */
+function authCheck(authPath, ledgerPath, steps) {
+  if (!existsSync(authPath)) return { ok: false, missing: ['authorization-s3.json'] }
+  const raw = readFileSync(authPath)
+  const sha = createHash('sha256').update(raw).digest('hex')
+  let doc
+  try {
+    doc = JSON.parse(raw.toString('utf8'))
+  } catch {
+    return { ok: false, missing: ['json'] }
+  }
+  const missing = []
+  if (typeof doc.ownerQuote !== 'string' || doc.ownerQuote.trim() === '') missing.push('ownerQuote')
+  if (typeof doc.authorizedAt !== 'string' || Number.isNaN(Date.parse(doc.authorizedAt))) missing.push('authorizedAt')
+  if (!['i', 'ii', 'iii'].includes(doc.d06Choice)) missing.push('d06Choice')
+  if (!Array.isArray(doc.scope)) missing.push('scope')
+  for (const step of steps) if (!(Array.isArray(doc.scope) && doc.scope.includes(step))) missing.push(`scope:${step}`)
+  const ledger = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : ''
+  const registered = new RegExp(`authorization-s3\\.json[^\\n]*sha256=${sha}`).test(ledger)
+  if (!registered) missing.push('ledger-sha256')
+  return { ok: missing.length === 0, missing, sha, doc }
+}
+
+/** G3 log shape: auth first after the run lines, both installs applied, the inspect lines, freeze, one EXIT. */
+function judgeG3Log(lines) {
+  note(lines.length > 0, 'log not empty')
+  note(lines.some((line) => line.startsWith('run head=') && /dirty=0/.test(line)), 'run head=… dirty=0 line present')
+  note(gateLineOf(lines, 'P8-AUTH-S3') === 'PASS', 'gate P8-AUTH-S3 PASS exactly once')
+  const authIndex = lines.findIndex((line) => line.startsWith('gate line=') && field(line, 'name') === 'P8-AUTH-S3')
+  note(authIndex === lines.findIndex((line) => line.startsWith('gate line=')), 'P8-AUTH-S3 is the first judgment line')
+  note(gateLineOf(lines, 'P8-FREEZE-CLEAN') === 'PASS', 'gate P8-FREEZE-CLEAN PASS exactly once')
+  for (const pkg of ['agent-cron-dashboard', 'dsh-forge-gitcode']) {
+    const applied = lines.filter((line) => line.startsWith('gate line=') && field(line, 'name') === 'P8-INSTALL-BUNDLE' && field(line, 'package') === pkg)
+    note(applied.length === 1 && field(applied[0], 'application') === 'applied', `install_bundle ${pkg} applied exactly once`)
+  }
+  for (const pkg of ['agent-cron-dashboard', 'dsh-forge-gitcode']) {
+    const inspected = lines.filter((line) => line.startsWith('gate line=') && field(line, 'name') === 'P8-CORDIS-INSPECT' && field(line, 'package') === pkg)
+    note(inspected.length === 1 && Number(field(inspected[0], 'total')) > 0, `cordis_inspect_query ${pkg} new entries present`)
+  }
+  const exits = lines.filter((line) => line.startsWith('EXIT rc='))
+  note(exits.length === 1, 'exactly one EXIT rc= line')
+  note(lines.length > 0 && lines[lines.length - 1].startsWith('EXIT rc='), 'EXIT rc= is the last line')
+}
+
+/** G3 orchestration in two phases: `auth` writes the first judgment line; `final` transcribes the probe and freezes. */
+function gateG3(log, authPath, ledgerPath, probePath, phase) {
+  const lines = linesOf(log)
+  const append = (line) => {
+    lines.push(line)
+    writeFileSync(log, lines.join('\n') + '\n', 'utf8')
+  }
+  const auth = authCheck(authPath, ledgerPath, ['install'])
+  if (phase === 'auth') {
+    const detail = auth.ok ? '' : ` missing=${auth.missing.join(',')}`
+    append(`gate line=${auth.ok ? 'PASS' : 'FAIL'} name=P8-AUTH-S3 sha256=${(auth.sha ?? '').slice(0, 12)} scope=${(auth.doc?.scope ?? []).join(',')} d06=${auth.doc?.d06Choice ?? ''} authorizedAt=${auth.doc?.authorizedAt ?? ''} steps=install${detail} at=${at()}`)
+    if (!auth.ok) failures.push(`P8-AUTH-S3:${auth.missing.join(',')}`)
+    console.log(`${auth.ok ? 'PASS' : 'FAIL'} P8-AUTH-S3`)
+    return auth.ok ? 0 : 1
+  }
+
+  // Final phase: transcribe the E2E-3 probe, then freeze, then close the log.
+  const keeps = lines.filter((line) => !(line.startsWith('gate line=') && ['P8-FREEZE-CLEAN', 'P8-INSTALL-BUNDLE', 'P8-CORDIS-INSPECT'].includes(field(line, 'name'))))
+  lines.length = 0
+  lines.push(...keeps)
+  let probe = null
+  if (existsSync(probePath)) {
+    try {
+      probe = JSON.parse(readFileSync(probePath, 'utf8'))
+    } catch {
+      probe = null
+    }
+  }
+  if (probe === null || probe.ok !== true) {
+    lines.push(`detail probe missing-or-failed path=${path.basename(probePath)} stage=${probe?.stage ?? 'absent'}`)
+    failures.push('P8-E2E-3')
+  } else {
+    for (const install of probe.installs ?? []) {
+      const pkg = path.basename(install.target)
+      lines.push(`gate line=${install.application === 'applied' ? 'PASS' : 'FAIL'} name=P8-INSTALL-BUNDLE package=${pkg} target=${install.target} application=${install.application} changed=${install.changed} bundle=${install.bundle ?? 'none'} version=${install.version ?? 'none'} at=${at()}`)
+      if (install.application !== 'applied') failures.push(`P8-INSTALL-BUNDLE:${pkg}`)
+    }
+    for (const [pkg, page] of Object.entries(probe.after ?? {})) {
+      const states = (page.entries ?? []).map((entry) => `${entry.id}:${entry.status}`).join('|')
+      lines.push(`gate line=${page.total > 0 ? 'PASS' : 'FAIL'} name=P8-CORDIS-INSPECT package=${pkg} platform=host provider=Config method=listConfigs total=${page.total} entries=${states} at=${at()}`)
+      if (!(page.total > 0)) failures.push(`P8-CORDIS-INSPECT:${pkg}`)
+    }
+  }
+  const freeze = freezeClean()
+  for (const entry of freeze.frozen) lines.push(`detail freeze touched=${entry}`)
+  for (const key of freeze.drift) lines.push(`detail freeze key-drift=${key}`)
+  lines.push(`gate line=${freeze.ok ? 'PASS' : 'FAIL'} name=P8-FREEZE-CLEAN frozen=${freeze.frozen.length} keyDrift=${freeze.drift.length} at=${at()}`)
+  if (!freeze.ok) failures.push('P8-FREEZE-CLEAN')
+
+  judgeG3Log(lines)
+  lines.push(`EXIT rc=${failures.length === 0 ? 0 : 1}`)
+  writeFileSync(log, lines.join('\n') + '\n', 'utf8')
+  return failures.length === 0 ? 0 : 1
+}
+
 /** Runs a command, streaming its combined output into the log lines. */
 function runLogged(lines, cmd, options = {}) {
   lines.push(`$ ${cmd.join(' ')}`)
@@ -293,6 +392,16 @@ function selftest() {
     'gate line=PASS name=P8-LCOV-FRESH lcov=coverage/lcov.info bytes=1 rc=0 at=2026-12-05T10:00:00.000+08:00',
     'EXIT rc=0',
   ]
+  const g3Control = [
+    'run head=deadbeef branch=work/p8-release dirty=0',
+    'gate line=PASS name=P8-AUTH-S3 sha256=deadbeef1234 scope=tag,submit,install,merge d06=iii authorizedAt=2026-12-05T06:11:33Z steps=install at=2026-12-05T10:00:00.000+08:00',
+    'gate line=PASS name=P8-INSTALL-BUNDLE package=agent-cron-dashboard target=/x application=applied changed=true bundle=agent-cron-dashboard version=0.1.0 at=2026-12-05T10:00:00.000+08:00',
+    'gate line=PASS name=P8-INSTALL-BUNDLE package=dsh-forge-gitcode target=/y application=applied changed=true bundle=dsh-forge-gitcode version=0.1.0 at=2026-12-05T10:00:00.000+08:00',
+    'gate line=PASS name=P8-CORDIS-INSPECT package=agent-cron-dashboard platform=host provider=Config method=listConfigs total=1 entries=a:schema at=2026-12-05T10:00:00.000+08:00',
+    'gate line=PASS name=P8-CORDIS-INSPECT package=dsh-forge-gitcode platform=host provider=Config method=listConfigs total=1 entries=b:schema at=2026-12-05T10:00:00.000+08:00',
+    'gate line=PASS name=P8-FREEZE-CLEAN frozen=0 keyDrift=0 at=2026-12-05T10:00:00.000+08:00',
+    'EXIT rc=0',
+  ]
   const cases = [
     ['control g1', control, true, judgeG1Log, ''],
     ['missing dark line', control.filter((line) => !line.includes('P8-DARK-MD5')), false, judgeG1Log, ''],
@@ -306,6 +415,12 @@ function selftest() {
     ['g2 no EXIT', g2Control.filter((line) => !line.startsWith('EXIT rc=')), false, judgeG2Log, undefined],
     ['g2 EXIT not last', [...g2Control, 'detail trailing'], false, judgeG2Log, undefined],
     ['g2 dirty tree', g2Control.map((line) => line.replace('dirty=0', 'dirty=1')), false, judgeG2Log, undefined],
+    ['control g3', g3Control, true, judgeG3Log, undefined],
+    ['g3 auth FAIL', g3Control.map((line) => (line.includes('P8-AUTH-S3') ? line.replace('line=PASS', 'line=FAIL') : line)), false, judgeG3Log, undefined],
+    ['g3 auth not first', [g3Control[0], g3Control[1].replace('P8-AUTH-S3', 'P8-AUTH-S3X'), g3Control[2], g3Control[1], ...g3Control.slice(3)], false, judgeG3Log, undefined],
+    ['g3 install not applied', g3Control.map((line) => (line.includes('P8-INSTALL-BUNDLE package=agent-cron-dashboard') ? line.replace('application=applied', 'application=failed') : line)), false, judgeG3Log, undefined],
+    ['g3 empty inspect', g3Control.map((line) => (line.includes('P8-CORDIS-INSPECT package=dsh-forge-gitcode') ? line.replace('total=1', 'total=0') : line)), false, judgeG3Log, undefined],
+    ['g3 no EXIT', g3Control.filter((line) => !line.startsWith('EXIT rc=')), false, judgeG3Log, undefined],
   ]
   for (const [name, lines, want, judge, shotsArg] of cases) {
     failures.length = 0
@@ -341,5 +456,15 @@ if (gate === 'g2') {
   const ledger = value('--ledger') || resolve(ROOT, '.omo/evidence/p8-master/台账.md')
   process.exit(gateG2(log, globalTree, lcov, report, ledger))
 }
-console.log('usage: node scripts/p8-gate-check.mjs --selftest | --gate g1 … | --gate g2 …')
+if (gate === 'g3') {
+  const log = value('--log') || resolve(ROOT, '.omo/evidence/p8-master/logs/p8-g3.log')
+  const authPath = value('--auth') || resolve(ROOT, '.omo/evidence/p8-master/authorization-s3.json')
+  const ledger = value('--ledger') || resolve(ROOT, '.omo/evidence/p8-master/台账.md')
+  const probe = value('--probe')
+  const phase = value('--phase') || 'final'
+  mkdirSync(path.dirname(log), { recursive: true })
+  if (!existsSync(log)) writeFileSync(log, '', 'utf8')
+  process.exit(gateG3(log, authPath, ledger, probe, phase))
+}
+console.log('usage: node scripts/p8-gate-check.mjs --selftest | --gate g1 … | --gate g2 … | --gate g3 --auth <path> [--phase auth|final]')
 process.exit(2)
