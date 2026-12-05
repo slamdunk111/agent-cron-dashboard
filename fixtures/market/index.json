@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "title": { "zh": "示例插件市场", "en": "Sample plugin market" },
+  "description": { "zh": "仓内夹具：格式 1 样例索引，供 test/market-index.test.ts 使用。", "en": "In-repo fixture: a format-1 sample index for test/market-index.test.ts." },
+  "metadata": {
+    "categories": { "workbench": { "title": { "zh": "工作台", "en": "Workbench" } } }
+  },
+  "plugins": [
+    {
+      "name": "agent-cron-dashboard",
+      "title": { "zh": "示例工作台", "en": "Sample workbench" },
+      "description": { "zh": "夹具包，非真实发布。", "en": "A fixture package, not a real release." },
+      "icon": "https://raw.githubusercontent.com/nawenyu/agent-cron-dashboard/0000000000000000000000000000000000000000/packages/agent-cron-dashboard/icon.svg",
+      "author": "nawenyu",
+      "repository": { "url": "https://github.com/nawenyu/agent-cron-dashboard", "directory": "packages/agent-cron-dashboard" },
+      "metadata": { "category": "workbench", "keywords": ["dsh", "fixture"] },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796000000,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/nawenyu/agent-cron-dashboard.git",
+            "commit": "0000000000000000000000000000000000000000",
+            "path": "packages/agent-cron-dashboard"
+          },
+          "engines": { "dsh": ">=0.2.2-rc.1 <0.3" }
+        }
+      ]
+    }
+  ]
+}

@@ -82,6 +82,7 @@
   "state.closed": "已关闭",
   "state.draft": "草稿",
   "state.up": "正常",
+  "state.ok": "正常",
   "state.down": "异常",
   "state.success": "成功",
   "state.failed": "失败",

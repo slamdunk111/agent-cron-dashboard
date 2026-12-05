@@ -16,6 +16,7 @@
  */
 import type { ChangeEvent, ChangeEvidence, ChangeKind, SnapshotPair } from '../../../../contracts/events.ts'
 import type { IssueSnapshot, PrSnapshot } from '../../../../contracts/records.ts'
+import { eventKeyOf as encodeEventKey } from '../fleet/event-key.ts'
 import { EVIDENCE_CAP_TRUNCATION_MARKER, gradeChanges, isFirstObservation, type GradedChange } from './grade.ts'
 
 /** Storage surface the engine reads and writes (the row's domain handles). */
@@ -254,7 +255,7 @@ export class ChangeEngine {
   /** Store the event in the log domain and append it to the subject's ring. */
   private async persist(event: ChangeEvent, change: GradedChange): Promise<void> {
     // Unique key: two events can share the same instant, subject and kind.
-    await this.options.events.put(`${event.at}|${event.subject.key}|${event.kind}|${String(this.produced)}`, event)
+    await this.options.events.put(encodeEventKey(event.at, event.subject.key, event.kind, this.produced), event)
     const key = event.subject.key
     const snapshot = event.kind.startsWith('pr-') ? this.options.prTable.get(key) : this.options.issueTable.get(key)
     if (snapshot === undefined) return

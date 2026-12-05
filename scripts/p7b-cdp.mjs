@@ -250,10 +250,30 @@ if (plan === 'shots-data') {
   const darkBg = await bodyBg()
   const darkText = await text()
   assertLine('dark-mode', darkBg !== lightBg, `body background ${lightBg} -> ${darkBg}`)
+  // The dark screenshot is taken while the dark scheme is still emulated (P8 fix:
+  // never switch back to light before the capture, or the "dark" file is light).
+  await shot('p7b-fleet-dark')
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, session)
   await sleep(400)
   assertLine('dark-rendered', (darkText ?? '').includes('巡检'), 'the fleet board stays rendered under the dark scheme')
-  await shot('p7b-fleet-dark')
+}
+
+if (plan === 'p8-dark') {
+  // S1 E2E-1: one page, one view, light shot then dark shot; the dark segment
+  // never switches back to light before its capture and the drawer is not opened.
+  const fleetClicked = await clickTab('巡检')
+  assertLine('fleet-tab', fleetClicked === true, 'the fleet tab is clickable')
+  await sleep(600)
+  const lightBg = await bodyBg()
+  assertLine('fleet-rendered', ((await text()) ?? '').includes('巡检'), 'the fleet board is rendered before the light shot')
+  await shot('p8-fleet-light')
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, session)
+  await sleep(700)
+  const darkBg = await bodyBg()
+  const darkText = await text()
+  assertLine('dark-mode', darkBg !== lightBg, `body background ${lightBg} -> ${darkBg}`)
+  assertLine('dark-rendered', (darkText ?? '').includes('巡检'), 'the fleet board stays rendered under the dark scheme')
+  await shot('p8-fleet-dark')
 }
 
 if (plan === 'shots-empty') {

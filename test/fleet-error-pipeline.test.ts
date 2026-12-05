@@ -7,7 +7,8 @@ import type { FingerprintRecord, FleetJobRecord, IssueRecord } from '../contract
 import { ErrorAnalyzer, type AnalysisChunk, type AnalysisPort, type AnalysisRequest } from '../packages/agent-cron-dashboard/src/fleet/analyzer.ts'
 import { detailTextOf } from '../packages/agent-cron-dashboard/src/fleet/analyzer.ts'
 import { ErrorPipeline, pullRunEventErrors, SAMPLE_RING, type PipelineTables } from '../packages/agent-cron-dashboard/src/fleet/error-pipeline.ts'
-import { decodeEventKey, eventKeyOf, ESCAPE_TABLES } from '../packages/agent-cron-dashboard/src/fleet/event-key.ts'
+import { decodeEventKey, eventKeyOf, ESCAPE_TABLES, LEGACY_ESCAPE_TABLES, legacyEventKeyOf } from '../packages/agent-cron-dashboard/src/fleet/event-key.ts'
+import { decodeRow } from '../packages/agent-cron-dashboard/src/ui/p7-routes.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -480,40 +481,90 @@ describe('run-event bridge: script_error rows become error entries', () => {
 })
 
 describe('event-key codec: path-safe, reversible for every shape the fleet produces', () => {
-  const subjects = [
-    '2026-11-09T00:00:00.000Z|error/hermes-nas-5d086e1fb6d4|error-record-opened|1',
-    '2026-11-09T08:00:00.000+08:00|error/jiuwen_gmk-a1b2c3d4e5f6|error-record-verified|4',
-    '2026-11-09T08:00:00.000-05:00|error/fixture-hermes-0123456789ab|error-record-reopened|3',
-    '2026-11-09T09:00:00.000+08:00|error/a.b-c_d|error-record-opened|5',
-    '2026-11-09T09:00:00.000+08:00|error/hermes-nas-5d086e1fb6d4|error-record-verified|9',
+  const subjects: [string, string, string, number][] = [
+    ['2026-11-09T00:00:00.000Z', 'error/hermes-nas-5d086e1fb6d4', 'error-record-opened', 1],
+    ['2026-11-09T08:00:00.000+08:00', 'error/jiuwen_gmk-a1b2c3d4e5f6', 'error-record-verified', 4],
+    ['2026-11-09T08:00:00.000-05:00', 'error/fixture-hermes-0123456789ab', 'error-record-reopened', 3],
+    ['2026-11-09T09:00:00.000+08:00', 'error/a.b-c_d', 'error-record-opened', 5],
+    ['2026-11-09T09:00:00.000+08:00', 'error/hermes-nas-5d086e1fb6d4', 'error-record-verified', 9],
   ]
+  const SAFE_KEY_RE = /^[a-zA-Z0-9_-]+$/
 
-  it('escapes the documented four segments into letters/digits only', () => {
-    for (const row of subjects) {
-      const [at, subjectKey, kind, index] = row.split('|') as [string, string, string, string]
-      const key = eventKeyOf(at, subjectKey, kind, Number(index))
-      expect({ key, unsafe: /[|/]/.test(key) }).toEqual({ key, unsafe: false })
+  it('escapes the documented four segments into the storage-safe alphabet', () => {
+    for (const [at, subjectKey, kind, index] of subjects) {
+      const key = eventKeyOf(at, subjectKey, kind, index)
+      expect(key).toMatch(SAFE_KEY_RE)
+      expect(key.startsWith('k2')).toBe(true)
     }
   })
 
   it('round-trips every case', () => {
-    for (const row of subjects) {
-      const [at, subjectKey, kind, index] = row.split('|') as [string, string, string, string]
-      const parts = decodeEventKey(eventKeyOf(at, subjectKey, kind, Number(index)))
-      expect(parts).toEqual({ at, subjectKey, kind, index: Number(index) })
+    for (const [at, subjectKey, kind, index] of subjects) {
+      expect(decodeEventKey(eventKeyOf(at, subjectKey, kind, index))).toEqual({ at, subjectKey, kind, index })
     }
   })
 
-  it('rejects a foreign key shape instead of guessing', () => {
+  it('round-trips uppercase and special characters in subjectKey (the widened charset)', () => {
+    const rows: [string, string, string, number][] = [
+      ['2026-12-05T10:11:12.000+08:00', 'SAFE/Repo', 'run-failed', 2],
+      ['2026-12-05T10:11:12.000+08:00', 'a.b-c/d:e', 'pr-ci-failed', 3],
+      ['2026-12-05T10:11:12.000+08:00', 'x|y z', 'run-timeout', 4],
+      ['2026-12-05T10:11:12.000+08:00', '标签/仓库-ü', 'source-health-down', 5],
+      ['2026-12-05T10:11:12.000+08:00', 'emoji/😀', 'run-recovered', 6],
+    ]
+    for (const [at, subjectKey, kind, index] of rows) {
+      const key = eventKeyOf(at, subjectKey, kind, index)
+      expect(key).toMatch(SAFE_KEY_RE)
+      expect(decodeEventKey(key)).toEqual({ at, subjectKey, kind, index })
+    }
+  })
+
+  it('rejects a foreign or broken key shape instead of guessing', () => {
     expect(decodeEventKey('2026-11-09T08:00:00.000+08:00|error/x|error-record-opened|1')).toBeNull()
     expect(decodeEventKey('')).toBeNull()
     expect(decodeEventKey('2026...EerrorNxFerrorYrecordYopenedG0')).toBeNull()
+    expect(decodeEventKey('k2abc')).toBeNull()
+    expect(decodeEventKey('k2c00Werror/xVrun-failedX1')).toBeNull()
+    expect(decodeEventKey('k2c00GZWerror/xVrun-failedX1')).toBeNull()
+    expect(decodeEventKey('k2c0020Werror/xVrun-failedX0')).toBeNull()
+    expect(decodeEventKey('k2c0020Werror/xVrun-failedXzero')).toBeNull()
   })
 
-  it('is unambiguous: no two sources of one segment share an escape letter', () => {
-    for (const [segment, table] of Object.entries(ESCAPE_TABLES) as [string, Record<string, string>][]) {
+  it('is unambiguous: markers and prefixes never occur in another segment', () => {
+    const entries = Object.entries(ESCAPE_TABLES) as ['instant' | 'subject' | 'kind', { prefix: string; reserve: string }][]
+    for (const [, table] of entries) {
+      for (const marker of ['W', 'V', 'X']) expect(table.reserve.includes(marker)).toBe(false)
+      expect(table.reserve.includes(table.prefix)).toBe(false)
+    }
+    const prefixes = entries.map(([, table]) => table.prefix)
+    expect(new Set(prefixes).size).toBe(prefixes.length)
+    for (const table of Object.values(LEGACY_ESCAPE_TABLES)) {
       const targets = Object.values(table)
-      expect({ segment, distinct: new Set(targets).size === targets.length }).toEqual({ segment, distinct: true })
+      expect(new Set(targets).size).toBe(targets.length)
+    }
+  })
+
+  it('decodes the baseline 8aec5ef fixture byte for byte (regression lock: green before the widening)', () => {
+    const fixture = JSON.parse(readFileSync(resolve(root, '.omo/evidence/p8-master/fixtures/legacy-event-keys.json'), 'utf8')) as {
+      entries: { shape: 'codec' | 'literal'; at: string; subjectKey: string; kind: string; index: number; key: string }[]
+    }
+    expect(fixture.entries.length).toBeGreaterThanOrEqual(7)
+    for (const row of fixture.entries) {
+      const event: ChangeEvent = {
+        level: 'high',
+        kind: row.kind as ChangeEvent['kind'],
+        subject: { scope: 'fleet', key: row.subjectKey, label: 'legacy' },
+        summary: 's',
+        evidence: [],
+        at: row.at,
+      }
+      expect(decodeRow(row.key, event)).toEqual({ at: row.at, subjectKey: row.subjectKey, kind: row.kind, index: row.index })
+      if (row.shape === 'codec') {
+        expect(decodeEventKey(row.key)).toEqual({ at: row.at, subjectKey: row.subjectKey, kind: row.kind, index: row.index })
+        expect(legacyEventKeyOf(row.at, row.subjectKey, row.kind, row.index)).toBe(row.key)
+      } else {
+        expect(decodeEventKey(row.key)).toBeNull()
+      }
     }
   })
 })

@@ -11,6 +11,7 @@ import { CHANGE_LEVELS, type ChangeEvent } from '../../../../contracts/events.ts
 import type { ErrorEntry, FleetJob, FleetRun, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { FleetSource } from '../../../../contracts/fleet-source.ts'
 import type { CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
+import { eventKeyOf as encodeEventKey } from './event-key.ts'
 import { gradeHealth, gradeRun, type FleetGraded } from './grade-fleet.ts'
 
 /** Storage surfaces the watch writes (the row hands it the opened domain tables). */
@@ -249,14 +250,14 @@ export class FleetWatchService {
       evidence: change.evidence,
       at,
     }
-    await this.tables.events.put(`${at}|${subjectKey}|${change.kind}|${String(this.index)}`, event)
+    await this.tables.events.put(encodeEventKey(at, subjectKey, change.kind, this.index), event)
     this.log(`fleet_event kind=${change.kind} key=${subjectKey} level=${event.level} at=${at}`)
   }
 }
 
-/** Build the event key exactly the way P4 does (exported for the gate assertions). */
+/** Build the stored event key through the shared codec (signature kept for the callers). */
 export function eventKeyOf(event: ChangeEvent, index: number): string {
-  return `${event.at}|${event.subject.key}|${event.kind}|${String(index)}`
+  return encodeEventKey(event.at, event.subject.key, event.kind, index)
 }
 
 /** A stored error pulled by the watch (kept for the smoke's counters). */

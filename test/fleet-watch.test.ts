@@ -6,6 +6,7 @@ import type { FleetSource } from '../contracts/fleet-source.ts'
 import type { CursorRecord, FleetJobRecord } from '../contracts/records.ts'
 import { CHANGE_LEVELS } from '../contracts/events.ts'
 import { FleetWatchService, backoffFor, eventKeyOf, type FleetWatchTables } from '../packages/agent-cron-dashboard/src/fleet/fleet-watch.ts'
+import { decodeEventKey } from '../packages/agent-cron-dashboard/src/fleet/event-key.ts'
 
 /** In-memory tables (same surface the row hands the watch). */
 function tables() {
@@ -165,7 +166,13 @@ describe('fleet watch (P5 orchestration)', () => {
     const events = [...t.events.entries()]
     expect(events.length).toBeGreaterThan(0)
     for (const [key, event] of events) {
-      expect(key).toBe(eventKeyOf(event, Number(key.split('|')[3] ?? 0)))
+      const parts = decodeEventKey(key)
+      expect(parts).not.toBeNull()
+      const decoded = parts as NonNullable<typeof parts>
+      expect({ at: decoded.at, subjectKey: decoded.subjectKey, kind: decoded.kind }).toEqual({ at: event.at, subjectKey: event.subject.key, kind: event.kind })
+      expect(Number.isInteger(decoded.index) && decoded.index > 0).toBe(true)
+      expect(key).toBe(eventKeyOf(event, decoded.index))
+      expect(key).toMatch(/^[a-zA-Z0-9_-]+$/)
       expect(event.subject.scope).toBe('fleet')
       expect(event.subject.sourceId).toBe('a')
       expect(event.level).toBe(CHANGE_LEVELS[event.kind])

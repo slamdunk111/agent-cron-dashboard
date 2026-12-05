@@ -726,7 +726,8 @@ function mountP4(ctx: Context, options: RowOptions): () => void {
             schema: {
               type: 'object',
               additionalProperties: false,
-              properties: { text: { type: 'string', required: true } },
+              properties: { text: { type: 'string' } },
+              required: ['text'],
             },
             render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }],
           },
@@ -1094,7 +1095,7 @@ function registerErrorTools(ctx: Context, pipeline: ErrorPipeline, resolver: Err
         severity: { type: 'string', description: 'Severity filter.' },
         limit: { type: 'number', description: 'Maximum records.' },
       },
-      output: { schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true } } }, render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }] },
+      output: { schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string' } }, required: ['text'] }, render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }] },
       execute: async (args: { source?: string; state?: string; severity?: string; limit?: number }) =>
         ({ text: (await import('./fleet/tools-errors.ts')).renderErrors(pipeline.records(), args as never) }),
     }),
@@ -1123,7 +1124,7 @@ function registerErrorTools(ctx: Context, pipeline: ErrorPipeline, resolver: Err
         note: { type: 'string', description: 'What was done.' },
       },
       output: {
-        schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string', required: true }, ok: { type: 'boolean', required: true } } },
+        schema: { type: 'object', additionalProperties: false, properties: { text: { type: 'string' }, ok: { type: 'boolean' } }, required: ['text', 'ok'] },
         render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: value.text }],
       },
       execute: async (args: { recordId: string; action: 'fix-applied' | 'wontfix' | 'reopen'; note?: string }) => {
@@ -1408,7 +1409,7 @@ export { normalize, signatureOf, evaluateSamples, SIGNATURE_PREFIX, type Fingerp
 export { ISSUE_STATES, LEGAL_TRANSITIONS, IllegalTransitionError, canTransition, assertTransition, stepOf, applyStep, maybeVerify, recordWithAnalysis, type AnalysisPayload } from './fleet/issues-machine.ts'
 export { ErrorAnalyzer, AnalysisFormatError, buildPrompt, parseAnalysis, detailHashOf, detailTextOf, similarity, levenshtein, ANALYSIS_OUTPUT_SCHEMA_TEXT, DEFAULT_CACHE_SIMILARITY, type AnalysisPort, type AnalysisChunk, type AnalysisRequest, type AnalysisOutput, type AnalysisCallResult } from './fleet/analyzer.ts'
 export { ErrorPipeline, pullRunEventErrors, SAMPLE_RING, RUN_EVENTS_SQL, type PipelineTables, type ErrorPipelineOptions, type IngestOutcome, type PumpOutcome } from './fleet/error-pipeline.ts'
-export { eventKeyOf as errorEventKeyOf, decodeEventKey, ESCAPE_TABLES, type EventKeyParts } from './fleet/event-key.ts'
+export { eventKeyOf as errorEventKeyOf, decodeEventKey, ESCAPE_TABLES, LEGACY_ESCAPE_TABLES, type EventKeyParts } from './fleet/event-key.ts'
 export { ErrorResolver, RESOLVE_ACTIONS, stateBadge, type ResolveAction, type ResolveOutcome } from './fleet/resolver.ts'
 export { ERRORS_TOOL, RESOLVE_TOOL, ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, errorsTool, resolveTool, renderErrors, DEFAULT_LIMIT, type ErrorsQuery } from './fleet/tools-errors.ts'
 export {
