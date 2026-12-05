@@ -91,7 +91,12 @@ async function main() {
         entryPoints: [resolve(pkgDir, pkg.client.entry)],
         outfile: resolve(outDir, pkg.client.out),
         bundle: true,
-        format: 'esm',
+        // The Web loader takes this file as a classic script that registers
+        // through `window.__ModuleLoader__`; an ESM build keeps the source's
+        // top-level `export` block, which the browser rejects ("Unexpected
+        // token 'export'", measured in the real host on 0.2.2-rc.1). IIFE
+        // emits no top-level export and runs the registration immediately.
+        format: 'iife',
         platform: 'browser',
         target: 'es2022',
         logLevel: 'warning',
