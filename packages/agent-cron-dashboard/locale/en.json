@@ -82,6 +82,7 @@
   "state.closed": "Closed",
   "state.draft": "Draft",
   "state.up": "Up",
+  "state.ok": "OK",
   "state.down": "Down",
   "state.success": "Success",
   "state.failed": "Failed",

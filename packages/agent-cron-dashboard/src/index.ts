@@ -1408,7 +1408,7 @@ export { normalize, signatureOf, evaluateSamples, SIGNATURE_PREFIX, type Fingerp
 export { ISSUE_STATES, LEGAL_TRANSITIONS, IllegalTransitionError, canTransition, assertTransition, stepOf, applyStep, maybeVerify, recordWithAnalysis, type AnalysisPayload } from './fleet/issues-machine.ts'
 export { ErrorAnalyzer, AnalysisFormatError, buildPrompt, parseAnalysis, detailHashOf, detailTextOf, similarity, levenshtein, ANALYSIS_OUTPUT_SCHEMA_TEXT, DEFAULT_CACHE_SIMILARITY, type AnalysisPort, type AnalysisChunk, type AnalysisRequest, type AnalysisOutput, type AnalysisCallResult } from './fleet/analyzer.ts'
 export { ErrorPipeline, pullRunEventErrors, SAMPLE_RING, RUN_EVENTS_SQL, type PipelineTables, type ErrorPipelineOptions, type IngestOutcome, type PumpOutcome } from './fleet/error-pipeline.ts'
-export { eventKeyOf as errorEventKeyOf, decodeEventKey, ESCAPE_TABLES, type EventKeyParts } from './fleet/event-key.ts'
+export { eventKeyOf as errorEventKeyOf, decodeEventKey, ESCAPE_TABLES, LEGACY_ESCAPE_TABLES, type EventKeyParts } from './fleet/event-key.ts'
 export { ErrorResolver, RESOLVE_ACTIONS, stateBadge, type ResolveAction, type ResolveOutcome } from './fleet/resolver.ts'
 export { ERRORS_TOOL, RESOLVE_TOOL, ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, errorsTool, resolveTool, renderErrors, DEFAULT_LIMIT, type ErrorsQuery } from './fleet/tools-errors.ts'
 export {
