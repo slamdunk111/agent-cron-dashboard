@@ -1,0 +1,445 @@
+/**
+ * `agent-status-ssh` adapter (P9, ADR P9-1).
+ *
+ * One source is one machine. Every round issues a single whitelisted
+ * `probe-exec` (the stdlib probe on stdin), and the three engine sections are
+ * projected onto the frozen P5 surfaces:
+ *
+ * - job = machine x engine (`omo`/`opencode`/`zcode`); several sessions share
+ *   one slot whose `lastStatus` is the most severe state of that round
+ *   (failed/timeout > running > ok), 详设 §6.1;
+ * - run = one observed session state transition, `exitDetail` always carrying
+ *   the session short id (first 8 chars), 详设 §6.2;
+ * - error = the closed list of 详设 §6.3 (engine error, heartbeat lost,
+ *   engine process absent). A failing probe is *not* an error entry: it is
+ *   `health.state = 'down'`, which the watch already grades (momus P1-7);
+ * - session records = the optional `AgentSessionRecord` list the watch
+ *   persists, delivered through the optional `fetchSessions()` method (the
+ *   watch finds it with a type guard, 详设 §5.3 / plan S3.4).
+ *
+ * Nothing here reads a credential, an environment variable or a rollout file:
+ * the probe is the only reader, and it is read-only by construction.
+ */
+import { maskSecrets } from './secret-mask.ts'
+import { redact } from '../community/identity.ts'
+import type { AgentSessionRecord } from '../../../../contracts/records.ts'
+import type { ErrorEntry, ErrorSeverity, FleetJob, FleetRun, FleetRunStatus, FleetSource, FleetSourceConfig, SinceCursor } from '../../../../contracts/fleet-source.ts'
+import type { SourceHealth } from '../../../../contracts/records.ts'
+import type { RunRemote } from './ssh-exec.ts'
+
+/** Per-engine deadline (macmini carries a 1.8GB database; 详设 §5.1). */
+export const PROBE_TIMEOUT_MS = 45_000
+/** Probe arguments are fixed; the host never composes them from user input. */
+export const PROBE_ARGS = ['--engine=all'] as const
+/** Probe reports are reused inside one watch round (4 pulls, one ssh spawn). */
+export const PROBE_CACHE_MS = 5_000
+/** Cursor slot ceiling (48h rolling, 詳設 §5.3). */
+export const CURSOR_SLOTS = 200
+/** A session unseen this round but older than this is dropped from the cursor. */
+export const CURSOR_TTL_MS = 48 * 60 * 60 * 1000
+
+/** One session of the probe report. */
+export interface ProbeSession {
+  readonly id: string
+  readonly title?: string | null
+  readonly model?: string | null
+  readonly startedAt?: string | null
+  readonly lastActivityAt?: string | null
+  readonly state?: string
+  readonly stopReason?: string | null
+  readonly waitingOn?: string | null
+  readonly tokensToday?: number | null
+}
+
+/** One engine section of the probe report. */
+export interface ProbeEngine {
+  readonly present?: boolean
+  readonly sessions?: readonly ProbeSession[]
+  readonly presencePids?: readonly number[]
+  readonly runningSince?: number
+}
+
+/** The single JSON object the probe prints. */
+export interface ProbeReport {
+  readonly schema?: number
+  readonly machine?: string
+  readonly generatedAt?: string
+  readonly engines?: Record<string, ProbeEngine | undefined>
+  readonly processScan?: readonly { readonly pid: number; readonly exe: string }[]
+  readonly truncated?: boolean
+}
+
+/** Engines the adapter knows (order fixes the job iteration). */
+export const AGENT_ENGINES = ['omo', 'opencode', 'zcode'] as const
+export type AgentEngine = (typeof AGENT_ENGINES)[number]
+
+/** Options of the adapter (everything injectable so tests replay fixtures). */
+export interface AgentStatusOptions {
+  readonly config: FleetSourceConfig
+  readonly run: RunRemote
+  /** The probe body fed on stdin (assets/agent_status_probe.py in production). */
+  readonly probeScript: string
+  /** Machine label fallback when the probe does not report one. */
+  readonly machine?: string
+  readonly now?: () => Date
+  readonly log?: (line: string) => void
+  /** Secret literals added to the host mask pass. */
+  readonly secrets?: readonly string[]
+}
+
+/** Cursor payload: per-session state plus the flag set already reported. */
+interface AgentCursor {
+  readonly sessions?: Record<string, { engine: string; state: FleetRunStatus; updatedAt: string }>
+  readonly since?: string
+  readonly flagged?: Record<string, string>
+  readonly overflow?: number
+}
+
+/** Storage key of one session row (`<sourceId>:<engine>:<sessionId>`, `/` -> `_`). */
+export function agentSessionKey(sourceId: string, engine: string, sessionId: string): string {
+  return `${sourceId}:${engine}:${sessionId.replace(/\//g, '_')}`
+}
+
+/** Parse the probe body defensively; null means "the probe did not answer". */
+export function parseProbeReport(text: string): ProbeReport | null {
+  const body = text.trim()
+  if (body === '' || !body.startsWith('{')) return null
+  try {
+    const parsed: unknown = JSON.parse(body)
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const report = parsed as ProbeReport
+    if (typeof report.engines !== 'object' || report.engines === null) return null
+    return report
+  } catch {
+    return null
+  }
+}
+
+/** Probe state word -> the frozen run status (unknown words degrade to `ok`). */
+export function runStatusOf(session: ProbeSession): FleetRunStatus {
+  const state = session.state
+  if (state === 'timeout') return 'timeout'
+  if (state === 'failed') return 'failed'
+  if (state === 'running' || state === 'waiting') return 'running'
+  return 'ok'
+}
+
+/** UI state word of one session (four badges plus `unknown`). */
+export function uiStateOf(session: ProbeSession): AgentSessionRecord['state'] {
+  const run = runStatusOf(session)
+  if (run === 'failed') return 'failed'
+  if (run === 'timeout') return 'running'
+  if (session.state === 'waiting') return 'waiting'
+  if (run === 'running') return 'running'
+  return session.lastActivityAt === null || session.lastActivityAt === undefined ? 'unknown' : 'idle'
+}
+
+/** Severity rank used to merge several sessions into one job slot (詳設 §6.1). */
+function rankOf(status: FleetRunStatus | null): number {
+  if (status === null) return 0
+  if (status === 'failed' || status === 'timeout') return 3
+  if (status === 'running') return 2
+  return 1
+}
+
+/** Short id used in every `exitDetail` (first 8 characters). */
+export function shortId(sessionId: string): string {
+  return sessionId.slice(0, 8)
+}
+
+/** Human detail of one run, always carrying the short session id. */
+export function exitDetailOf(engine: string, session: ProbeSession): string {
+  const short = shortId(session.id)
+  if (session.state === 'timeout') return `heartbeat lost (${short})`
+  if (session.state === 'failed') return `engine error (${short})${session.stopReason === null || session.stopReason === undefined ? '' : ` (${session.stopReason})`}`
+  if (session.state === 'waiting') return `waiting user (${session.waitingOn ?? session.stopReason ?? 'stop'}) (${short})`
+  if (session.state === 'running') return `active (${short})`
+  return `idle (${short})`
+}
+
+/** One decoded cursor, defensive against a corrupt token. */
+export function decodeCursor(cursor: SinceCursor | null): AgentCursor {
+  if (cursor === null) return {}
+  try {
+    const parsed: unknown = JSON.parse(cursor.token)
+    return typeof parsed === 'object' && parsed !== null ? (parsed as AgentCursor) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Trim the cursor to {@link CURSOR_SLOTS}, dropping terminal slots first. */
+export function boundCursor(slots: AgentCursor['sessions'] = {}, overflow = 0): AgentCursor['sessions'] {
+  const entries = Object.entries(slots)
+  if (entries.length <= CURSOR_SLOTS) return slots
+  const sorted = [...entries].sort((left, right) => {
+    const leftTerminal = left[1].state === 'ok' ? 0 : 1
+    const rightTerminal = right[1].state === 'ok' ? 0 : 1
+    if (leftTerminal !== rightTerminal) return leftTerminal - rightTerminal
+    return left[1].updatedAt.localeCompare(right[1].updatedAt)
+  })
+  const kept = sorted.slice(entries.length - CURSOR_SLOTS)
+  void overflow
+  return Object.fromEntries(kept)
+}
+
+/** Error entry of one session, or null when it is not on the closed list. */
+export function errorOfSession(sourceId: string, engine: string, machine: string, session: ProbeSession): ErrorEntry | null {
+  const occurredAt = session.lastActivityAt ?? new Date(0).toISOString()
+  if (session.state === 'timeout') {
+    return {
+      sourceId,
+      occurredAt,
+      severity: 'critical' satisfies ErrorSeverity,
+      message: `agent heartbeat lost on ${machine}/${engine}`,
+      raw: `${machine}:${engine}:heartbeat`,
+    }
+  }
+  if (session.state === 'failed') {
+    return {
+      sourceId,
+      occurredAt,
+      severity: 'error',
+      message: `${engine} session error (${shortId(session.id)})${session.stopReason === null || session.stopReason === undefined ? '' : `: ${session.stopReason}`}`,
+      raw: `${machine}:${engine}:session:${shortId(session.id)}`,
+    }
+  }
+  return null
+}
+
+/**
+ * The adapter: one probe call per round, three engine projections.
+ */
+export class AgentStatusSshAdapter implements FleetSource {
+  readonly id: string
+  readonly kind = 'agent-status-ssh' as const
+  private readonly options: AgentStatusOptions
+  private readonly machine: string
+  private cache: { at: number; report: ProbeReport | null; code: number; latencyMs: number } | undefined
+  private pending: Promise<{ report: ProbeReport | null; code: number; latencyMs: number }> | undefined
+
+  constructor(options: AgentStatusOptions) {
+    this.options = options
+    this.id = options.config.id
+    this.machine = options.machine ?? options.config.label ?? options.config.id
+  }
+
+  private now(): Date {
+    return (this.options.now ?? (() => new Date()))()
+  }
+
+  private log(line: string): void {
+    this.options.log?.(line)
+  }
+
+  private mask(text: string): string {
+    return maskSecrets(redact(text, this.options.secrets ?? []))
+  }
+
+  /** One probe per cache window; a refused/timed-out probe is a `null` report. */
+  private async probe(signal?: AbortSignal): Promise<{ report: ProbeReport | null; code: number; latencyMs: number }> {
+    const at = this.now().getTime()
+    if (this.cache !== undefined && at - this.cache.at < PROBE_CACHE_MS) return this.cache
+    // Four pulls can be fanned out by a caller; they must share one ssh spawn.
+    if (this.pending !== undefined) return this.pending
+    this.pending = this.probeOnce(signal).finally(() => {
+      this.pending = undefined
+    })
+    return this.pending
+  }
+
+  private async probeOnce(signal?: AbortSignal): Promise<{ report: ProbeReport | null; code: number; latencyMs: number }> {
+    const started = this.now().getTime()
+    let code = 1
+    let stdout = ''
+    try {
+      const result = await this.options.run(
+        { kind: 'probe-exec', script: this.options.probeScript, args: PROBE_ARGS, timeoutMs: PROBE_TIMEOUT_MS },
+        signal,
+      )
+      code = result.code
+      stdout = result.stdout
+    } catch (error: unknown) {
+      this.log(`agent-status ${this.id}: probe failed (${error instanceof Error ? error.message : String(error)})`)
+    }
+    const latencyMs = this.now().getTime() - started
+    const report = code === 0 ? parseProbeReport(stdout) : null
+    if (code === 0 && report === null) this.log(`agent-status ${this.id}: probe answered an unparseable body (dropped)`)
+    this.cache = { at: this.now().getTime(), report, code: code === 0 && report !== null ? 0 : 1, latencyMs }
+    return this.cache
+  }
+
+  private engineOf(report: ProbeReport, engine: AgentEngine): ProbeEngine {
+    const section = report.engines?.[engine] ?? { present: false, sessions: [] }
+    // An absent engine never contributes sessions (the probe emits an empty list,
+    // but a hand-written fixture may still carry rows; 詳設 §5.2).
+    if (section.present !== true) return { ...section, sessions: [] }
+    return section
+  }
+
+  /** Job per engine; the slot status is the most severe state of the round. */
+  async listJobs(signal?: AbortSignal): Promise<FleetJob[]> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) return []
+    const label = this.options.config.label ?? this.id
+    return AGENT_ENGINES.map((engine) => {
+      const section = this.engineOf(probe.report as ProbeReport, engine)
+      const sessions = section.sessions ?? []
+      let worst: FleetRunStatus | null = null
+      let lastRunAt: string | null = null
+      for (const session of sessions) {
+        const status = runStatusOf(session)
+        if (rankOf(status) > rankOf(worst)) worst = status
+        const at = session.lastActivityAt ?? null
+        if (at !== null && (lastRunAt === null || at > lastRunAt)) lastRunAt = at
+      }
+      return {
+        id: engine,
+        name: `${engine} (${label})${section.present === true ? '' : ' (absent)'}`,
+        schedule: null,
+        script: null,
+        lastRunAt,
+        lastStatus: worst,
+      }
+    })
+  }
+
+  /**
+   * Snapshot diff -> runs. First sight records a baseline (gradeRun's `before=null`
+   * rule) *unless* the session is already failed/timeout: a baseline must not
+   * swallow an established fault (詳設 §5.3 rule 1).
+   */
+  async fetchRuns(cursor: SinceCursor | null, signal?: AbortSignal): Promise<{ runs: FleetRun[]; cursor: SinceCursor }> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) {
+      return { runs: [], cursor: { token: cursor?.token ?? JSON.stringify({ sessions: {} }) } }
+    }
+    const report = probe.report
+    const previous = decodeCursor(cursor)
+    const nowIso = this.now().toISOString()
+    const runs: FleetRun[] = []
+    const slots: NonNullable<AgentCursor['sessions']> = {}
+    let overflow = previous.overflow ?? 0
+    const seen = new Set<string>()
+    for (const engine of AGENT_ENGINES) {
+      const section = this.engineOf(report, engine)
+      for (const session of section.sessions ?? []) {
+        const key = `${engine}:${session.id}`
+        seen.add(key)
+        const status = runStatusOf(session)
+        const before = previous.sessions?.[key]?.state
+        if (before === undefined) {
+          if (status === 'failed' || status === 'timeout') {
+            const run: FleetRun = { jobId: engine, startedAt: session.lastActivityAt ?? nowIso, status, exitDetail: this.mask(exitDetailOf(engine, session)) }
+            runs.push(run)
+          }
+        } else if (before !== status) {
+          runs.push({ jobId: engine, startedAt: session.lastActivityAt ?? nowIso, status, exitDetail: this.mask(exitDetailOf(engine, session)) })
+        }
+        slots[key] = { engine, state: status, updatedAt: session.lastActivityAt ?? nowIso }
+      }
+    }
+    // Sessions that left the snapshot: a terminal `ok` run named `session closed`
+    // (詳設 §5.3 rule 2), then the slot is gone.
+    for (const [key, slot] of Object.entries(previous.sessions ?? {})) {
+      if (seen.has(key)) continue
+      runs.push({ jobId: slot.engine, startedAt: nowIso, finishedAt: nowIso, status: 'ok', exitDetail: this.mask(`session closed (${shortId(key.split(':').slice(1).join(':') || key)})`) })
+    }
+    const bounded = boundCursor(slots) ?? {}
+    if (Object.keys(slots).length > CURSOR_SLOTS) overflow += Object.keys(slots).length - CURSOR_SLOTS
+    const next: AgentCursor = { sessions: bounded, since: nowIso, flagged: previous.flagged ?? {}, overflow }
+    void CURSOR_TTL_MS
+    return { runs, cursor: { token: JSON.stringify(next) } }
+  }
+
+  /** The closed error list of 詳設 §6.3, deduplicated by the cursor's flag set. */
+  async fetchErrorEntries(cursor: SinceCursor | null, signal?: AbortSignal): Promise<{ entries: ErrorEntry[]; cursor: SinceCursor }> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) {
+      return { entries: [], cursor: { token: cursor?.token ?? JSON.stringify({ sessions: {} }) } }
+    }
+    const report = probe.report
+    const previous = decodeCursor(cursor)
+    const flagged: Record<string, string> = {}
+    const entries: ErrorEntry[] = []
+    const scan = report.processScan ?? []
+    for (const engine of AGENT_ENGINES) {
+      const section = this.engineOf(report, engine)
+      const sessions = section.sessions ?? []
+      for (const session of sessions) {
+        const entry = errorOfSession(this.id, engine, report.machine ?? this.machine, session)
+        if (entry === null) continue
+        const key = `${engine}:${session.id}:${entry.raw.endsWith(':heartbeat') ? 'heartbeat' : 'session'}`
+        flagged[key] = entry.severity
+        const wasFlagged = previous.flagged?.[key]
+        if (wasFlagged !== undefined) continue
+        entries.push({ ...entry, message: this.mask(entry.message) })
+      }
+      // Engine process absent: the engine claims activity but no process matches
+      // its exe basename (`engine-process-absent`, 詳設 §6.3/6.4).
+      const claimsActivity = sessions.some((session) => runStatusOf(session) === 'running')
+      if (section.present === true && claimsActivity && scan.length > 0 && !engineProcessPresent(scan, engine)) {
+        const key = `${engine}:process`
+        flagged[key] = 'critical'
+        if (previous.flagged?.[key] === undefined) {
+          entries.push({
+            sourceId: this.id,
+            occurredAt: this.now().toISOString(),
+            severity: 'critical',
+            message: this.mask(`agent process absent on ${report.machine ?? this.machine}/${engine}`),
+            raw: `${report.machine ?? this.machine}:${engine}:process`,
+          })
+        }
+      }
+    }
+    return { entries, cursor: { token: JSON.stringify({ sessions: previous.sessions ?? {}, since: previous.since ?? '', flagged, overflow: previous.overflow ?? 0 }) } }
+  }
+
+  /** Session records the watch persists into `workbench_fleet_agent_sessions`. */
+  async fetchSessions(signal?: AbortSignal): Promise<AgentSessionRecord[]> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) return []
+    const report = probe.report
+    const machine = report.machine ?? this.machine
+    const records: AgentSessionRecord[] = []
+    for (const engine of AGENT_ENGINES) {
+      const section = this.engineOf(report, engine)
+      for (const session of section.sessions ?? []) {
+        records.push({
+          sourceId: this.id,
+          machine,
+          engine,
+          sessionId: session.id,
+          state: uiStateOf(session),
+          title: session.title === null || session.title === undefined ? null : this.mask(session.title),
+          model: session.model === null || session.model === undefined ? null : this.mask(session.model),
+          lastActivityAt: session.lastActivityAt ?? this.now().toISOString(),
+          heartbeatAt: session.state === 'running' ? session.lastActivityAt ?? null : null,
+          tokensToday: session.tokensToday ?? null,
+          waitingOn: session.waitingOn ?? null,
+        })
+      }
+    }
+    return records
+  }
+
+  /** Probe reachability only: a failed probe is `down`, never a thrown round. */
+  async health(signal?: AbortSignal): Promise<SourceHealth> {
+    const probe = await this.probe(signal)
+    const checkedAt = this.now().toISOString()
+    if (probe.report === null) {
+      return { sourceId: this.id, state: 'down', latencyMs: probe.latencyMs, checkedAt, consecutiveFailures: 1, message: `probe rc=${String(probe.code)} (no JSON report)` }
+    }
+    const absent = AGENT_ENGINES.filter((engine) => this.engineOf(probe.report as ProbeReport, engine).present !== true)
+    if (absent.length === AGENT_ENGINES.length) {
+      return { sourceId: this.id, state: 'down', latencyMs: probe.latencyMs, checkedAt, consecutiveFailures: 1, message: 'probe reachable but no engine data source is present' }
+    }
+    return { sourceId: this.id, state: 'up', latencyMs: probe.latencyMs, checkedAt, consecutiveFailures: 0, message: absent.length === 0 ? null : `absent: ${absent.join(',')}` }
+  }
+}
+
+/** Engine -> exe basename match table (詳設 §6.4). `zcode-cli`/`zcode.real` belong to zcode. */
+export function engineProcessPresent(scan: readonly { readonly exe: string }[], engine: AgentEngine): boolean {
+  const names: Record<AgentEngine, readonly string[]> = { opencode: ['opencode'], zcode: ['zcode', 'zcode-cli', 'zcode.real'], omo: ['omo'] }
+  return scan.some((entry) => names[engine].some((name) => entry.exe === name || entry.exe.startsWith(`${name}-`) || entry.exe.startsWith(`${name}.`)))
+}
