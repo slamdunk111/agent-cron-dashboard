@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChangeEvent } from '../contracts/events.ts'
-import type { FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../contracts/records.ts'
+import type { AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../contracts/records.ts'
 import { eventKeyOf as errorEventKeyOf } from '../packages/agent-cron-dashboard/src/fleet/event-key.ts'
 import { DOMAIN_NAMES, LEDGER_KEYS, SNAPSHOT_MAX_BYTES, SNAPSHOT_PATH, decodeRow, emptySnapshot, mountP7, snapshotOf, type DomainTables } from '../packages/agent-cron-dashboard/src/ui/p7-routes.ts'
 
@@ -74,6 +74,20 @@ const ERROR: IssueRecord = {
   verifiedAt: null,
 }
 
+const AGENT: AgentSessionRecord = {
+  sourceId: 'agent-gmk',
+  machine: 'gmk',
+  engine: 'omo',
+  sessionId: 'sess-1',
+  state: 'running',
+  title: 'fix the probe',
+  model: 'glm-5.3',
+  lastActivityAt: '2026-11-09T09:00:00+08:00',
+  heartbeatAt: '2026-11-09T09:00:00+08:00',
+  tokensToday: 1200,
+  waitingOn: null,
+}
+
 const HEALTH: SourceHealth = {
   sourceId: 'hermes-nas',
   state: 'up',
@@ -98,12 +112,13 @@ function tables(overrides: Partial<DomainTables> = {}): DomainTables {
     errors: tableOf({ [ERROR.recordId]: ERROR }),
     events: tableOf(prEvents),
     health: tableOf({ 'hermes-nas': HEALTH }),
+    agentSessions: tableOf({ 'agent-gmk:omo:sess-1': AGENT }),
     ...overrides,
   }
 }
 
 describe('snapshotOf: the domain projection', () => {
-  it('projects the six tables into the snapshot and names nothing missing', () => {
+  it('projects the seven tables into the snapshot and names nothing missing', () => {
     const snapshot = snapshotOf(tables(), NOW)
     expect(snapshot.missing).toEqual([])
     expect(snapshot.at).toBe(NOW.toISOString())
@@ -116,6 +131,9 @@ describe('snapshotOf: the domain projection', () => {
     expect(snapshot.events).toHaveLength(1)
     expect(snapshot.events[0]!.subjectKey).toBe('error/hermes-nas-0df790358866')
     expect(snapshot.events[0]!.index).toBe(7)
+    expect(snapshot.agents).toHaveLength(1)
+    expect(snapshot.agents?.[0]?.engine).toBe('omo')
+    expect(snapshot.agents?.[0]?.tokensToday).toBe(1200)
   })
 
   it('keeps the ledger at exactly six top-level keys and never carries sample text', () => {
@@ -130,7 +148,7 @@ describe('snapshotOf: the domain projection', () => {
 
   it('names every domain it could not read and still answers with the rest', () => {
     const snapshot = snapshotOf({ pr: tables().pr, jobs: tables().jobs }, NOW)
-    expect(snapshot.missing).toEqual(['workbench_snapshot_issue', 'workbench_fleet_errors', 'workbench_events', 'workbench_fleet_health'])
+    expect(snapshot.missing).toEqual(['workbench_snapshot_issue', 'workbench_fleet_errors', 'workbench_events', 'workbench_fleet_health', 'workbench_fleet_agent_sessions'])
     expect(snapshot.community.pr).toHaveLength(1)
     expect(snapshot.community.issue).toEqual([])
     expect(snapshot.ledger).toEqual([])
@@ -272,11 +290,13 @@ describe('the domain spelling table', () => {
     expect(DOMAIN_NAMES.errors).toEqual({ domain: 'workbench_fleet_errors', table: 'records' })
     expect(DOMAIN_NAMES.events).toEqual({ domain: 'workbench_events', table: 'events' })
     expect(DOMAIN_NAMES.health).toEqual({ domain: 'workbench_fleet_health', table: 'health' })
+    expect(DOMAIN_NAMES.agentSessions).toEqual({ domain: 'workbench_fleet_agent_sessions', table: 'sessions' })
   })
 
-  it('an empty snapshot names all six domains missing', () => {
+  it('an empty snapshot names all seven domains missing', () => {
     const snapshot = emptySnapshot(NOW)
-    expect(snapshot.missing).toHaveLength(6)
+    expect(snapshot.missing).toHaveLength(7)
+    expect(snapshot.agents).toEqual([])
     expect(snapshot.ledger).toEqual([])
     expect(snapshot.truncated).toBe(false)
   })
