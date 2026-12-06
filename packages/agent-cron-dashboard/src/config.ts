@@ -31,7 +31,7 @@ const fleetSsh = z.object({
 
 const fleetSource = z.object({
   id: z.string().required(),
-  kind: z.union(['hermes-ssh', 'jiuwenswarm-local', 'ssh-sqlite'] as const).required(),
+  kind: z.union(['hermes-ssh', 'jiuwenswarm-local', 'ssh-sqlite', 'agent-status-ssh'] as const).required(),
   label: z.string(),
   enabled: z.boolean().default(true),
   ssh: fleetSsh,
@@ -47,6 +47,7 @@ const fleetSource = z.object({
  * requirements) run in the typed layer on every `apply`.
  */
 export const Config = z.object({
+  withFleet: z.boolean().default(false),
   identities: z.array(identity).default([]),
   watch: z
     .object({
