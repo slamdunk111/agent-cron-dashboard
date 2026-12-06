@@ -10,3 +10,6 @@ coverage/
 build/
 .omo/
 .omo/
+.pnpm-store/
+__pycache__/
+logs/

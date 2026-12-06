@@ -60,7 +60,9 @@ export function initialView(): ViewState {
 
 /** Theme-token styles; a missing token only degrades the look (plan §3.8). */
 const STYLES = {
-  root: { background: 'var(--dsw-alias-fill-secondary, #f7f8fa)', color: 'var(--dsw-alias-font-primary, #1b1f27)', borderRadius: 12, padding: 16, font: '13px/1.5 system-ui, sans-serif', minHeight: 0, overflow: 'auto' },
+  // P9 addendum 4: the fallback itself follows the theme, so a host without the
+  // alias tokens no longer pins a light surface in dark mode (`light-dark()`).
+  root: { background: 'var(--dsw-alias-fill-secondary, light-dark(#f7f8fa, #16181c))', color: 'var(--dsw-alias-font-primary, light-dark(#1b1f27, #e6e8ec))', colorScheme: 'light dark', borderRadius: 12, padding: 16, font: '13px/1.5 system-ui, sans-serif', minHeight: 0, overflow: 'auto' },
   header: { display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 12 },
   title: { fontSize: 20, fontWeight: 600, margin: 0 },
   muted: { color: 'var(--dsw-alias-font-secondary, #5b6472)', fontSize: 12 },
@@ -76,7 +78,7 @@ const STYLES = {
   cell: { borderBottom: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', padding: '4px 8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' },
   rowButton: { background: 'transparent', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' },
   drawer: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)', display: 'flex', justifyContent: 'flex-end' },
-  panel: { width: 460, maxWidth: '100%', background: 'var(--dsw-alias-fill-primary, #fff)', padding: 16, overflow: 'auto' },
+  panel: { width: 460, maxWidth: '100%', background: 'var(--dsw-alias-fill-primary, light-dark(#fff, #202329))', padding: 16, overflow: 'auto' },
   field: { display: 'flex', gap: 8, padding: '2px 0' },
   fieldKey: { minWidth: 96, color: 'var(--dsw-alias-font-secondary, #5b6472)' },
   timeline: { margin: '8px 0', paddingLeft: 12, borderLeft: '2px solid var(--dsw-alias-border-l3, #d8dbe0)' },

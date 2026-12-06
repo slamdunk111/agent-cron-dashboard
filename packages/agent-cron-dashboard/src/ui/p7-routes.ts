@@ -18,7 +18,7 @@
  *   event body or the row is dropped.
  */
 import type { ChangeEvent } from '../../../../contracts/events.ts'
-import type { FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
+import type { AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
 import { maskSecrets } from '../fleet/secret-mask.ts'
 import { decodeEventKey } from '../fleet/event-key.ts'
 
@@ -29,7 +29,7 @@ export const EVENT_LIMIT = 200
 /** Upper bound of the serialized snapshot; a bigger body sets `truncated`. */
 export const SNAPSHOT_MAX_BYTES = 1_048_576
 /** Per-segment row caps (the whole body has no hard ceiling; each segment is bounded). */
-export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200 } as const
+export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72 } as const
 
 /** One table as the storage domain hands it over. */
 interface Table<T> {
@@ -45,6 +45,8 @@ export interface DomainTables {
   readonly errors: Table<IssueRecord>
   readonly events: Table<ChangeEvent>
   readonly health: Table<SourceHealth>
+  /** P9: optional agent-session table (absent when no agent-status source is configured). */
+  readonly agentSessions?: Table<AgentSessionRecord>
 }
 
 /** The domain name → table name spelling every P4/P5/P6 mount already uses. */
@@ -55,6 +57,7 @@ export const DOMAIN_NAMES = {
   errors: { domain: 'workbench_fleet_errors', table: 'records' },
   events: { domain: 'workbench_events', table: 'events' },
   health: { domain: 'workbench_fleet_health', table: 'health' },
+  agentSessions: { domain: 'workbench_fleet_agent_sessions', table: 'sessions' },
 } as const
 
 /** One pull/merge request row (contract fields only). */
@@ -120,6 +123,21 @@ export interface HealthRow {
   readonly message: string | null
 }
 
+/** One agent-session row (P9): four-state badge plus the card columns of 詳設 §6.5. */
+export interface AgentRow {
+  readonly sourceId: string
+  readonly machine: string
+  readonly engine: string
+  readonly sessionId: string
+  readonly state: string
+  readonly title: string | null
+  readonly model: string | null
+  readonly lastActivityAt: string
+  readonly heartbeatAt: string | null
+  readonly tokensToday: number | null
+  readonly waitingOn: string | null
+}
+
 /** One event row (body values, decoded from the key). */
 export interface EventRow {
   readonly at: string
@@ -136,6 +154,8 @@ export interface UiSnapshot {
   readonly community: { readonly pr: readonly PrRow[]; readonly issue: readonly IssueRow[] }
   readonly fleet: { readonly health: readonly HealthRow[]; readonly jobs: readonly JobRow[] }
   readonly ledger: readonly LedgerRow[]
+  /** P9: the agent-status segment; optional so every P7 snapshot literal stays valid. */
+  readonly agents?: readonly AgentRow[]
   readonly events: readonly EventRow[]
   readonly missing: readonly string[]
   readonly truncated: boolean
@@ -196,6 +216,8 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
   if (eventEntries === null) missing.push('workbench_events')
   const healthRows = rowsOf(tables.health)
   if (healthRows === null) missing.push('workbench_fleet_health')
+  const agentRows = rowsOf(tables.agentSessions)
+  if (agentRows === null) missing.push('workbench_fleet_agent_sessions')
 
   const pr: PrRow[] = (prRows ?? []).map((row) => ({
     key: keyOf(row),
@@ -249,6 +271,22 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     message: row.message === null ? null : maskSecrets(row.message),
   })).sort((left, right) => left.sourceId.localeCompare(right.sourceId))
 
+  const agents: AgentRow[] = (agentRows ?? []).map((row) => ({
+    sourceId: row.sourceId,
+    machine: row.machine,
+    engine: row.engine,
+    sessionId: maskSecrets(row.sessionId),
+    state: row.state,
+    title: row.title === null ? null : maskSecrets(row.title),
+    model: row.model === null ? null : maskSecrets(row.model),
+    lastActivityAt: row.lastActivityAt,
+    heartbeatAt: row.heartbeatAt,
+    tokensToday: row.tokensToday,
+    waitingOn: row.waitingOn === null ? null : maskSecrets(row.waitingOn),
+  })).sort((left, right) =>
+    `${left.sourceId}/${left.engine}`.localeCompare(`${right.sourceId}/${right.engine}`) ||
+    right.lastActivityAt.localeCompare(left.lastActivityAt))
+
   const jobs: JobRow[] = (jobRows ?? []).map((row) => ({
     sourceId: row.sourceId,
     jobId: row.jobId,
@@ -284,6 +322,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     community: { pr: pr.slice(0, SEGMENT_CAPS.pr), issue: issue.slice(0, SEGMENT_CAPS.issue) },
     fleet: { health: health.slice(0, SEGMENT_CAPS.health), jobs: jobs.slice(0, SEGMENT_CAPS.jobs) },
     ledger: ledger.slice(0, SEGMENT_CAPS.ledger),
+    agents: agents.slice(0, SEGMENT_CAPS.agents),
     events: kept,
     missing,
     truncated:
@@ -292,7 +331,8 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
       issue.length > SEGMENT_CAPS.issue ||
       ledger.length > SEGMENT_CAPS.ledger ||
       jobs.length > SEGMENT_CAPS.jobs ||
-      health.length > SEGMENT_CAPS.health,
+      health.length > SEGMENT_CAPS.health ||
+      agents.length > SEGMENT_CAPS.agents,
   }
   let eventCount = kept.length
   if (byteLength(sized) > SNAPSHOT_MAX_BYTES) {
@@ -390,8 +430,9 @@ export function emptySnapshot(now = new Date()): UiSnapshot {
     community: { pr: [], issue: [] },
     fleet: { health: [], jobs: [] },
     ledger: [],
+    agents: [],
     events: [],
-    missing: ['workbench_snapshot_pr', 'workbench_snapshot_issue', 'workbench_fleet_jobs', 'workbench_fleet_errors', 'workbench_events', 'workbench_fleet_health'],
+    missing: ['workbench_snapshot_pr', 'workbench_snapshot_issue', 'workbench_fleet_jobs', 'workbench_fleet_errors', 'workbench_events', 'workbench_fleet_health', 'workbench_fleet_agent_sessions'],
     truncated: false,
   }
 }

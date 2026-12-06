@@ -11,7 +11,7 @@ import type { EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapsho
 export type { EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot }
 
 /** The page's own copy of the segment caps (asserted equal to `SEGMENT_CAPS` in tests). */
-export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200 } as const
+export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72 } as const
 /** The event ceiling the route slices to (`EVENT_LIMIT`). */
 export const PAGE_EVENT_LIMIT = 200
 
