@@ -77,3 +77,30 @@ describe('fleet mount on the row (P5)', () => {
     expect(report.stats.fleetJobs).toBeNull()
   })
 })
+
+describe('fleet mount through apply (P9 addendum 0 boot order, P0-1/P0-2)', () => {
+  it('mounts and starts the watch when withFleet is only in the config', async () => {
+    const ctx = await compose()
+    const { apply, getWorkbenchService } = await import('../packages/agent-cron-dashboard/src/index.ts')
+    const { FleetWatchService } = await import('../packages/agent-cron-dashboard/src/fleet/fleet-watch.ts')
+    // The constructor runs with `autoStart: false`; only the mount may start the
+    // timer, exactly once, after the watch is in seat.
+    const start = vi.spyOn(FleetWatchService.prototype, 'start')
+    try {
+      const previous = getWorkbenchService()
+      apply(ctx, { withFleet: true })
+      // `getWorkbenchService()` may still answer a service published by an
+      // earlier test, so the start call is the mount's own progress signal.
+      await vi.waitFor(() => expect(start).toHaveBeenCalled(), { timeout: 20_000 })
+      const service = getWorkbenchService()
+      expect(service).toBeDefined()
+      expect(service).not.toBe(previous)
+      expect(service?.fleetWatch).not.toBeNull()
+      expect(service?.fleetSources).toHaveLength(0)
+      expect(start).toHaveBeenCalledTimes(1)
+    } finally {
+      start.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  }, 30_000)
+})

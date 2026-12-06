@@ -564,6 +564,24 @@
           }
         ]
       }
+    },
+    {
+      "id": "agent-status-ssh-rejects-paths",
+      "expect": "reject",
+      "config": {
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh",
+            "ssh": {
+              "host": "gmk"
+            },
+            "paths": {
+              "state": "/home/gmk/.opencode"
+            }
+          }
+        ]
+      }
     }
   ]
 }

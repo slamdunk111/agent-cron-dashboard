@@ -862,18 +862,35 @@ function statusText(service: WorkbenchService, scope: 'all' | 'community' | 'fle
  * @returns the uninstaller for the effect.
  */
 function mountP5(ctx: Context, options: RowOptions): () => void {
-  const service = workbenchService
-  // P9 addendum 0: `withFleet` is now a config key too (the production switch);
-  // the RowOptions injection used by the smoke keeps working unchanged.
-  const fleetOn = options.withFleet === true || service?.config.withFleet === true
-  if (!fleetOn || service === undefined) return () => undefined
   const log = (line: string) => {
     ctx.logger?.('workbench')?.info?.(line)
     console.log(line)
   }
   let watch: FleetWatchService | null = null
+  let mounted: WorkbenchService | undefined
   let stopped = false
   void Promise.resolve().then(async () => {
+    // P9 addendum 0 (P0-1): the row service is published one microtask after
+    // `apply` registers this effect — the same ordering fact `mountP6`
+    // documents — so a flag read at effect time sees `undefined` even when
+    // `withFleet: true` sits in the config. Wait (bounded) for the service,
+    // then decide on its resolved config. Without this wait every real-host
+    // boot returned a silent no-op and no watch was ever mounted.
+    const service = await waitForRowService()
+    if (stopped) return
+    if (service === undefined) {
+      log('p5 skipped: the workbench row service never published; the fleet watch stays unmounted')
+      return
+    }
+    mounted = service
+    // `withFleet` is both a config key (the production switch) and a
+    // `RowOptions` injection (the smoke seam); either one turning it on mounts
+    // the watch.
+    const fleetOn = options.withFleet === true || service.config.withFleet === true
+    if (!fleetOn) {
+      log('p5 idle: withFleet=false in the config; the fleet watch stays unmounted')
+      return
+    }
     const tables = await waitForFleetTables(service)
     if (tables === undefined) {
       log('p5 skipped: fleet storage domains did not open; the fleet watch stays unmounted')
@@ -889,10 +906,14 @@ function mountP5(ctx: Context, options: RowOptions): () => void {
         intervalMs: service.config.poll.fleetIntervalMs,
         backoffMaxMs: service.config.poll.backoffMaxMs,
         log,
+        // The production switch owns its timer: construct without an implicit
+        // start so a failed construction cannot leave a live timer behind,
+        // then start explicitly once the watch is in seat (P9 addendum 0 P0-2).
         autoStart: false,
         ...(options.onRound === undefined ? {} : { onRound: options.onRound }),
       })
       service.fleetWatch = watch
+      watch.start()
       log(`p5 ready: ${String(sources.length)} fleet source(s), interval ${String(service.config.poll.fleetIntervalMs)}ms`)
     } catch (error: unknown) {
       log(`p5 skipped: fleet watch failed to start (${error instanceof Error ? error.message : String(error)})`)
@@ -901,8 +922,10 @@ function mountP5(ctx: Context, options: RowOptions): () => void {
   return () => {
     stopped = true
     watch?.stop()
-    service.fleetWatch = null
-    service.fleetSources = []
+    if (mounted !== undefined) {
+      mounted.fleetWatch = null
+      mounted.fleetSources = []
+    }
   }
 }
 
