@@ -1,0 +1,63 @@
+{
+  "note": "Baseline 8aec5ef encoder output (codec shape) plus the baseline write-site template (literal shape); never hand-written, never produced by the widened encoder.",
+  "baseline": "8aec5ef",
+  "encoder": "git show 8aec5ef:packages/agent-cron-dashboard/src/fleet/event-key.ts",
+  "entries": [
+    {
+      "shape": "codec",
+      "at": "2026-11-09T00:00:00.000Z",
+      "subjectKey": "error/hermes-nas-5d086e1fb6d4",
+      "kind": "error-record-opened",
+      "index": 1,
+      "key": "2026F11F09T00c00c00D000ZWerrorShermesUnasU5d086e1fb6d4VerrorMrecordMopenedX1"
+    },
+    {
+      "shape": "codec",
+      "at": "2026-11-09T08:00:00.000+08:00",
+      "subjectKey": "error/jiuwen_gmk-a1b2c3d4e5f6",
+      "kind": "error-record-verified",
+      "index": 4,
+      "key": "2026F11F09T08c00c00D000d08c00WerrorSjiuwen_gmkUa1b2c3d4e5f6VerrorMrecordMverifiedX4"
+    },
+    {
+      "shape": "codec",
+      "at": "2026-11-09T08:00:00.000-05:00",
+      "subjectKey": "error/a.b-c_d",
+      "kind": "error-record-reopened",
+      "index": 3,
+      "key": "2026F11F09T08c00c00D000F05c00WerrorSaTbUc_dVerrorMrecordMreopenedX3"
+    },
+    {
+      "shape": "codec",
+      "at": "2026-11-09T09:00:00.000+08:00",
+      "subjectKey": "error/fixture-hermes-0123456789ab",
+      "kind": "error-record-opened",
+      "index": 5,
+      "key": "2026F11F09T09c00c00D000d08c00WerrorSfixtureUhermesU0123456789abVerrorMrecordMopenedX5"
+    },
+    {
+      "shape": "literal",
+      "at": "2026-12-05T10:11:12.000+08:00",
+      "subjectKey": "nas/cron-1",
+      "kind": "run-failed",
+      "index": 2,
+      "key": "2026-12-05T10:11:12.000+08:00|nas/cron-1|run-failed|2"
+    },
+    {
+      "shape": "literal",
+      "at": "2026-12-05T10:12:12.000+08:00",
+      "subjectKey": "github/slamdunk111/agent-cron-dashboard/7",
+      "kind": "pr-ci-failed",
+      "index": 6,
+      "key": "2026-12-05T10:12:12.000+08:00|github/slamdunk111/agent-cron-dashboard/7|pr-ci-failed|6"
+    },
+    {
+      "shape": "literal",
+      "at": "2026-11-09T08:00:00.000+08:00",
+      "subjectKey": "error/x",
+      "kind": "error-record-opened",
+      "index": 9,
+      "key": "2026-11-09T08:00:00.000+08:00|error/x|error-record-opened|9"
+    }
+  ]
+}

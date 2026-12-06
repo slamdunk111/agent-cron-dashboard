@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Monorepo for the dsh personal workbench: community PR/issue watch + fleet cron monitoring.",
   "license": "MIT",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@11.5.0",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",

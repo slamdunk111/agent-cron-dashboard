@@ -1437,7 +1437,7 @@ export type {
  * cursor, the three adapters, the grading table and the watch.
  */
 export { assertReadOnly, buildRemoteCommand, makeRunRemote, sshArgs, stripTunnelNoise, type RemoteReadonly, type RemoteResult, type RunRemote, type SshTarget, type RunRemoteDeps } from './fleet/ssh-exec.ts'
-export { advance, parseLogLines, type FileMark, type ParsedLogLine, type TailResult } from './fleet/log-tail.ts'
+export { advance, parseLogLines, type FileMark, type ParseLogLinesOptions, type ParsedLogLine, type TailResult } from './fleet/log-tail.ts'
 export { HermesSshAdapter, HERMES_DEFAULTS, HERMES_LOG_WINDOW_BYTES, jobOf, markOf, parseJobsJson, parseJsonRows, runsFromRows, runsSql, type HermesOptions, type HermesRunRow } from './fleet/hermes-ssh.ts'
 export { JiuwenswarmLocalAdapter, JIUWENSWARM_PATHS, jobOf as jiuwenswarmJobOf, ledgerSql, parseJobs, parseSqliteJson, runOf, statusOfRow, type JiuwenswarmOptions, type JiuwenswarmRunRow, type LocalFiles, type LocalServiceProbe } from './fleet/jiuwenswarm-local.ts'
 export { GenericSshSqliteAdapter, boundarySql, errorOfRow, jobOfRow, parseRows, runOfRow, type GenericOptions, type GenericNotes, type GenericSourceConfig } from './fleet/generic-ssh-sqlite.ts'
