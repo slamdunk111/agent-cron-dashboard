@@ -31,6 +31,11 @@
     },
     "notify": {
       "$ref": "#/$defs/notify"
+    },
+    "withFleet": {
+      "description": "Mount the fleet watch (P9 addendum 0: the production switch, previously only reachable through RowOptions in the smoke).",
+      "type": "boolean",
+      "default": false
     }
   },
   "$defs": {
@@ -128,7 +133,8 @@
           "enum": [
             "hermes-ssh",
             "jiuwenswarm-local",
-            "ssh-sqlite"
+            "ssh-sqlite",
+            "agent-status-ssh"
           ]
         },
         "label": {
@@ -229,6 +235,33 @@
             "required": [
               "ssh",
               "query"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "agent-status-ssh"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "ssh": {
+                "$ref": "#/$defs/fleetSshAgent"
+              },
+              "paths": false,
+              "query": false,
+              "runsQuery": false,
+              "jobsQuery": false,
+              "errorsQuery": false
+            },
+            "required": [
+              "ssh"
             ]
           }
         }
@@ -432,6 +465,33 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "fleetSshAgent": {
+      "description": "SSH block of an agent-status-ssh source: host plus the non-interactive options; the probe owns the database and log paths, so dbPath/errorsLog are refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host"
+      ],
+      "properties": {
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[A-Za-z0-9_.:@][A-Za-z0-9_.@:-]*$"
+        },
+        "sshOptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^(?:ConnectTimeout|BatchMode|StrictHostKeyChecking|ServerAliveInterval|ServerAliveCountMax|ConnectTimeout|IdentityFile|Port|User|KeepAliveInterval|ConnectRetries)=[A-Za-z0-9_.:=/,@-]+$"
+          },
+          "maxItems": 8,
+          "description": "Non-interactive ssh options; only a fixed key allowlist (no ProxyCommand/LocalCommand/ProxyJump)."
         }
       }
     }

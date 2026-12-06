@@ -18,7 +18,7 @@
  * Usage: node scripts/build-bundles.mjs
  */
 import { build } from 'esbuild'
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -52,6 +52,12 @@ async function main() {
     mkdirSync(outDir, { recursive: true })
     for (const asset of ['locale', 'icon.svg', 'cordis.patch.yml']) {
       cpSync(resolve(pkgDir, asset), resolve(outDir, asset), { recursive: true })
+    }
+    // The P9 probe ships inside the package (`assets/`); `dsh-forge-gitcode` has
+    // no assets directory, so the copy is conditional (外审 P0-2: an unconditional
+    // cpSync would ENOENT on that package).
+    if (existsSync(resolve(pkgDir, 'assets'))) {
+      cpSync(resolve(pkgDir, 'assets'), resolve(outDir, 'assets'), { recursive: true })
     }
     const manifest = JSON.parse(readFileSync(resolve(pkgDir, 'package.json'), 'utf8'))
     manifest.private = true

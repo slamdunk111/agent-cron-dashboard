@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""agent_status_probe.py -- one-shot, read-only coding-agent status probe (P9).
+
+The host feeds this file to a remote machine over ssh stdin:
+
+    ssh <host> python3 - --engine=all
+
+and reads one JSON object from stdout. Nothing else is written: the probe never
+creates, appends or touches a user file. The single carve-out the design names
+(详设 S13 clause, momus P1-4) is SQLite itself: opening a live WAL database with
+`mode=ro` makes the reader update the `-shm` read-mark, which is a concurrency
+side effect of a read-only open, not a data write. No `-shm`/`-wal` file is
+created by this code for a database that does not already carry them.
+
+Hard rules (plan S2, 详设 S13):
+  * stdlib only (sqlite3, glob, json, os, sys, time, subprocess);
+  * read-only: sqlite `mode=ro`, glob/stat/open-read, /proc read, `ps` pid+comm;
+  * env, credentials, `~/.local/share/opencode/auth.json` and
+    `~/.zcode/cli/rollout/model-io-sess_*.jsonl` are never opened or echoed;
+  * process scan emits `{pid, exe}` only -- cmdline is never read;
+  * one JSON object, session cap 40/engine, title cap 120 chars, 256KiB body cap.
+
+`--selftest` runs the red-line assertions against a throwaway temp tree and
+prints `SELFTEST OK n=<count>`; it never touches the real home.
+"""
+import glob
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+MAX_SESSIONS = 40
+TITLE_MAX = 120
+OUTPUT_CAP = 256 * 1024
+ACTIVE_WINDOW_MS = 5 * 60 * 1000
+HEARTBEAT_MS = 15 * 60 * 1000
+PROCESS_CAP = 2000
+
+# Engine -> exe basename match table (详设 S6.4; G2 three-machine readings pinned).
+ENGINE_EXE = {
+    "opencode": ("opencode",),
+    "zcode": ("zcode", "zcode-cli", "zcode.real"),
+    "omo": ("omo",),
+}
+
+# The four SQLite databases the probe may open (read-only URI only).
+OPENCODE_DB = os.path.join(".local", "share", "opencode", "opencode.db")
+ZCODE_DB = os.path.join(".zcode", "cli", "db", "db.sqlite")
+OMO_SESSIONS = os.path.join(".omo", "agent", "sessions")
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def iso_of_ms(ms):
+    """Millisecond epoch (the shape every engine stores) -> ISO 8601 UTC."""
+    if ms is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000.0, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def iso_of_text(text):
+    """Normalise an ISO text timestamp; unknown shapes stay None (no guessing)."""
+    if not isinstance(text, str) or len(text) < 10:
+        return None
+    return text
+
+
+def clip(text, limit=TITLE_MAX):
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if text == "":
+        return None
+    return text[:limit]
+
+
+def local_midnight_ms(at_ms):
+    stamp = time.localtime(at_ms / 1000.0)
+    start = time.mktime((stamp.tm_year, stamp.tm_mon, stamp.tm_mday, 0, 0, 0, 0, 0, -1))
+    return int(start * 1000)
+
+
+def scan_processes():
+    """`{pid, exe}` for every process; comm only, never cmdline."""
+    out = []
+    if os.path.isdir("/proc"):
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            comm = os.path.join("/proc", name, "comm")
+            try:
+                with open(comm, "r", encoding="utf-8", errors="replace") as handle:
+                    exe = handle.read().strip()
+            except OSError:
+                continue
+            if exe:
+                out.append({"pid": int(name), "exe": exe[:64]})
+            if len(out) >= PROCESS_CAP:
+                break
+        return out
+    try:
+        raw = subprocess.run(["ps", "-axo", "pid,comm"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return out
+    for line in raw.splitlines()[1:]:
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        out.append({"pid": int(parts[0]), "exe": os.path.basename(parts[1])[:64]})
+        if len(out) >= PROCESS_CAP:
+            break
+    return out
+
+
+def pid_alive(pid):
+    if pid is None:
+        return False
+    if os.path.isdir("/proc"):
+        return os.path.isdir(os.path.join("/proc", str(int(pid))))
+    try:
+        return subprocess.run(["ps", "-p", str(int(pid)), "-o", "pid="], capture_output=True, text=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def engine_process_present(scan, engine):
+    names = ENGINE_EXE.get(engine, ())
+    for entry in scan:
+        exe = entry["exe"]
+        for name in names:
+            if exe == name or exe.startswith(name + ".") or exe.startswith(name + "-"):
+                return True
+    return False
+
+
+def open_ro(path):
+    """Open one SQLite file strictly read-only; returns None when absent."""
+    if not os.path.isfile(path):
+        return None
+    try:
+        connection = sqlite3.connect("file:%s?mode=ro" % path.replace("?", "%3f"), uri=True, timeout=5)
+        connection.execute("PRAGMA query_only=1")
+        return connection
+    except sqlite3.Error:
+        return None
+
+
+def safe_query(connection, sql, params=(), limit=80):
+    try:
+        cursor = connection.execute(sql, params)
+        return cursor.fetchmany(limit)
+    except sqlite3.Error:
+        return []
+
+
+def json_column(text):
+    if not isinstance(text, str) or text == "":
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return None
+
+
+def session_state(active, failed=False, heartbeat_lost=False):
+    if heartbeat_lost:
+        return "timeout"
+    if failed:
+        return "failed"
+    if active:
+        return "running"
+    return "idle"
+
+
+def read_lines(path, tail_bytes=2 * 1024 * 1024):
+    """Read a text file, tailing only when it is large (bounded memory)."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as handle:
+        if size > tail_bytes:
+            handle.seek(size - tail_bytes)
+            handle.readline()
+            blob = handle.read()
+            return blob.decode("utf-8", errors="replace").splitlines()
+        return handle.read().decode("utf-8", errors="replace").splitlines()
+
+
+def parse_json_lines(lines):
+    out = []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+# --------------------------------------------------------------------------- omo
+def omo_section(home, at_ms):
+    root = os.path.join(home, OMO_SESSIONS)
+    files = glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)
+    files = [(os.path.getmtime(path), path) for path in files if os.path.isfile(path)]
+    files.sort(reverse=True)
+    sessions = []
+    for mtime, path in files[:MAX_SESSIONS]:
+        try:
+            lines = read_lines(path)
+        except OSError:
+            continue
+        records = parse_json_lines(lines)
+        header = records[0] if records else {}
+        session_id = header.get("id") if isinstance(header, dict) else None
+        if not isinstance(session_id, str) or session_id == "":
+            session_id = os.path.basename(path).rsplit("_", 1)[-1].replace(".jsonl", "")
+        last_activity = iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None
+        title = None
+        model = None
+        stop = None
+        waiting_on = None
+        run_active = False
+        tokens = 0
+        midnight = local_midnight_ms(at_ms)
+        for record in records[1:]:
+            if not isinstance(record, dict):
+                continue
+            kind = record.get("type")
+            if kind == "session-lifecycle":
+                state = record.get("state") if isinstance(record.get("state"), dict) else record
+                if isinstance(state, dict):
+                    if state.get("runActive") is True:
+                        run_active = True
+                    if isinstance(state.get("waitingOn"), str) and state.get("waitingOn") != "":
+                        waiting_on = clip(state.get("waitingOn"), 80)
+                    stamp = iso_of_text(state.get("since"))
+                    if stamp is not None:
+                        last_activity = stamp
+            if kind != "message":
+                continue
+            body = record.get("message") if isinstance(record.get("message"), dict) else record
+            role = body.get("role")
+            stamp = body.get("timestamp")
+            if isinstance(stamp, (int, float)):
+                iso = iso_of_ms(stamp)
+                if iso is not None:
+                    last_activity = iso
+            if role == "user" and title is None:
+                content = body.get("content")
+                if isinstance(content, str):
+                    title = clip(content)
+            if role == "assistant":
+                if isinstance(body.get("model"), str):
+                    model = body.get("model")
+                if isinstance(body.get("stopReason"), str):
+                    stop = body.get("stopReason")
+                usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+                if isinstance(stamp, (int, float)) and int(stamp) >= midnight:
+                    for key in ("totalTokens", "total_tokens", "inputTokens", "input_tokens", "outputTokens", "output_tokens"):
+                        value = usage.get(key)
+                        if isinstance(value, (int, float)):
+                            tokens += int(value)
+                            break
+        active = (at_ms - int(mtime * 1000)) < ACTIVE_WINDOW_MS or run_active
+        failed = stop == "error"
+        waiting = waiting_on is not None or stop == "stop"
+        state = session_state(active and not failed, failed=failed)
+        if waiting and state != "failed":
+            state = "waiting"
+        entry = {
+            "id": session_id,
+            "title": title,
+            "model": clip(model, 80),
+            "startedAt": iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None,
+            "lastActivityAt": last_activity or iso_of_ms(int(mtime * 1000)),
+            "state": state,
+            "stopReason": stop,
+            "waitingOn": waiting_on,
+            "tokensToday": tokens if tokens > 0 else None,
+        }
+        sessions.append(entry)
+    sessions.sort(key=lambda row: row.get("lastActivityAt") or "", reverse=True)
+    return {"present": os.path.isdir(root), "sessions": sessions}
+
+
+# ---------------------------------------------------------------------- opencode
+def opencode_section(home, at_ms):
+    path = os.path.join(home, OPENCODE_DB)
+    connection = open_ro(path)
+    if connection is None:
+        return {"present": False, "sessions": []}
+    midnight = local_midnight_ms(at_ms)
+    rows = safe_query(
+        connection,
+        "SELECT id,parent_id,title,model,time_created,time_updated,cost,tokens_input,tokens_output "
+        "FROM session_v2 WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT %d" % MAX_SESSIONS,
+        limit=MAX_SESSIONS,
+    )
+    if len(rows) == 0:
+        rows = safe_query(
+            connection,
+            "SELECT id,title,model,time_created,time_updated,cost,tokens_input,tokens_output "
+            "FROM session_v2 ORDER BY time_updated DESC LIMIT %d" % MAX_SESSIONS,
+            limit=MAX_SESSIONS,
+        )
+    activity = {}
+    for row in safe_query(connection, "SELECT session_id,MAX(time_updated) FROM message GROUP BY session_id LIMIT 200", limit=200):
+        if row and len(row) >= 2:
+            activity[row[0]] = row[1]
+    sessions = []
+    for row in rows:
+        if len(row) < 6:
+            continue
+        parent = row[1] if len(row) >= 9 else None
+        session_id = row[0]
+        title = row[2]
+        model_raw = row[3]
+        created = row[4]
+        updated = row[5]
+        if len(row) >= 9:
+            tokens_input, tokens_output = row[7], row[8]
+        else:
+            tokens_input = tokens_output = None
+        last = activity.get(session_id) or updated
+        active = isinstance(last, (int, float)) and (at_ms - int(last)) < ACTIVE_WINDOW_MS
+        model = None
+        parsed = json_column(model_raw)
+        if isinstance(parsed, dict) and isinstance(parsed.get("id"), str):
+            model = parsed.get("id")
+        elif isinstance(model_raw, str) and model_raw != "" and parsed is None:
+            model = model_raw
+        derived = safe_query(
+            connection,
+            "SELECT data FROM message WHERE session_id=? ORDER BY time_updated DESC LIMIT 4",
+            (session_id,),
+            limit=4,
+        )
+        stop = None
+        for (data,) in derived:
+            body = json_column(data) or {}
+            if body.get("role") != "assistant":
+                continue
+            if model is None and isinstance(body.get("model"), str):
+                model = body.get("model")
+            if isinstance(body.get("stopReason"), str):
+                stop = body.get("stopReason")
+            break
+        tokens_today = 0
+        if isinstance(created, (int, float)) and int(created) >= midnight:
+            for value in (tokens_input, tokens_output):
+                if isinstance(value, (int, float)):
+                    tokens_today += int(value)
+        failed = stop == "error"
+        state = session_state(active and not failed, failed=failed)
+        if stop == "stop" and state != "failed":
+            state = "waiting"
+        sessions.append(
+            {
+                "id": session_id,
+                "title": clip(title),
+                "model": clip(model, 80),
+                "startedAt": iso_of_ms(created),
+                "lastActivityAt": iso_of_ms(last),
+                "state": state,
+                "stopReason": stop,
+                "waitingOn": "stopReason=stop" if stop == "stop" else None,
+                "tokensToday": tokens_today if tokens_today > 0 else None,
+            }
+        )
+    connection.close()
+    sessions.sort(key=lambda row: row.get("lastActivityAt") or "", reverse=True)
+    return {"present": True, "sessions": sessions}
+
+
+# ------------------------------------------------------------------------ zcode
+def zcode_section(home, at_ms):
+    path = os.path.join(home, ZCODE_DB)
+    connection = open_ro(path)
+    if connection is None:
+        return {"present": False, "sessions": []}
+    midnight = local_midnight_ms(at_ms)
+    rows = safe_query(
+        connection,
+        "SELECT id,title,time_created,time_updated,time_archived FROM session ORDER BY time_updated DESC LIMIT %d" % MAX_SESSIONS,
+        limit=MAX_SESSIONS,
+    )
+    if len(rows) == 0:
+        rows = safe_query(connection, "SELECT id,title,time_created,time_updated FROM session ORDER BY time_updated DESC LIMIT %d" % MAX_SESSIONS, limit=MAX_SESSIONS)
+    usage = {}
+    today_tokens = {}
+    for row in safe_query(
+        connection,
+        "SELECT session_id,model_id,status,started_at,finish_reason,input_tokens,output_tokens FROM model_usage ORDER BY started_at DESC LIMIT 400",
+        limit=400,
+    ):
+        if not row or len(row) < 7:
+            continue
+        session_id, model_id, status, started_at, finish_reason, tokens_in, tokens_out = row[:7]
+        if session_id not in usage:
+            usage[session_id] = (model_id, status, started_at, finish_reason)
+        if isinstance(started_at, (int, float)) and int(started_at) >= midnight:
+            total = today_tokens.get(session_id, 0)
+            for value in (tokens_in, tokens_out):
+                if isinstance(value, (int, float)):
+                    total += int(value)
+            today_tokens[session_id] = total
+    presence = {}
+    for row in safe_query(connection, "SELECT session_id,process_id FROM session_runtime_presence LIMIT 400", limit=400):
+        if row and len(row) >= 2:
+            presence[row[0]] = row[1]
+    sessions = []
+    for row in rows:
+        if len(row) < 4:
+            continue
+        session_id, title, created, updated = row[0], row[1], row[2], row[3]
+        archived = row[4] if len(row) >= 5 else None
+        model_id, status, started_at, finish_reason = usage.get(session_id, (None, None, None, None))
+        pid = presence.get(session_id)
+        alive = pid_alive(pid)
+        heartbeat_lost = False
+        active = False
+        if status == "running":
+            stale = isinstance(started_at, (int, float)) and (at_ms - int(started_at)) > HEARTBEAT_MS
+            heartbeat_lost = (not alive) or stale
+            active = not heartbeat_lost
+        elif isinstance(updated, (int, float)) and (at_ms - int(updated)) < ACTIVE_WINDOW_MS and archived is None:
+            active = True
+        failed = status == "error"
+        state = session_state(active and not failed, failed=failed, heartbeat_lost=heartbeat_lost)
+        sessions.append(
+            {
+                "id": session_id,
+                "title": clip(title),
+                "model": clip(model_id, 80),
+                "startedAt": iso_of_ms(created),
+                "lastActivityAt": iso_of_ms(updated),
+                "state": state,
+                "stopReason": finish_reason if failed else None,
+                "waitingOn": None,
+                "tokensToday": today_tokens.get(session_id) or None,
+            }
+        )
+    if len(sessions) > MAX_SESSIONS:
+        sessions = sessions[:MAX_SESSIONS]
+    sessions.sort(key=lambda row: row.get("lastActivityAt") or "", reverse=True)
+    presence_pids = [int(pid) for pid in presence.values() if isinstance(pid, (int, float))]
+    running_since = None
+    for model_id, status, started_at, finish_reason in usage.values():
+        if status == "running" and isinstance(started_at, (int, float)):
+            running_since = int(started_at) if running_since is None else min(running_since, int(started_at))
+    section = {"present": True, "sessions": sessions, "presencePids": presence_pids[:80]}
+    if running_since is not None:
+        section["runningSince"] = running_since
+    connection.close()
+    return section
+
+
+def build_report(engines, machine, scan, at_ms):
+    for section in engines.values():
+        if len(section.get("sessions", [])) > MAX_SESSIONS:
+            section["sessions"] = section["sessions"][:MAX_SESSIONS]
+    report = {
+        "schema": 1,
+        "machine": machine,
+        "generatedAt": iso_of_ms(at_ms),
+        "engines": engines,
+        "processScan": [{"pid": entry["pid"], "exe": entry["exe"]} for entry in scan[:PROCESS_CAP]],
+        "truncated": False,
+    }
+    while len(json.dumps(report, separators=(",", ":")).encode("utf-8")) > OUTPUT_CAP:
+        longest = None
+        longest_len = 0
+        for name, section in engines.items():
+            count = len(section.get("sessions", []))
+            if count > longest_len:
+                longest, longest_len = name, count
+        if longest is None or longest_len == 0:
+            break
+        engines[longest]["sessions"].pop()
+        report["truncated"] = True
+    return report
+
+
+def selftest(argv):
+    checks = []
+    home = tempfile.mkdtemp(prefix="agent-status-probe-")
+    secret = "sk-selftest-do-not-leak-0123456789"
+    prompt_text = "selftest conversation text"
+    try:
+        os.makedirs(os.path.join(home, os.path.dirname(OPENCODE_DB)), exist_ok=True)
+        auth = os.path.join(home, ".local", "share", "opencode", "auth.json")
+        with open(auth, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"token": secret}))
+        rollout_dir = os.path.join(home, ".zcode", "cli", "rollout")
+        os.makedirs(rollout_dir, exist_ok=True)
+        rollout = os.path.join(rollout_dir, "model-io-sess_selftest.jsonl")
+        with open(rollout, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"request": secret}) + "\n")
+
+        connection = sqlite3.connect(os.path.join(home, OPENCODE_DB))
+        connection.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, title TEXT, model TEXT, time_created INTEGER, time_updated INTEGER, cost REAL, tokens_input INTEGER, tokens_output INTEGER)")
+        connection.execute("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)")
+        at = 1_796_000_000_000
+        connection.execute("INSERT INTO session_v2 VALUES ('s1',NULL,'probe selftest session',NULL,?,?,?,?,?)", (at - 3000, at - 1000, 0, 120, 30))
+        connection.execute("INSERT INTO message VALUES ('m1','s1',?,?,?)", (at - 1000, at - 1000, json.dumps({"role": "assistant", "model": "selftest-model", "stopReason": "stop"})))
+        connection.commit()
+        connection.close()
+        before = (os.path.getmtime(auth), os.path.getsize(auth), os.path.getsize(rollout))
+
+        os.makedirs(os.path.join(home, OMO_SESSIONS, "slug"), exist_ok=True)
+        omo = os.path.join(home, OMO_SESSIONS, "slug", "2026-12-02T10-00-00Z_selftest.jsonl")
+        with open(omo, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "session", "version": 3, "id": "omo-selftest", "timestamp": "2026-12-02T10:00:00.000Z", "cwd": "/tmp"}) + "\n")
+            handle.write(json.dumps({"type": "message", "message": {"role": "user", "content": "secret prompt " + prompt_text, "timestamp": at - 5000}}) + "\n")
+            handle.write(json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "error", "model": "selftest", "timestamp": at - 4000}}) + "\n")
+
+        engines = {
+            "omo": omo_section(home, at),
+            "opencode": opencode_section(home, at),
+            "zcode": zcode_section(home, at),
+        }
+        report = build_report(engines, "selftest", scan_processes(), at)
+        body = json.dumps(report, separators=(",", ":"))
+        checks.append(("json-single", body.startswith("{") and body.endswith("}")))
+        checks.append(("secret-absent", secret not in body and "sk-selftest" not in body))
+        checks.append(("auth-untouched", os.path.exists(auth)))
+        checks.append(("opencode-present", report["engines"]["opencode"]["present"] is True))
+        checks.append(("omo-session-shape", set(report["engines"]["omo"]["sessions"][0]) >= {"id", "state", "lastActivityAt"}))
+        checks.append(("title-cap", all(len(row.get("title") or "") <= TITLE_MAX for section in report["engines"].values() for row in section["sessions"])))
+        checks.append(("process-keys", all(set(entry) == {"pid", "exe"} for entry in report["processScan"])))
+        checks.append(("body-cap", len(body.encode("utf-8")) <= OUTPUT_CAP))
+        after = (os.path.getmtime(auth), os.path.getsize(auth), os.path.getsize(rollout))
+        checks.append(("no-user-write", before == after))
+        checks.append(("engine-exe-match", engine_process_present([{"pid": 1, "exe": "opencode"}], "opencode")))
+        checks.append(("pid-alive-shape", pid_alive(None) is False))
+        # 41 sessions must be cut to 40 with a named truncation flag.
+        many = {"omo": {"present": True, "sessions": [{"id": "x%d" % index} for index in range(41)]}}
+        capped = build_report(dict(many), "selftest", [], at)
+        checks.append(("session-cap", len(capped["engines"]["omo"]["sessions"]) <= MAX_SESSIONS))
+        failed = [name for name, ok in checks if not ok]
+        if failed:
+            print("SELFTEST FAIL: " + ", ".join(failed))
+            return 1
+        print("SELFTEST OK n=%d" % len(checks))
+        return 0
+    finally:
+        for root, dirs, files in os.walk(home, topdown=False):
+            for name in files:
+                try:
+                    os.unlink(os.path.join(root, name))
+                except OSError:
+                    pass
+            for name in dirs:
+                try:
+                    os.rmdir(os.path.join(root, name))
+                except OSError:
+                    pass
+        try:
+            os.rmdir(home)
+        except OSError:
+            pass
+
+
+ARGS_RE = re.compile(r"^--(?P<key>[a-z-]+)=(?P<value>[A-Za-z0-9_.:+-]{0,64})$")
+
+
+def parse_args(argv):
+    parsed = {}
+    for raw in argv:
+        match = ARGS_RE.match(raw)
+        if not match:
+            raise SystemExit("probe: refused argument outside --key=value shape: %r" % raw[:40])
+        parsed[match.group("key")] = match.group("value")
+    return parsed
+
+
+def main(argv):
+    args = parse_args(argv)
+    engine = args.get("engine", "all")
+    if engine not in ("all", "omo", "opencode", "zcode"):
+        raise SystemExit("probe: unknown --engine value")
+    if engine == "all" and "--selftest" in argv:
+        return selftest(argv)
+    home = args.get("home") or os.path.expanduser("~")
+    at_ms = int(args["now-ms"]) if "now-ms" in args else now_ms()
+    machine = args.get("machine") or os.uname().nodename
+    scan = scan_processes()
+    engines = {}
+    if engine in ("all", "omo"):
+        engines["omo"] = omo_section(home, at_ms)
+    if engine in ("all", "opencode"):
+        engines["opencode"] = opencode_section(home, at_ms)
+    if engine in ("all", "zcode"):
+        engines["zcode"] = zcode_section(home, at_ms)
+    report = build_report(engines, machine, scan, at_ms)
+    sys.stdout.write(json.dumps(report, separators=(",", ":"), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv[1:]:
+        sys.exit(selftest(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:]))

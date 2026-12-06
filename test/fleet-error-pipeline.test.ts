@@ -545,7 +545,7 @@ describe('event-key codec: path-safe, reversible for every shape the fleet produ
   })
 
   it('decodes the baseline 8aec5ef fixture byte for byte (regression lock: green before the widening)', () => {
-    const fixture = JSON.parse(readFileSync(resolve(root, '.omo/evidence/p8-master/fixtures/legacy-event-keys.json'), 'utf8')) as {
+    const fixture = JSON.parse(readFileSync(resolve(import.meta.dirname, 'fixtures/legacy-event-keys.json'), 'utf8')) as {
       entries: { shape: 'codec' | 'literal'; at: string; subjectKey: string; kind: string; index: number; key: string }[]
     }
     expect(fixture.entries.length).toBeGreaterThanOrEqual(7)

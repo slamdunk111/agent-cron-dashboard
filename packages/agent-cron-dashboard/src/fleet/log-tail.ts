@@ -54,13 +54,22 @@ const HERMES_LINE_RE = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2},\d{3})\s+(DEBUG|
 /** `2026-11-06 15:07:35 | tool | trace | ERROR | {json}`. */
 const PIPE_LINE_RE = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.\d{3})? \| ([^|]+?) \| ([^|]+?) \| (DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL) \| (.*)$/
 
-/** ISO with the machine's current offset; the log timestamps carry no zone. */
-function isoAt(datePart: string, timePart: string): string {
+/** Options for {@link parseLogLines}: which zone the zone-less log stamps are in. */
+export interface ParseLogLinesOptions {
+  /**
+   * UTC offset in minutes used to render the bare log timestamps (`480` → `+08:00`).
+   * Defaults to this machine's current offset; pass the explicit value a caller
+   * (config or fixture) pins instead of letting the host time zone decide.
+   */
+  readonly utcOffsetMinutes?: number
+}
+
+/** ISO with the given offset; the log timestamps carry no zone. */
+function isoAt(datePart: string, timePart: string, offsetMinutes: number): string {
   // both line shapes carry millisecond precision (hermes `,...`, pipe `.ddd`)
   const millis = timePart.replace(',', '.')
-  const minutes = -new Date().getTimezoneOffset()
-  const sign = minutes >= 0 ? '+' : '-'
-  const abs = Math.abs(minutes)
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const abs = Math.abs(offsetMinutes)
   const zone = `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`
   return `${datePart}T${millis}${zone}`
 }
@@ -96,9 +105,11 @@ export function advance(mark: FileMark | null, current: FileMark, windowText: st
  * Parse the two log shapes measured in probes (§4/§6) into structured lines.
  * @param shape - `hermes-errors` (`TS LEVEL logger: msg`) or `pipe` (`TS | module | trace | LEVEL | {json}`); `mixed` accepts both.
  * @param lines - raw lines of one tail read.
+ * @param options - the zone the bare log stamps are in; the host offset when omitted.
  * @returns parsed lines; unrelated lines (stack traces, blanks) are skipped.
  */
-export function parseLogLines(shape: 'hermes-errors' | 'pipe' | 'mixed', lines: readonly string[]): ParsedLogLine[] {
+export function parseLogLines(shape: 'hermes-errors' | 'pipe' | 'mixed', lines: readonly string[], options: ParseLogLinesOptions = {}): ParsedLogLine[] {
+  const offsetMinutes = options.utcOffsetMinutes ?? -new Date().getTimezoneOffset()
   const out: ParsedLogLine[] = []
   for (const raw of lines) {
     const line = raw.replace(/\r$/, '')
@@ -107,7 +118,7 @@ export function parseLogLines(shape: 'hermes-errors' | 'pipe' | 'mixed', lines: 
       const match = HERMES_LINE_RE.exec(line)
       if (match !== null) {
         const [, datePart, timePart, levelWord, logger, message] = match
-        out.push({ occurredAt: isoAt(datePart!, timePart!), level: LEVELS[levelWord!] ?? 'info', logger: logger!.trim(), message: message!.trim() })
+        out.push({ occurredAt: isoAt(datePart!, timePart!, offsetMinutes), level: LEVELS[levelWord!] ?? 'info', logger: logger!.trim(), message: message!.trim() })
         continue
       }
     }
@@ -115,7 +126,7 @@ export function parseLogLines(shape: 'hermes-errors' | 'pipe' | 'mixed', lines: 
       const match = PIPE_LINE_RE.exec(line)
       if (match !== null) {
         const [, datePart, timePart, module, , levelWord, body] = match
-        out.push({ occurredAt: isoAt(datePart!, timePart!), level: LEVELS[levelWord!] ?? 'info', logger: module!.trim(), message: bodyOf(body!) })
+        out.push({ occurredAt: isoAt(datePart!, timePart!, offsetMinutes), level: LEVELS[levelWord!] ?? 'info', logger: module!.trim(), message: bodyOf(body!) })
       }
     }
   }

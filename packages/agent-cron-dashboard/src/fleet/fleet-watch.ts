@@ -10,7 +10,7 @@
 import { CHANGE_LEVELS, type ChangeEvent } from '../../../../contracts/events.ts'
 import type { ErrorEntry, FleetJob, FleetRun, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { FleetSource } from '../../../../contracts/fleet-source.ts'
-import type { CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
+import type { AgentSessionRecord, CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
 import { eventKeyOf as encodeEventKey } from './event-key.ts'
 import { gradeHealth, gradeRun, type FleetGraded } from './grade-fleet.ts'
 
@@ -20,6 +20,17 @@ export interface FleetWatchTables {
   readonly cursors: { get(key: string): CursorRecord | undefined; put(key: string, value: CursorRecord): Promise<void> }
   readonly health: { get(key: string): SourceHealth | undefined; put(key: string, value: SourceHealth): Promise<void>; keys(): readonly string[] }
   readonly events: { get(key: string): ChangeEvent | undefined; put(key: string, value: ChangeEvent): Promise<void> }
+  /**
+   * P9 (ADR P9-1 #3): optional `workbench_fleet_agent_sessions` table. Absent
+   * means the profile has no agent-status source; the four existing tables then
+   * behave byte-for-byte as before.
+   */
+  readonly agentSessions?: {
+    get(key: string): AgentSessionRecord | undefined
+    put(key: string, value: AgentSessionRecord): Promise<void>
+    keys(): readonly string[]
+    delete(key: string): Promise<boolean>
+  }
 }
 
 /** Round outcome of one source (the smoke and the status tool read it). */
@@ -47,6 +58,12 @@ export interface FleetWatchOptions {
   readonly autoStart?: boolean
   /** Initial event index so keys stay unique after a restart. */
   readonly startIndex?: number
+  /**
+   * P9: the error sink, called only for `agent-status-ssh` sources after the
+   * existing `fetchErrorEntries` pull. `mountP6` binds it to
+   * `ErrorPipeline.ingest`; `hermes-ssh` and the other adapters never reach it.
+   */
+  readonly onErrors?: (entries: readonly ErrorEntry[]) => Promise<unknown> | unknown
 }
 
 /** Default poll interval (design §7 `poll.fleetIntervalMs`). */
@@ -81,6 +98,7 @@ export class FleetWatchService {
   private readonly lastHealth = new Map<string, SourceHealth['state']>()
   private readonly streaks = new Map<string, number>()
   private tail: Promise<unknown> = Promise.resolve()
+  private errorSink: ((entries: readonly ErrorEntry[]) => Promise<unknown> | unknown) | undefined
 
   constructor(options: FleetWatchOptions) {
     this.options = options
@@ -88,6 +106,7 @@ export class FleetWatchService {
     this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
     this.backoffMaxMs = options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS
     this.index = options.startIndex ?? 0
+    this.errorSink = options.onErrors
     for (const source of options.sources) this.hydrate(source)
     if (options.autoStart !== false) this.start()
   }
@@ -111,6 +130,11 @@ export class FleetWatchService {
     }
     const storedHealth = this.tables.health.get(source.id)
     if (storedHealth !== undefined) this.lastHealth.set(source.id, storedHealth.state)
+  }
+
+  /** P9: bind the error sink after the pipeline mounts (P6 ordering). */
+  setErrorSink(sink: ((entries: readonly ErrorEntry[]) => Promise<unknown> | unknown) | undefined): void {
+    this.errorSink = sink
   }
 
   /** Start the periodic timer. */
@@ -160,9 +184,13 @@ export class FleetWatchService {
     const runCursor = this.cursorOf(source.id, 'runs')
     const runPull = await source.fetchRuns(runCursor)
     const errorPull = await source.fetchErrorEntries(this.cursorOf(source.id, 'errors'))
+    // P9: only the agent-status source hands its entries to the pipeline here;
+    // hermes-ssh keeps its own cron_run_events bridge (zero change).
+    if (source.kind === 'agent-status-ssh' && this.errorSink !== undefined) await this.errorSink(errorPull.entries)
     const health = await source.health()
     await this.persistJobs(source.id, jobs)
     await this.persistRuns(source.id, runPull.runs, jobs)
+    await this.persistSessions(source)
     await this.persistCursor(source.id, 'runs', runPull.cursor)
     await this.persistCursor(source.id, 'errors', errorPull.cursor)
     const healthBefore = this.lastHealth.get(source.id) ?? this.tables.health.get(source.id)?.state ?? null
@@ -235,6 +263,40 @@ export class FleetWatchService {
         })
       }
       for (const change of gradeRun(before, after, run.jobId)) await this.emit(sourceId, jobKey, change, names.get(run.jobId) ?? run.jobId)
+    }
+  }
+
+  /**
+   * P9: persist the optional session records of a source that implements
+   * `fetchSessions()`, then drop rows this round did not see when their last
+   * activity is older than 48h. The type guard is deliberate: `fetchSessions`
+   * is an additive method, not part of the frozen `FleetSource` surface.
+   */
+  private async persistSessions(source: FleetSource): Promise<void> {
+    const table = this.tables.agentSessions
+    if (table === undefined) return
+    const fetchSessions = (source as FleetSource & { fetchSessions?: (signal?: AbortSignal) => Promise<AgentSessionRecord[]> }).fetchSessions
+    if (typeof fetchSessions !== 'function') return
+    let records: AgentSessionRecord[]
+    try {
+      records = await fetchSessions.call(source)
+    } catch (error: unknown) {
+      this.log(`fleet ${source.id}: session pull failed (${error instanceof Error ? error.message : String(error)})`)
+      return
+    }
+    const seen = new Set<string>()
+    for (const record of records) {
+      const key = `${record.sourceId}:${record.engine}:${record.sessionId.replace(/\//g, '_')}`
+      seen.add(key)
+      await table.put(key, record)
+    }
+    const nowMs = this.now().getTime()
+    for (const key of table.keys()) {
+      if (!key.startsWith(`${source.id}:`) || seen.has(key)) continue
+      const record = table.get(key)
+      if (record === undefined) continue
+      const updated = Date.parse(record.lastActivityAt)
+      if (Number.isFinite(updated) && nowMs - updated > 48 * 60 * 60 * 1000) await table.delete(key)
     }
   }
 

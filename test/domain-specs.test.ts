@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
  * versions and table layouts so a rename cannot silently orphan stored data.
  */
 describe('storage domain declarations', () => {
-  it('declares the eight domains with dsh-valid names', async () => {
+  it('declares the nine domains with dsh-valid names', async () => {
     const { DOMAINS } = await import('../packages/agent-cron-dashboard/src/index.ts')
     const names = DOMAINS.map((spec) => spec.name)
     expect(names).toEqual([
@@ -19,6 +19,7 @@ describe('storage domain declarations', () => {
       'workbench_fingerprints',
       'workbench_cursors',
       'workbench_fleet_health',
+      'workbench_fleet_agent_sessions',
     ])
     for (const name of names) expect(name).toMatch(/^[a-z][a-z0-9_]*$/)
   })
@@ -31,6 +32,6 @@ describe('storage domain declarations', () => {
   it('declares one table per domain with the documented key space', async () => {
     const { DOMAINS } = await import('../packages/agent-cron-dashboard/src/index.ts')
     const tables = DOMAINS.map((spec) => Object.keys(spec.tables))
-    expect(tables).toEqual([['events'], ['snapshots'], ['snapshots'], ['jobs'], ['records'], ['fingerprints'], ['cursors'], ['health']])
+    expect(tables).toEqual([['events'], ['snapshots'], ['snapshots'], ['jobs'], ['records'], ['fingerprints'], ['cursors'], ['health'], ['sessions']])
   })
 })

@@ -29,13 +29,34 @@ const fleetSsh = z.object({
   sshOptions: z.array(z.string()),
 })
 
+/**
+ * Decode an optional inner object WITHOUT materialising a default.
+ *
+ * schemastery decodes an absent object field to `{}` unless a default is
+ * declared; `default(undefined)` then leaves the key out of the decoded config
+ * (measured: absent input → key omitted, provided input → object kept, `null`
+ * input → rejected). The cast only satisfies the `default()` typing, whose
+ * parameter cannot spell `undefined` even though the runtime accepts it.
+ */
+function optionalObject<T>(schema: T): T {
+  return (schema as unknown as { default(value: undefined): T }).default(undefined)
+}
+
 const fleetSource = z.object({
   id: z.string().required(),
-  kind: z.union(['hermes-ssh', 'jiuwenswarm-local', 'ssh-sqlite'] as const).required(),
+  kind: z.union(['hermes-ssh', 'jiuwenswarm-local', 'ssh-sqlite', 'agent-status-ssh'] as const).required(),
   label: z.string(),
   enabled: z.boolean().default(true),
-  ssh: fleetSsh,
-  paths: z.object({ state: z.string() }),
+  // Same rule as `paths` below: `ssh` is only required by the kinds that read
+  // a remote host (the typed layer names them), so an absent block must not be
+  // materialised — a `jiuwenswarm-local` source has `paths` and no `ssh`.
+  ssh: optionalObject(fleetSsh),
+  // P9 addendum 0 (P0-3): an unset inner object must stay UNSET. Without the
+  // explicit `undefined` default schemastery materialises `paths: {}` on every
+  // source, and the typed validator then rejects `agent-status-ssh` (whose
+  // contract has no `paths` key at all). A provided `paths` object is still
+  // decoded and validated; an absent one is omitted from the decoded config.
+  paths: optionalObject(z.object({ state: z.string() })),
   query: z.string(),
 })
 
@@ -47,6 +68,7 @@ const fleetSource = z.object({
  * requirements) run in the typed layer on every `apply`.
  */
 export const Config = z.object({
+  withFleet: z.boolean().default(false),
   identities: z.array(identity).default([]),
   watch: z
     .object({

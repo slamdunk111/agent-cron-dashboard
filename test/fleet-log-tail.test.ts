@@ -66,16 +66,21 @@ describe('log line parsing (both shapes measured in probes)', () => {
     const entries = parseLogLines('hermes-errors', [
       '2026-11-08 22:14:00,525 WARNING agent.tool_executor: Tool skill_manage returned error (0.00s)',
       '2026-11-07 16:03:18,229 ERROR tools.vision_tools: Error analyzing image: Error code: 400',
-    ])
+    ], { utcOffsetMinutes: 480 })
     expect(entries).toHaveLength(2)
     expect(entries[0]).toMatchObject({ level: 'warning', logger: 'agent.tool_executor' })
     expect(entries[1]).toMatchObject({ level: 'error', logger: 'tools.vision_tools', occurredAt: '2026-11-07T16:03:18.229+08:00' })
   })
 
+  it('renders the zone from the explicit offset, not the host clock', () => {
+    const entries = parseLogLines('hermes-errors', ['2026-11-07 16:03:18,229 ERROR tools.vision_tools: down'], { utcOffsetMinutes: -300 })
+    expect(entries[0]?.occurredAt).toBe('2026-11-07T16:03:18.229-05:00')
+  })
+
   it('parses the pipe shape: TS | module | trace | LEVEL | {json}', () => {
     const entries = parseLogLines('pipe', [
       '2026-11-06 15:07:35 | tool | default_trace_id | ERROR | {"event_type":"tool_call_error","message":"Todo modify tool invocation failed"}',
-    ])
+    ], { utcOffsetMinutes: 480 })
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({ level: 'error', logger: 'tool', message: 'Todo modify tool invocation failed' })
   })

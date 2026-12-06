@@ -90,3 +90,43 @@ describe('ssh executor (P5 whitelist)', () => {
     expect(() => assertReadOnly(command)).toThrow(/refused/)
   })
 })
+
+describe('ssh executor (P9 probe shape)', () => {
+  const probe = { kind: 'probe-exec', script: 'print(1)', args: ['--engine=all'], timeoutMs: 45_000 } as const
+
+  it('builds `python3 -` and feeds the script on stdin, with the probe deadline', async () => {
+    const calls: Array<{ args: string[]; timeoutMs: number; stdin?: string }> = []
+    const run = makeRunRemote({ host: 'gmk' }, {
+      spawn: async (_command, args, timeoutMs, _signal, stdin) => {
+        calls.push({ args: [...args], timeoutMs, stdin })
+        return { code: 0, stdout: '{"engines":{}}', stderr: '' }
+      },
+    })
+    expect(buildRemoteCommand(probe)).toBe('python3 - --engine=all')
+    const result = await run(probe)
+    expect(result.stdout).toBe('{"engines":{}}')
+    expect(calls[0]!.args.at(-1)).toBe('python3 - --engine=all')
+    expect(calls[0]!.stdin).toBe('print(1)')
+    expect(calls[0]!.timeoutMs).toBe(45_000)
+  })
+
+  it('refuses a missing stdin body before spawning', async () => {
+    let spawned = false
+    const run = makeRunRemote({ host: 'gmk' }, { spawn: async () => { spawned = true; return { code: 0, stdout: '', stderr: '' } } })
+    await expect(run({ kind: 'probe-exec', script: '   ', args: [], timeoutMs: 1 })).rejects.toThrow(/stdin/)
+    expect(spawned).toBe(false)
+  })
+
+  it.each([
+    ['python without stdin dash', 'python3 -c print(1)'],
+    ['python reading a file', 'python3 /tmp/probe.py'],
+    ['argument without the --key= prefix', 'python3 - engine=all'],
+    ['argument outside the character set', 'python3 - --engine=$(id)'],
+    ['argument carrying a semicolon', 'python3 - --engine=all;rm'],
+    ['argument longer than 64', `python3 - --engine=${'x'.repeat(65)}`],
+    ['too many arguments', `python3 - ${Array.from({ length: 17 }, () => '--a=b').join(' ')}`],
+    ['uppercase key', 'python3 - --ENGINE=all'],
+  ])('refuses the probe shape: %s', (_label, command) => {
+    expect(() => assertReadOnly(command)).toThrow(/refused/)
+  })
+})

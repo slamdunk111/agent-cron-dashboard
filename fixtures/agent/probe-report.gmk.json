@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "machine": "gmk",
+  "generatedAt": "2026-12-02T10:21:01.105Z",
+  "engines": {
+    "omo": {
+      "present": true,
+      "sessions": [
+        {
+          "id": "c38bd6d3-2f5a-4c1e-9b73-0aa1d2e3f401",
+          "title": "migrate the fleet watch to the new table",
+          "model": "glm-5.3-flash",
+          "startedAt": "2026-12-02T08:55:26.548Z",
+          "lastActivityAt": "2026-12-02T10:20:29.854Z",
+          "state": "running",
+          "stopReason": null,
+          "waitingOn": null,
+          "tokensToday": 1462
+        },
+        {
+          "id": "57b032d9-93ab-4f3d-8d10-77e6c0a1b220",
+          "title": "review the p9 probe contract",
+          "model": "glm-5.3-flash",
+          "startedAt": "2026-12-02T09:10:00.000Z",
+          "lastActivityAt": "2026-12-02T09:14:00.000Z",
+          "state": "waiting",
+          "stopReason": "stop",
+          "waitingOn": "waiting user",
+          "tokensToday": 288
+        }
+      ]
+    },
+    "opencode": {
+      "present": true,
+      "sessions": [
+        {
+          "id": "ses_9c1f",
+          "title": "dashboard card polish",
+          "model": "spark-x2.6",
+          "startedAt": "2026-12-02T10:00:00.000Z",
+          "lastActivityAt": "2026-12-02T10:19:00.000Z",
+          "state": "running",
+          "stopReason": null,
+          "waitingOn": null,
+          "tokensToday": 512
+        },
+        {
+          "id": "ses_7a02",
+          "title": null,
+          "model": null,
+          "startedAt": "2026-12-01T22:00:00.000Z",
+          "lastActivityAt": "2026-11-30T22:00:00.000Z",
+          "state": "idle",
+          "stopReason": null,
+          "waitingOn": null,
+          "tokensToday": null
+        }
+      ]
+    },
+    "zcode": {
+      "present": true,
+      "sessions": [
+        {
+          "id": "zc-0001",
+          "title": "nightly sweep",
+          "model": "GLM-5.3",
+          "startedAt": "2026-12-02T09:40:00.000Z",
+          "lastActivityAt": "2026-12-02T09:58:00.000Z",
+          "state": "timeout",
+          "stopReason": null,
+          "waitingOn": null,
+          "tokensToday": 130
+        },
+        {
+          "id": "zc-0002",
+          "title": "bad turn",
+          "model": "GLM-5.3",
+          "startedAt": "2026-12-02T08:00:00.000Z",
+          "lastActivityAt": "2026-12-02T08:30:00.000Z",
+          "state": "failed",
+          "stopReason": "length",
+          "waitingOn": null,
+          "tokensToday": 0
+        }
+      ],
+      "presencePids": [739180, 774070],
+      "runningSince": 1796206800000
+    }
+  },
+  "processScan": [
+    { "pid": 7430, "exe": "opencode" },
+    { "pid": 1540951, "exe": "zcode-cli" },
+    { "pid": 991, "exe": "node" }
+  ],
+  "truncated": false
+}

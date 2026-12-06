@@ -10,6 +10,9 @@
 import { spawn } from 'node:child_process'
 import { execFile } from 'node:child_process'
 import { promises as fsPromises } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { defineDomain, domainTable, type DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import z from 'zod'
@@ -28,6 +31,7 @@ import { FleetWatchService, type FleetWatchTables } from './fleet/fleet-watch.ts
 import { HermesSshAdapter } from './fleet/hermes-ssh.ts'
 import { JiuwenswarmLocalAdapter, type LocalFiles, type LocalServiceProbe } from './fleet/jiuwenswarm-local.ts'
 import { GenericSshSqliteAdapter } from './fleet/generic-ssh-sqlite.ts'
+import { AgentStatusSshAdapter } from './fleet/agent-status-ssh.ts'
 import { makeRunRemote } from './fleet/ssh-exec.ts'
 import { RUN_EVENTS_SQL, ErrorPipeline, pullRunEventErrors, type PipelineTables } from './fleet/error-pipeline.ts'
 import { decodeEventKey, eventKeyOf } from './fleet/event-key.ts'
@@ -111,6 +115,21 @@ const fleetJobRecord = z.object({
   lastStatus: z.enum(['ok', 'failed', 'timeout', 'running']).nullable(),
   greenStreak: z.number().int().nonnegative(),
   collectedAt: iso,
+})
+
+/** Agent session record (contracts/records.ts AgentSessionRecord, P9). */
+const agentSessionRecord = z.object({
+  sourceId: z.string().min(1),
+  machine: z.string().min(1),
+  engine: z.enum(['omo', 'opencode', 'zcode']),
+  sessionId: z.string().min(1),
+  state: z.enum(['running', 'waiting', 'idle', 'failed', 'unknown']),
+  title: z.string().nullable(),
+  model: z.string().nullable(),
+  lastActivityAt: iso,
+  heartbeatAt: iso.nullable(),
+  tokensToday: z.number().nonnegative().nullable(),
+  waitingOn: z.string().nullable(),
 })
 
 /** Source health (contracts/records.ts SourceHealth). */
@@ -247,6 +266,13 @@ export const sourceHealthDomain = defineDomain({
   tables: { health: domainTable<string, z.infer<typeof sourceHealth>>(sourceHealth) },
 })
 
+/** Agent sessions of the P9 agent-status sources, key `<sourceId>:<engine>:<sessionId>`. */
+export const fleetAgentSessionsDomain = defineDomain({
+  name: 'workbench_fleet_agent_sessions',
+  version: 1,
+  tables: { sessions: domainTable<string, z.infer<typeof agentSessionRecord>>(agentSessionRecord) },
+})
+
 /** Every domain the workbench owns, in declaration order. */
 export const DOMAINS = [
   eventsDomain,
@@ -257,6 +283,7 @@ export const DOMAINS = [
   fingerprintsDomain,
   cursorsDomain,
   sourceHealthDomain,
+  fleetAgentSessionsDomain,
 ] as const
 
 /** Row config accepted by {@link apply}; dsh validates it with {@link RowConfig}. */
@@ -625,6 +652,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
   const events = domains.workbench_events as { table(name: string): DomainTables['events'] } | undefined
   const health = domains.workbench_fleet_health as { table(name: string): DomainTables['health'] } | undefined
   if (pr === undefined || issue === undefined || jobs === undefined || errors === undefined || events === undefined || health === undefined) return undefined
+  const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<DomainTables['agentSessions']> } | undefined
   return {
     pr: pr.table('snapshots'),
     issue: issue.table('snapshots'),
@@ -632,6 +660,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
     errors: errors.table('records'),
     events: events.table('events'),
     health: health.table('health'),
+    ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
   }
 }
 
@@ -833,15 +862,35 @@ function statusText(service: WorkbenchService, scope: 'all' | 'community' | 'fle
  * @returns the uninstaller for the effect.
  */
 function mountP5(ctx: Context, options: RowOptions): () => void {
-  const service = workbenchService
-  if (options.withFleet !== true || service === undefined) return () => undefined
   const log = (line: string) => {
     ctx.logger?.('workbench')?.info?.(line)
     console.log(line)
   }
   let watch: FleetWatchService | null = null
+  let mounted: WorkbenchService | undefined
   let stopped = false
   void Promise.resolve().then(async () => {
+    // P9 addendum 0 (P0-1): the row service is published one microtask after
+    // `apply` registers this effect — the same ordering fact `mountP6`
+    // documents — so a flag read at effect time sees `undefined` even when
+    // `withFleet: true` sits in the config. Wait (bounded) for the service,
+    // then decide on its resolved config. Without this wait every real-host
+    // boot returned a silent no-op and no watch was ever mounted.
+    const service = await waitForRowService()
+    if (stopped) return
+    if (service === undefined) {
+      log('p5 skipped: the workbench row service never published; the fleet watch stays unmounted')
+      return
+    }
+    mounted = service
+    // `withFleet` is both a config key (the production switch) and a
+    // `RowOptions` injection (the smoke seam); either one turning it on mounts
+    // the watch.
+    const fleetOn = options.withFleet === true || service.config.withFleet === true
+    if (!fleetOn) {
+      log('p5 idle: withFleet=false in the config; the fleet watch stays unmounted')
+      return
+    }
     const tables = await waitForFleetTables(service)
     if (tables === undefined) {
       log('p5 skipped: fleet storage domains did not open; the fleet watch stays unmounted')
@@ -857,10 +906,14 @@ function mountP5(ctx: Context, options: RowOptions): () => void {
         intervalMs: service.config.poll.fleetIntervalMs,
         backoffMaxMs: service.config.poll.backoffMaxMs,
         log,
+        // The production switch owns its timer: construct without an implicit
+        // start so a failed construction cannot leave a live timer behind,
+        // then start explicitly once the watch is in seat (P9 addendum 0 P0-2).
         autoStart: false,
         ...(options.onRound === undefined ? {} : { onRound: options.onRound }),
       })
       service.fleetWatch = watch
+      watch.start()
       log(`p5 ready: ${String(sources.length)} fleet source(s), interval ${String(service.config.poll.fleetIntervalMs)}ms`)
     } catch (error: unknown) {
       log(`p5 skipped: fleet watch failed to start (${error instanceof Error ? error.message : String(error)})`)
@@ -869,8 +922,10 @@ function mountP5(ctx: Context, options: RowOptions): () => void {
   return () => {
     stopped = true
     watch?.stop()
-    service.fleetWatch = null
-    service.fleetSources = []
+    if (mounted !== undefined) {
+      mounted.fleetWatch = null
+      mounted.fleetSources = []
+    }
   }
 }
 
@@ -941,6 +996,14 @@ function mountP6(ctx: Context, options: RowOptions): () => void {
       log,
     })
     service.errorPipeline = pipeline
+    // P9: bind the watch's agent error sink to the pipeline here, after the
+    // pipeline exists (mountP5 runs first). Only `agent-status-ssh` rounds call it.
+    service.fleetWatch?.setErrorSink(async (entries) => {
+      if (entries.length === 0) return undefined
+      const outcome = await pipeline.ingest(entries)
+      log(`p9 agent errors source=${String(entries[0]?.sourceId ?? '')} opened=${String(outcome.opened)} revisited=${String(outcome.revisited)} reopened=${String(outcome.reopened)}`)
+      return outcome
+    })
     const resolver = new ErrorResolver({ pipeline })
     // The watch (P5) hands each round's error entries to the pipeline.
     const watch = service.fleetWatch
@@ -1135,7 +1198,27 @@ function registerErrorTools(ctx: Context, pipeline: ErrorPipeline, resolver: Err
   )
 }
 
-/** Build the three adapter kinds from the frozen config (unknown kinds are named and skipped). */
+/**
+ * Read the P9 probe body from the package assets.
+ *
+ * Two candidates: the source tree (`src/../assets`) used by vitest, and the
+ * bundled layout (`build/packages/agent-cron-dashboard/assets`), which the
+ * `build-bundles.mjs` copy step creates (ADR P9-1 #9).
+ */
+function probeScriptOf(log: (line: string) => void): string | undefined {
+  const here = dirname(fileURLToPath(import.meta.url))
+  for (const candidate of [resolve(here, '../assets/agent_status_probe.py'), resolve(here, 'assets/agent_status_probe.py')]) {
+    try {
+      return readFileSync(candidate, 'utf8')
+    } catch {
+      // try the next layout
+    }
+  }
+  log('p9: the agent-status probe asset is missing; the agent-status-ssh sources are skipped (named)')
+  return undefined
+}
+
+/** Build the four adapter kinds from the frozen config (unknown kinds are named and skipped). */
 function buildSources(config: WorkbenchConfig, overrides: FleetOverrides | undefined, log: (line: string) => void): readonly FleetSource[] {
   const sources: FleetSource[] = []
   for (const entry of config.fleet) {
@@ -1156,6 +1239,15 @@ function buildSources(config: WorkbenchConfig, overrides: FleetOverrides | undef
       sources.push(new JiuwenswarmLocalAdapter({ config: entry, files, service, log }))
       continue
     }
+    if (entry.kind === 'agent-status-ssh') {
+      const ssh = entry.ssh
+      if (ssh === undefined) continue
+      const script = probeScriptOf(log)
+      if (script === undefined) continue
+      const run = makeRunRemote({ host: ssh.host, sshOptions: ssh.sshOptions }, { spawn: overrides?.spawn ?? spawnProcess }, 45_000)
+      sources.push(new AgentStatusSshAdapter({ config: entry, run, probeScript: script, log }))
+      continue
+    }
     if (entry.kind === 'ssh-sqlite') {
       const ssh = entry.ssh
       if (ssh === undefined) continue
@@ -1172,9 +1264,10 @@ function buildSources(config: WorkbenchConfig, overrides: FleetOverrides | undef
 type FleetSourceConfigWithQueries = Parameters<typeof GenericSshSqliteAdapter.prototype.listJobs> extends never ? never : (FleetSourceConfigResolved & { query?: string; runsQuery?: string; jobsQuery?: string; errorsQuery?: string })
 
 /** Spawn one process and collect its streams (SIGKILL on abort or timeout). */
-function spawnProcess(command: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
+function spawnProcess(command: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal, stdin?: string): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, [...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, [...args], { stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
+    if (stdin !== undefined) child.stdin?.end(stdin)
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
@@ -1184,10 +1277,10 @@ function spawnProcess(command: string, args: readonly string[], timeoutMs: numbe
       child.kill('SIGKILL')
     }
     signal?.addEventListener('abort', abort)
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8')
     })
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString('utf8')
     })
     child.on('error', (error: Error) => {
@@ -1288,7 +1381,14 @@ function fleetTables(service: WorkbenchService): FleetWatchTables | undefined {
   const health = domains.workbench_fleet_health as { table(name: string): FleetWatchTables['health'] } | undefined
   const events = domains.workbench_events as { table(name: string): FleetWatchTables['events'] } | undefined
   if (jobs === undefined || cursors === undefined || health === undefined || events === undefined) return undefined
-  return { jobs: jobs.table('jobs'), cursors: cursors.table('cursors'), health: health.table('health'), events: events.table('events') }
+  const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<FleetWatchTables['agentSessions']> } | undefined
+  return {
+    jobs: jobs.table('jobs'),
+    cursors: cursors.table('cursors'),
+    health: health.table('health'),
+    events: events.table('events'),
+    ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
+  }
 }
 
 /** Fleet counters for the status tool (null while the fleet is not mounted). */
@@ -1437,7 +1537,7 @@ export type {
  * cursor, the three adapters, the grading table and the watch.
  */
 export { assertReadOnly, buildRemoteCommand, makeRunRemote, sshArgs, stripTunnelNoise, type RemoteReadonly, type RemoteResult, type RunRemote, type SshTarget, type RunRemoteDeps } from './fleet/ssh-exec.ts'
-export { advance, parseLogLines, type FileMark, type ParsedLogLine, type TailResult } from './fleet/log-tail.ts'
+export { advance, parseLogLines, type FileMark, type ParseLogLinesOptions, type ParsedLogLine, type TailResult } from './fleet/log-tail.ts'
 export { HermesSshAdapter, HERMES_DEFAULTS, HERMES_LOG_WINDOW_BYTES, jobOf, markOf, parseJobsJson, parseJsonRows, runsFromRows, runsSql, type HermesOptions, type HermesRunRow } from './fleet/hermes-ssh.ts'
 export { JiuwenswarmLocalAdapter, JIUWENSWARM_PATHS, jobOf as jiuwenswarmJobOf, ledgerSql, parseJobs, parseSqliteJson, runOf, statusOfRow, type JiuwenswarmOptions, type JiuwenswarmRunRow, type LocalFiles, type LocalServiceProbe } from './fleet/jiuwenswarm-local.ts'
 export { GenericSshSqliteAdapter, boundarySql, errorOfRow, jobOfRow, parseRows, runOfRow, type GenericOptions, type GenericNotes, type GenericSourceConfig } from './fleet/generic-ssh-sqlite.ts'

@@ -10,7 +10,7 @@
 import type { SourceHealth } from './records.ts'
 
 /** Kinds of fleet sources a configuration may declare. */
-export type FleetSourceKind = 'hermes-ssh' | 'jiuwenswarm-local' | 'ssh-sqlite'
+export type FleetSourceKind = 'hermes-ssh' | 'jiuwenswarm-local' | 'ssh-sqlite' | 'agent-status-ssh'
 
 /** Connection settings of an SSH-backed source. `host` follows the host ssh config alias. */
 export interface FleetSshConfig {
@@ -45,7 +45,6 @@ export interface FleetSourceConfig {
   /** Enabled flag; disabled sources are reported as `down`/`disabled` and never polled. */
   readonly enabled?: boolean
 }
-
 /** A scheduled job definition as reported by a source. */
 export interface FleetJob {
   /** Source-local job id (`job_id` for hermes, prompt file stem for jiuwenswarm). */

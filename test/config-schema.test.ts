@@ -6,6 +6,10 @@ import {
   validateWorkbenchConfig,
   validateTokenEnv,
 } from '../contracts/config-validate.ts'
+import { Config } from '../packages/agent-cron-dashboard/src/config.ts'
+
+/** Decode a raw value through the runtime gate (schemastery); typing stays loose on purpose. */
+const decode = (value: unknown): unknown => (Config as unknown as (value: unknown) => unknown)(value)
 
 const root = resolve(import.meta.dirname, '..')
 const corpus = JSON.parse(readFileSync(resolve(root, 'fixtures/config-cases.json'), 'utf8')) as {
@@ -92,5 +96,46 @@ describe('typed validator (mirror of contracts/config.schema.json; the JSON Sche
       const candidate = { id: 'any-ssh', kind: 'ssh-sqlite' as const, ssh: { host: 'example' }, query: 'SELECT id FROM t', [key]: 'SELECT id FROM t; DELETE FROM t' }
       expect(() => validateWorkbenchConfig({ fleet: [candidate] })).toThrow(ConfigValidationError)
     }
+  })
+})
+
+/**
+ * P9 addendum 0 (P0-3): the profile decodes the YAML with schemastery first and
+ * only then runs the typed validator, so a fixture that only exercises the raw
+ * validator (or only the JSON Schema) misses the layer that broke activation.
+ * This replays the whole corpus through both layers in that order.
+ */
+describe('schemastery decode → typed validator roundtrip', () => {
+  for (const entry of corpus.cases) {
+    it(`roundtrips ${entry.expect} ${entry.id}`, () => {
+      let decoded: unknown
+      try {
+        decoded = decode(entry.config)
+      } catch {
+        // The runtime gate rejects before the typed layer sees the value.
+        expect(entry.expect).toBe('reject')
+        return
+      }
+      expect(verdict(decoded).ok).toBe(entry.expect === 'accept')
+    })
+  }
+
+  it('omits the optional paths object instead of materialising {} (agent-status-ssh still activates)', () => {
+    const decoded = decode({
+      withFleet: true,
+      fleet: [{ id: 'agent-gmk', kind: 'agent-status-ssh', ssh: { host: 'gmk' } }],
+    }) as { fleet: Record<string, unknown>[] }
+    expect(decoded.fleet[0]).not.toHaveProperty('paths')
+    expect(verdict(decoded).ok).toBe(true)
+  })
+
+  it('keeps a provided paths object and still requires state for jiuwenswarm-local', () => {
+    const provided = decode({ fleet: [{ id: 'jiuwen-gmk', kind: 'jiuwenswarm-local', paths: { state: '~/.jiuwenswarm' } }] }) as {
+      fleet: Record<string, unknown>[]
+    }
+    expect(provided.fleet[0]?.paths).toEqual({ state: '~/.jiuwenswarm' })
+    expect(verdict(provided).ok).toBe(true)
+    const missing = decode({ fleet: [{ id: 'jiuwen-gmk', kind: 'jiuwenswarm-local' }] })
+    expect(verdict(missing).ok).toBe(false)
   })
 })

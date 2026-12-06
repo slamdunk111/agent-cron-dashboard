@@ -486,6 +486,102 @@
           }
         ]
       }
+    },
+    {
+      "id": "agent-status-ssh-minimal",
+      "expect": "accept",
+      "config": {
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh",
+            "ssh": {
+              "host": "gmk"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-status-ssh-with-fleet-switch",
+      "expect": "accept",
+      "config": {
+        "withFleet": true,
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh",
+            "ssh": {
+              "host": "gmk",
+              "sshOptions": [
+                "BatchMode=yes"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-status-ssh-rejects-dbpath",
+      "expect": "reject",
+      "config": {
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh",
+            "ssh": {
+              "host": "gmk",
+              "dbPath": "/x.db"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-status-ssh-rejects-query",
+      "expect": "reject",
+      "config": {
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh",
+            "ssh": {
+              "host": "gmk"
+            },
+            "query": "SELECT id FROM t"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-status-ssh-requires-ssh",
+      "expect": "reject",
+      "config": {
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent-status-ssh-rejects-paths",
+      "expect": "reject",
+      "config": {
+        "fleet": [
+          {
+            "id": "agent-gmk",
+            "kind": "agent-status-ssh",
+            "ssh": {
+              "host": "gmk"
+            },
+            "paths": {
+              "state": "/home/gmk/.opencode"
+            }
+          }
+        ]
+      }
     }
   ]
 }

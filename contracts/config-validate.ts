@@ -42,7 +42,7 @@ const CRON_RE = /^([0-9*,/-]+ ){4}[0-9*,/-]+$/
 const TIME_ZONE_RE = /^(?:UTC|[A-Za-z][A-Za-z0-9_+-]*\/[A-Za-z][A-Za-z0-9_+-]*)$/
 
 const PLATFORMS = ['github', 'gitcode'] as const
-const SOURCE_KINDS = ['hermes-ssh', 'jiuwenswarm-local', 'ssh-sqlite'] as const
+const SOURCE_KINDS = ['hermes-ssh', 'jiuwenswarm-local', 'ssh-sqlite', 'agent-status-ssh'] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -136,6 +136,8 @@ export interface FleetSourceConfigResolved {
 }
 
 export interface WorkbenchConfig {
+  /** P9 addendum 0: the production switch the smoke used to inject through RowOptions. */
+  withFleet: boolean
   identities: IdentityConfig[]
   watch: { repos: string[]; issuePollIntervalMs: number }
   fleet: FleetSourceConfigResolved[]
@@ -227,6 +229,16 @@ function validateFleetSource(path: string, value: unknown): FleetSourceConfigRes
   if (source.kind === 'ssh-sqlite' && source.query === undefined) {
     throw new ConfigValidationError(`${path}.query`, 'required for kind ssh-sqlite')
   }
+  if (source.kind === 'agent-status-ssh') {
+    // ADR P9-1 #5: the probe reads every engine itself, so the sqlite/log/query
+    // keys of the other kinds are refused here by name, not silently ignored.
+    if (source.ssh === undefined) throw new ConfigValidationError(`${path}.ssh`, 'required for kind agent-status-ssh')
+    if (source.ssh.dbPath !== undefined) throw new ConfigValidationError(`${path}.ssh.dbPath`, 'not accepted for kind agent-status-ssh (the probe picks its own databases)')
+    if (source.ssh.errorsLog !== undefined) throw new ConfigValidationError(`${path}.ssh.errorsLog`, 'not accepted for kind agent-status-ssh (errors come from the probe)')
+    for (const key of ['paths', 'query', 'runsQuery', 'jobsQuery', 'errorsQuery'] as const) {
+      if (source[key] !== undefined) throw new ConfigValidationError(`${path}.${key}`, `not accepted for kind agent-status-ssh (the probe owns the read surface)`)
+    }
+  }
   return source
 }
 
@@ -238,7 +250,7 @@ function validateFleetSource(path: string, value: unknown): FleetSourceConfigRes
  */
 export function validateWorkbenchConfig(value: unknown): WorkbenchConfig {
   if (!isRecord(value)) throw new ConfigValidationError('$', 'expected object')
-  rejectUnknownKeys('$', value, ['identities', 'watch', 'fleet', 'poll', 'analysis', 'notify'])
+  rejectUnknownKeys('$', value, ['identities', 'watch', 'fleet', 'poll', 'analysis', 'notify', 'withFleet'])
 
   const identities: IdentityConfig[] = []
   if (value.identities !== undefined) {
@@ -293,6 +305,7 @@ export function validateWorkbenchConfig(value: unknown): WorkbenchConfig {
   if (taskTitle.trim().length === 0) throw new ConfigValidationError('$.notify.digest.taskTitle', 'expected a non-blank title')
 
   return {
+    withFleet: boolAt('$.withFleet', value.withFleet, false),
     identities,
     watch: {
       repos,

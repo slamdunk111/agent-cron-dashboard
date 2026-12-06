@@ -2,9 +2,10 @@
  * SSH executor with the P5 read-only whitelist (plan §2/§3.1).
  *
  * Every remote command the fleet adapters issue goes through {@link assertReadOnly}:
- * four shapes only — `sqlite3 -json 'file:...?mode=ro' '<select>'`, `tail -c <n> '<path>'`,
- * `wc -c '<path>'`, `stat -c '<fmt>' '<path>'`. Anything else throws before an ssh
- * process is spawned, so a configuration mistake can never turn into a remote write.
+ * five shapes only — `sqlite3 -json 'file:...?mode=ro' '<select>'`, `tail -c <n> '<path>'`,
+ * `wc -c '<path>'`, `stat -c '<fmt>' '<path>'` and the P9 one-shot `python3 - --key=value`
+ * probe (script on stdin). Anything else throws before an ssh process is spawned, so a
+ * configuration mistake can never turn into a remote write.
  */
 
 /** Connection settings of one SSH target (mirrors `FleetSshConfig`). */
@@ -17,12 +18,16 @@ export interface SshTarget {
   readonly connectTimeoutSec?: number
 }
 
-/** The four read-only shapes the adapters may issue. */
+/** The four read-only shapes plus the P9 one-shot probe (ADR P9-1 #2). */
 export type RemoteReadonly =
   | { readonly kind: 'sqlite-json'; readonly dbPath: string; readonly sql: string }
   | { readonly kind: 'tail-bytes'; readonly path: string; readonly bytes: number }
   | { readonly kind: 'wc-c'; readonly path: string }
   | { readonly kind: 'stat'; readonly format: string; readonly path: string }
+  | { readonly kind: 'probe-exec'; readonly script: string; readonly args?: readonly string[]; readonly timeoutMs: number }
+
+/** One `--key=value` probe argument (timezone offsets are why `+` is allowed). */
+const PROBE_ARG_RE = /^--[a-z-]+=[A-Za-z0-9_.:+-]{0,64}$/
 
 /** Result of one remote read; a non-zero code is returned, never thrown. */
 export interface RemoteResult {
@@ -76,6 +81,12 @@ export function buildRemoteCommand(read: RemoteReadonly): string {
       return `wc -c ${shQuote(read.path)}`
     case 'stat':
       return `stat -c ${sq(read.format)} ${shQuote(read.path)}`
+    case 'probe-exec': {
+      // The script itself never enters the command string: it travels on stdin,
+      // so a probe body cannot be turned into shell arguments.
+      const args = (read.args ?? []).map((arg) => arg.trim())
+      return ['python3', '-', ...args].join(' ')
+    }
   }
 }
 
@@ -163,6 +174,13 @@ export function assertReadOnly(command: string): void {
     if (statArgs.length > 0) fail('stat takes one path only')
     return
   }
+  if (program === 'python3') {
+    const [dash, ...probeArgs] = rest
+    if (dash !== '-') fail('python3 must read the probe from stdin (python3 -)')
+    if (probeArgs.length > 16) fail('python3 takes at most 16 probe arguments')
+    for (const arg of probeArgs) if (!PROBE_ARG_RE.test(arg)) fail('probe argument shape')
+    return
+  }
   return fail(`program ${String(program)} is not whitelisted`)
 }
 
@@ -206,8 +224,8 @@ export function stripTunnelNoise(text: string): string {
 
 /** What the executor needs from the environment (injected so tests replay without ssh). */
 export interface RunRemoteDeps {
-  /** Spawn one process; returns its exit code and raw streams. */
-  readonly spawn: (command: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal) => Promise<RemoteResult>
+  /** Spawn one process; returns its exit code and raw streams (`stdin` feeds the probe). */
+  readonly spawn: (command: string, args: readonly string[], timeoutMs: number, signal?: AbortSignal, stdin?: string) => Promise<RemoteResult>
 }
 
 /**
@@ -220,7 +238,14 @@ export function makeRunRemote(target: SshTarget, deps: RunRemoteDeps, timeoutMs 
   return async (read, signal) => {
     const command = buildRemoteCommand(read)
     assertReadOnly(command)
-    const result = await deps.spawn('ssh', [...sshArgs(target), command], timeoutMs, signal)
+    // A probe call carries its own deadline (45s for the big macmini databases)
+    // and its body on stdin; the other four shapes keep the adapter-level timeout.
+    const stdin = read.kind === 'probe-exec' ? read.script : undefined
+    if (read.kind === 'probe-exec' && (stdin === undefined || stdin.trim() === '')) {
+      throw new Error('probe-exec refused: the probe script is empty (stdin would be missing)')
+    }
+    const timeout = read.kind === 'probe-exec' ? read.timeoutMs : timeoutMs
+    const result = await deps.spawn('ssh', [...sshArgs(target), command], timeout, signal, stdin)
     return { code: result.code, stdout: stripTunnelNoise(result.stdout), stderr: stripTunnelNoise(result.stderr) }
   }
 }
