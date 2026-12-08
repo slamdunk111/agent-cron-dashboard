@@ -235,3 +235,53 @@ export interface AgentSessionRecord {
   /** What a waiting session waits on (`waiting user`, `stopReason=stop`), or null. */
   readonly waitingOn: string | null
 }
+
+/** One worker (task child) under a lead session (collab graph, 2026-12-08). */
+export interface AgentCollabWorkerRecord {
+  /** The task store id (`st_…`). */
+  readonly taskId: string | null
+  /** Worker name the lead gave the task, or null. */
+  readonly name: string | null
+  /** Dispatch category (`quick`, `deep-low`, …), or null. */
+  readonly category: string | null
+  /** Model the worker ran on, or null. */
+  readonly model: string | null
+  /** Task-store status (`running`, `completed`, `error`, …). */
+  readonly status: string | null
+  /** Depth in the spawn tree (1 = direct child). */
+  readonly depth: number | null
+  /** ISO 8601 of the first observation, or null. */
+  readonly startedAt: string | null
+  /** ISO 8601 of the terminal transition, or null. */
+  readonly terminalAt: string | null
+  /** ISO 8601 of the last store update, or null. */
+  readonly lastActivityAt: string | null
+}
+
+/** One lead session and its workers (collab graph row; a lead without workers still emits one row). */
+export interface AgentCollabRecord {
+  /** Fleet source id (`FleetSourceConfig.id`). */
+  readonly sourceId: string
+  /** Machine label the probe ran on. */
+  readonly machine: string
+  /** The lead session id (`__orphan__` when no visible lead owns the worker). */
+  readonly leadId: string
+  /** Lead title, masked, or null. */
+  readonly leadTitle: string | null
+  /** Lead model, or null. */
+  readonly leadModel: string | null
+  /** Lead lifecycle state (`running`, `idle`, `held`, …). */
+  readonly leadState: string
+  /** Lead cwd, or null. */
+  readonly leadCwd: string | null
+  /** ISO 8601 of the lead's last observed activity, or null. */
+  readonly leadLastActivityAt: string | null
+  /** Waiting-on counts from the latest lifecycle, or null when unknown. */
+  readonly waitingChildren: number | null
+  readonly waitingBackground: number | null
+  readonly waitingHuman: number | null
+  /** The workers under this lead (empty for a childless lead). */
+  readonly workers: readonly AgentCollabWorkerRecord[]
+  /** The probe hit a cap this round (named truncation, B2 carry-over). */
+  readonly truncated: boolean
+}

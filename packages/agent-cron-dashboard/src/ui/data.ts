@@ -6,12 +6,12 @@
  * route hands over (see `p7-routes.ts`) and never fetch, so the page file
  * itself stays tiny and every branch is unit-testable without a host.
  */
-import type { EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot } from './p7-routes.ts'
+import type { CollabRow, EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot } from './p7-routes.ts'
 
-export type { EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot }
+export type { CollabRow, EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot }
 
 /** The page's own copy of the segment caps (asserted equal to `SEGMENT_CAPS` in tests). */
-export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72 } as const
+export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 40, collabWorkers: 200 } as const
 /** The event ceiling the route slices to (`EVENT_LIMIT`). */
 export const PAGE_EVENT_LIMIT = 200
 

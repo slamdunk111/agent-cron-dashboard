@@ -41,6 +41,16 @@ ACTIVE_WINDOW_MS = 5 * 60 * 1000
 HEARTBEAT_MS = 15 * 60 * 1000
 PROCESS_CAP = 2000
 
+# Collab graph (lead session -> worker task edges; 详设 协同连线图 2026-12-08).
+OMO_PROJECTS = os.path.join(".omo", "agent", "projects")
+OMO_SHARDS = os.path.join(".omo", "agent", "rpc", "shards")
+COLLAB_LEAD_CAP = 32
+COLLAB_WORKERS_PER_LEAD = 64
+COLLAB_WORKER_CAP = 128
+COLLAB_ORPHAN_WINDOW_MS = 7 * 24 * 3600 * 1000
+COLLAB_HEAD_BYTES = 8 * 1024
+COLLAB_TAIL_BYTES = 64 * 1024
+
 # Engine -> exe basename match table (详设 S6.4; G2 three-machine readings pinned).
 ENGINE_EXE = {
     "opencode": ("opencode",),
@@ -170,6 +180,253 @@ def json_column(text):
         return json.loads(text)
     except (ValueError, TypeError):
         return None
+
+
+def read_head_and_tail(path, head_bytes=COLLAB_HEAD_BYTES, tail_bytes=COLLAB_TAIL_BYTES):
+    """First head_bytes then tail_bytes of a file as decoded text (bounded memory)."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as handle:
+        head = handle.read(head_bytes)
+        if size > head_bytes + tail_bytes:
+            handle.seek(size - tail_bytes)
+            handle.readline()  # drop the partial line the seek landed in
+            tail = handle.read()
+        else:
+            tail = head  # small file: the head IS the whole file
+    return head.decode("utf-8", errors="replace"), tail.decode("utf-8", errors="replace")
+
+
+def first_json_object(text):
+    """Parse the first JSON object found line-by-line; None when absent."""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    return None
+
+
+def lifecycle_of(records):
+    """Latest session-lifecycle record; matches both the direct-name shape
+    ("type":"session-lifecycle") and the real emitted shape
+    ("type":"custom","customType":"session-lifecycle")."""
+    found = None
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if record.get("type") == "session-lifecycle" or record.get("customType") == "session-lifecycle":
+            found = record
+    return found
+
+
+def collab_lead_detail(path):
+    """(header, lifecycle, model, lastActivityAt) from one session jsonl, head+tail only."""
+    header = {}
+    lifecycle = None
+    model = None
+    last_activity = None
+    try:
+        head, tail = read_head_and_tail(path)
+    except OSError:
+        return header, None, None, None
+    head_record = first_json_object(head)
+    if isinstance(head_record, dict):
+        header = head_record
+    tail_records = []
+    for line in tail.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            tail_records.append(json.loads(line))
+        except ValueError:
+            continue
+    head_records = []
+    for line in head.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            head_records.append(json.loads(line))
+        except ValueError:
+            continue
+    # Lifecycle events span the whole file (886 across 9MB observed), so the
+    # tail window usually wins; the head window backstops a quiet session.
+    lifecycle = lifecycle_of(tail_records) or lifecycle_of(head_records)
+    for record in tail_records:
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else record
+        if isinstance(body.get("model"), str) and body.get("model") != "":
+            model = body.get("model")
+        stamp = body.get("timestamp")
+        if isinstance(stamp, (int, float)):
+            iso = iso_of_ms(int(stamp))
+            if iso is not None:
+                last_activity = iso
+        elif isinstance(stamp, str):
+            last_activity = iso_of_text(stamp) or last_activity
+    return header, lifecycle, clip(model, 80), last_activity
+
+
+def collab_section(home, at_ms):
+    """Lead session -> worker task edges from senpi-task stores + shard metas.
+
+    Workers come from ~/.omo/agent/projects/*/senpi-task/tasks/*.json, each
+    carrying parent_session_id (the authoritative edge). Leads come from the
+    union of shard owner_session_id and observed parent_session_id, detailed
+    from the matching sessions/*/<ts>_<sessionId>.jsonl head+tail.
+    """
+    tasks_root = os.path.join(home, OMO_PROJECTS)
+    shard_root = os.path.join(home, OMO_SHARDS)
+    present = os.path.isdir(tasks_root) or os.path.isdir(shard_root)
+    if not present:
+        return {"present": False, "truncated": False, "leads": []}
+
+    workers = []
+    worker_truncated = False
+    parent_ids = set()
+    task_files = glob.glob(os.path.join(tasks_root, "*", "senpi-task", "tasks", "*.json"))
+    decorated = []
+    for path in task_files:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        decorated.append((os.path.getmtime(path), record))
+    decorated.sort(key=lambda pair: pair[0], reverse=True)
+    for mtime, record in decorated:
+        if len(workers) >= COLLAB_WORKER_CAP:
+            worker_truncated = True
+            break
+        parent = record.get("parent_session_id")
+        if isinstance(parent, str) and parent != "":
+            parent_ids.add(parent)
+        workers.append((mtime, record, parent if isinstance(parent, str) else None))
+
+    lead_ids = set(parent_ids)
+    shard_files = glob.glob(os.path.join(shard_root, "p-*.meta.json"))
+    for path in shard_files:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        owner = meta.get("owner_session_id") if isinstance(meta, dict) else None
+        if isinstance(owner, str) and owner != "":
+            lead_ids.add(owner)
+
+    # session id -> path index from FILE NAMES only (no content read here).
+    sessions_root = os.path.join(home, OMO_SESSIONS)
+    session_paths = {}
+    for path in glob.glob(os.path.join(sessions_root, "*", "*.jsonl")):
+        stem = os.path.basename(path)
+        if stem.endswith(".jsonl") and "_" in stem:
+            session_paths[stem[:-6].rsplit("_", 1)[-1]] = path
+
+    leads = []
+    midnight = local_midnight_ms(at_ms)
+    for session_id in lead_ids:
+        path = session_paths.get(session_id)
+        header, lifecycle, model, last_activity = (collab_lead_detail(path) if path else ({}, None, None, None))
+        state = None
+        waiting_on = {"children": 0, "background": 0, "human": 0}
+        if isinstance(lifecycle, dict):
+            data = lifecycle.get("data") if isinstance(lifecycle.get("data"), dict) else lifecycle
+            raw_state = data.get("state")
+            if isinstance(raw_state, dict):
+                raw_state = raw_state.get("state")
+            if isinstance(raw_state, str) and raw_state != "":
+                state = raw_state
+            raw_waiting = data.get("waitingOn")
+            if isinstance(raw_waiting, dict):
+                for key in ("children", "background", "human"):
+                    value = raw_waiting.get(key)
+                    if isinstance(value, int):
+                        waiting_on[key] = value
+                    elif isinstance(value, list):
+                        waiting_on[key] = len(value)
+        mtime_ms = None
+        if path is not None:
+            try:
+                mtime_ms = int(os.path.getmtime(path) * 1000)
+            except OSError:
+                mtime_ms = None
+        if state is None:
+            state = "unknown" if path is None else ("running" if (mtime_ms is not None and at_ms - mtime_ms < ACTIVE_WINDOW_MS) else "idle")
+        leads.append(
+            {
+                "sessionId": session_id,
+                "title": clip(header.get("title") if isinstance(header, dict) else None) or clip(os.path.basename(header.get("cwd") or "") or None, 80) if isinstance(header, dict) else None,
+                "model": model,
+                "state": state,
+                "cwd": clip(header.get("cwd"), 160) if isinstance(header, dict) else None,
+                "startedAt": iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None,
+                "lastActivityAt": last_activity or (iso_of_ms(mtime_ms) if mtime_ms is not None else None),
+                "waitingOn": waiting_on,
+                "workers": [],
+            }
+        )
+    # Rank leads by activity BEFORE capping: an id-sorted cut would flood the cap
+    # with stale October sessions and evict the live lead.
+    leads.sort(key=lambda row: row.get("lastActivityAt") or "", reverse=True)
+    lead_truncated = len(leads) > COLLAB_LEAD_CAP
+    leads = leads[:COLLAB_LEAD_CAP]
+
+    lead_index = {lead["sessionId"]: lead for lead in leads}
+    orphan_workers = []
+    orphan_truncated = False
+    for mtime, record, parent in workers:
+        entry = {
+            "taskId": clip(record.get("task_id"), 64),
+            "name": clip(record.get("name"), 120),
+            "category": clip(record.get("category"), 64),
+            "model": clip(record.get("model"), 80),
+            "status": clip(record.get("status"), 32),
+            "residencyState": clip(record.get("residency_state"), 32),
+            "executionMode": clip(record.get("execution_mode"), 32),
+            "depth": record.get("depth") if isinstance(record.get("depth"), int) else None,
+            "startedAt": iso_of_text(record.get("started_at")),
+            "terminalAt": iso_of_text(record.get("terminal_at")),
+            "lastActivityAt": iso_of_text(record.get("updated_at")) or iso_of_text(record.get("started_at")),
+        }
+        lead = lead_index.get(parent) if parent is not None else None
+        if lead is not None:
+            if len(lead["workers"]) >= COLLAB_WORKERS_PER_LEAD:
+                orphan_truncated = True
+                continue
+            lead["workers"].append(entry)
+        elif (at_ms - int(mtime * 1000)) < COLLAB_ORPHAN_WINDOW_MS:
+            if len(orphan_workers) >= COLLAB_WORKERS_PER_LEAD:
+                orphan_truncated = True
+                continue
+            orphan_workers.append(entry)
+    if orphan_workers:
+        leads.append(
+            {
+                "sessionId": "__orphan__",
+                "title": "workers with no visible lead",
+                "model": None,
+                "state": "orphan",
+                "cwd": None,
+                "startedAt": None,
+                "lastActivityAt": None,
+                "waitingOn": {"children": 0, "background": 0, "human": 0},
+                "workers": orphan_workers,
+            }
+        )
+    leads.sort(key=lambda row: row.get("lastActivityAt") or "", reverse=True)
+    return {
+        "present": True,
+        "truncated": bool(worker_truncated or lead_truncated or orphan_truncated),
+        "leads": leads,
+    }
 
 
 def session_state(active, failed=False, heartbeat_lost=False):
@@ -465,15 +722,18 @@ def zcode_section(home, at_ms):
     return section
 
 
-def build_report(engines, machine, scan, at_ms):
+def build_report(engines, machine, scan, at_ms, collab=None):
     for section in engines.values():
         if len(section.get("sessions", [])) > MAX_SESSIONS:
             section["sessions"] = section["sessions"][:MAX_SESSIONS]
+    if collab is None:
+        collab = {"present": False, "truncated": False, "leads": []}
     report = {
         "schema": 1,
         "machine": machine,
         "generatedAt": iso_of_ms(at_ms),
         "engines": engines,
+        "collab": collab,
         "processScan": [{"pid": entry["pid"], "exe": entry["exe"]} for entry in scan[:PROCESS_CAP]],
         "truncated": False,
     }
@@ -524,12 +784,31 @@ def selftest(argv):
             handle.write(json.dumps({"type": "message", "message": {"role": "user", "content": "secret prompt " + prompt_text, "timestamp": at - 5000}}) + "\n")
             handle.write(json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "error", "model": "selftest", "timestamp": at - 4000}}) + "\n")
 
+        os.makedirs(os.path.join(home, OMO_PROJECTS, "proj-a", "senpi-task", "tasks"), exist_ok=True)
+        task = os.path.join(home, OMO_PROJECTS, "proj-a", "senpi-task", "tasks", "st_selftest.json")
+        with open(task, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "task_id": "st_selftest", "name": "selftest-worker", "category": "quick",
+                "status": "completed", "residency_state": "disposed", "execution_mode": "in-process",
+                "depth": 1, "model": "selftest-model", "parent_session_id": "omo-selftest",
+                "root_session_id": "omo-selftest", "created_at": "2026-12-02T10:00:00.000Z",
+                "started_at": "2026-12-02T10:00:00.000Z", "terminal_at": "2026-12-02T10:01:00.000Z",
+                "updated_at": "2026-12-02T10:01:00.000Z",
+            }))
+
         engines = {
             "omo": omo_section(home, at),
             "opencode": opencode_section(home, at),
             "zcode": zcode_section(home, at),
         }
-        report = build_report(engines, "selftest", scan_processes(), at)
+        collab = collab_section(home, at)
+        report = build_report(engines, "selftest", scan_processes(), at, collab=collab)
+        collab_leads = report["collab"]["leads"]
+        collab_lead = next((row for row in collab_leads if row["sessionId"] == "omo-selftest"), None)
+        checks.append(("collab-worker-edge", collab_lead is not None and [w["taskId"] for w in collab_lead["workers"]] == ["st_selftest"]))
+        checks.append(("collab-caps-shape", isinstance(report["collab"]["truncated"], bool) and len(collab_leads) <= COLLAB_LEAD_CAP))
+        absent = collab_section(os.path.join(home, "no", "such", "home"), at)
+        checks.append(("collab-absent-named", absent == {"present": False, "truncated": False, "leads": []}))
         body = json.dumps(report, separators=(",", ":"))
         checks.append(("json-single", body.startswith("{") and body.endswith("}")))
         checks.append(("secret-absent", secret not in body and "sk-selftest" not in body))
@@ -602,7 +881,8 @@ def main(argv):
         engines["opencode"] = opencode_section(home, at_ms)
     if engine in ("all", "zcode"):
         engines["zcode"] = zcode_section(home, at_ms)
-    report = build_report(engines, machine, scan, at_ms)
+    collab = collab_section(home, at_ms)
+    report = build_report(engines, machine, scan, at_ms, collab=collab)
     sys.stdout.write(json.dumps(report, separators=(",", ":"), ensure_ascii=False))
     return 0
 

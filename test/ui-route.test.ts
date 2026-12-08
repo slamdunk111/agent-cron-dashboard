@@ -42,14 +42,14 @@ describe('the snapshot route speaks the host route contract', () => {
     dispose()
   })
 
-  it('answers with the full seven-domain missing list when no domain is open', async () => {
+  it('answers with the full eight-domain missing list when no domain is open', async () => {
     const routes: Array<{ resource: (request: Request) => Promise<Response> }> = []
     const webServer: HostWebServer = { register(route) { routes.push(route as never); return () => undefined } }
     const ctx = { get: (key: string) => (key === 'webServer' ? webServer : undefined) }
     const dispose = mountP7(ctx as never)
     await new Promise((resolve) => setTimeout(resolve, 0))
     const body = (await (await routes[0]!.resource(new Request(`http://x${SNAPSHOT_PATH}`))).json()) as { missing: string[] }
-    expect(body.missing).toHaveLength(7)
+    expect(body.missing).toHaveLength(8)
     dispose()
   })
 

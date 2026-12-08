@@ -138,6 +138,36 @@ const agentSessionRecord = z.object({
   waitingOn: z.string().nullable(),
 })
 
+/** One worker under a lead (contracts/records.ts AgentCollabWorkerRecord). */
+const agentCollabWorkerRecord = z.object({
+  taskId: z.string().nullable(),
+  name: z.string().nullable(),
+  category: z.string().nullable(),
+  model: z.string().nullable(),
+  status: z.string().nullable(),
+  depth: z.number().int().nullable(),
+  startedAt: iso.nullable(),
+  terminalAt: iso.nullable(),
+  lastActivityAt: iso.nullable(),
+})
+
+/** One lead session and its workers (contracts/records.ts AgentCollabRecord). */
+const agentCollabRecord = z.object({
+  sourceId: z.string().min(1),
+  machine: z.string().min(1),
+  leadId: z.string().min(1),
+  leadTitle: z.string().nullable(),
+  leadModel: z.string().nullable(),
+  leadState: z.string().min(1),
+  leadCwd: z.string().nullable(),
+  leadLastActivityAt: iso.nullable(),
+  waitingChildren: z.number().int().nullable(),
+  waitingBackground: z.number().int().nullable(),
+  waitingHuman: z.number().int().nullable(),
+  workers: z.array(agentCollabWorkerRecord),
+  truncated: z.boolean(),
+})
+
 /** Source health (contracts/records.ts SourceHealth). */
 const sourceHealth = z.object({
   sourceId: z.string().min(1),
@@ -279,6 +309,13 @@ export const fleetAgentSessionsDomain = defineDomain({
   tables: { sessions: domainTable<string, z.infer<typeof agentSessionRecord>>(agentSessionRecord) },
 })
 
+/** Collab graph rows (lead -> workers), key `<sourceId>:<leadId>`. */
+export const fleetAgentCollabDomain = defineDomain({
+  name: 'workbench_agent_collab',
+  version: 1,
+  tables: { collab: domainTable<string, z.infer<typeof agentCollabRecord>>(agentCollabRecord) },
+})
+
 /** Every domain the workbench owns, in declaration order. */
 export const DOMAINS = [
   eventsDomain,
@@ -290,6 +327,7 @@ export const DOMAINS = [
   cursorsDomain,
   sourceHealthDomain,
   fleetAgentSessionsDomain,
+  fleetAgentCollabDomain,
 ] as const
 
 /** Row config accepted by {@link apply}; dsh validates it with {@link RowConfig}. */
@@ -667,6 +705,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
   const health = domains.workbench_fleet_health as { table(name: string): DomainTables['health'] } | undefined
   if (pr === undefined || issue === undefined || jobs === undefined || errors === undefined || events === undefined || health === undefined) return undefined
   const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<DomainTables['agentSessions']> } | undefined
+  const agentCollab = domains.workbench_agent_collab as { table(name: string): NonNullable<DomainTables['agentCollab']> } | undefined
   return {
     pr: pr.table('snapshots'),
     issue: issue.table('snapshots'),
@@ -675,6 +714,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
     events: events.table('events'),
     health: health.table('health'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
+    ...(agentCollab === undefined ? {} : { agentCollab: agentCollab.table('collab') }),
   }
 }
 
@@ -1553,12 +1593,14 @@ function fleetTables(service: WorkbenchService): FleetWatchTables | undefined {
   const events = domains.workbench_events as { table(name: string): FleetWatchTables['events'] } | undefined
   if (jobs === undefined || cursors === undefined || health === undefined || events === undefined) return undefined
   const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<FleetWatchTables['agentSessions']> } | undefined
+  const agentCollab = domains.workbench_agent_collab as { table(name: string): NonNullable<FleetWatchTables['agentCollab']> } | undefined
   return {
     jobs: jobs.table('jobs'),
     cursors: cursors.table('cursors'),
     health: health.table('health'),
     events: events.table('events'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
+    ...(agentCollab === undefined ? {} : { agentCollab: agentCollab.table('collab') }),
   }
 }
 
