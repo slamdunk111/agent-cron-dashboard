@@ -364,54 +364,86 @@ function clipPx(text: string, max: number, size: number): string {
 }
 
 /**
- * 作战全景图 — one SVG, read top to bottom.
+ * OMO 状态机图 — one SVG, read top to bottom.
  *
- * The owner's discipline is a state machine, so it is drawn as one: the OMO
- * 主控 sits on top, the six stages hang under it on a single spine, every node
- * carries who ran it, how many rounds, how many issues (P0/P1/P2), how much
- * ledger it left and how long it took, and a rejected stage draws a dashed loop
- * back to the plan (整改) instead of being flattened into a sentence. The PR
- * stage carries the links and their conflict state.
+ * Taken from the owner's own words: 一个状态流转图, 第一步干啥第二步干啥, 现在
+ * 走到哪一步, 每一步走了多少轮、发现多少问题、是谁执行的, 外审的 GO 是外审给的
+ * 还是你授权的, 实施是谁做的、多久, 批报告审了几轮、问题谁发现的, 最后 PR 链接与
+ * 冲突. So the drawing is a state machine, not a list: 起始（Heavy 派单）→ 六个
+ * 状态 → 三个判定菱形（P0 清零？/ GO？/ 批报告过？），判定不过就从左侧报批道
+ * 退回写 plan，走过的边走实线，没走的边虚线，当前状态加一圈高亮。
  */
 function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): unknown {
-  const W = 980
+  const W = 1020
   const PAD = 22
-  const SPINE = PAD + 24
-  const NODE_X = SPINE + 28
+  const LANE = 34
+  const SPINE = 108
+  const NODE_X = SPINE + 34
   const NODE_W = W - NODE_X - PAD
-  const NODE_H = 96
-  const GAP = 48
-  const TOP = 100
-  const lane = PAD + 4
-  const height = TOP + batch.stages.length * (NODE_H + GAP) + 8
+  const STAGE_H = 100
+  const GAP = 30
   const textRoom = NODE_W - 28
+  const plain = '#8a919c'
+  const okColor = '#1e8e3e'
+  const warnColor = '#b06000'
+  const curColor = '#247bbf'
 
   const current = batch.stages.find((stage) => stage.id === batch.current)
-  const done = batch.stages.filter((stage) => stage.status === 'done').length
-  const nowText = `${tr('campaign.machine').replace('{machine}', batch.machine)} · ${tr('campaign.progress')} ${String(done)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${current === undefined ? batch.current : current.label}（${tr(`campaign.status.${current?.status ?? 'pending'}`)}）`
+  const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
+  // 主控自己的状态: it is doing something only while a stage runs; a rejected
+  // stage means the run is blocked waiting for 整改; nothing started is idle.
+  const allDone = batch.stages.length > 0 && batch.stages.every((stage) => stage.status === 'done')
+  const masterState = allDone ? 'done'
+    : batch.stages.some((stage) => stage.status === 'running') ? 'running'
+      : batch.stages.some((stage) => stage.status === 'rejected' || stage.status === 'stopped') ? 'blocked'
+        : 'idle'
+  const masterTone = masterState === 'done' ? { color: okColor, background: 'rgba(30,142,62,0.12)' }
+    : masterState === 'running' ? { color: curColor, background: 'rgba(36,123,191,0.12)' }
+      : masterState === 'blocked' ? { color: warnColor, background: 'rgba(214,140,0,0.14)' }
+        : { color: plain, background: 'rgba(138,145,156,0.12)' }
 
-  const nodes: unknown[] = []
-  const spine: unknown[] = []
-  const loops: unknown[] = []
-  const plain = '#8a919c'
-  const planY = TOP + NODE_H / 2
+  const shapes: unknown[] = []
+  const edges: unknown[] = []
+  const labels: unknown[] = []
 
-  // 主控 node: the thing that owns the run, drawn wider than a stage.
-  const master = batch.stages.find(() => false)
-  void master
-  nodes.push(
-    h('rect', { x: PAD, y: 8, width: W - PAD * 2, height: 76, rx: 10, fill: 'rgba(36,123,191,0.10)', stroke: '#247bbf', 'stroke-width': 1.5 }),
-    h('text', { x: PAD + 14, y: 34, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.batch}`),
-    h('text', { x: PAD + 14, y: 56, 'font-size': 12.5, fill: 'inherit' }, clipPx(nowText, W - PAD * 2 - 200, 12.5)),
-    h('text', { x: PAD + 14, y: 74, 'font-size': 11.5, fill: plain }, clipPx(`${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`, W - PAD * 2 - 28, 11.5)),
-    h('rect', { x: W - PAD - 116, y: 20, width: 102, height: 24, rx: 12, fill: stageTone(current?.status ?? 'pending').background, stroke: stageTone(current?.status ?? 'pending').color }),
-    h('text', { x: W - PAD - 65, y: 36, 'text-anchor': 'middle', 'font-size': 12, fill: stageTone(current?.status ?? 'pending').color }, tr(`campaign.status.${current?.status ?? 'pending'}`)),
+  const arrow = (x1: number, y1: number, x2: number, y2: number, color: string, dashed = false): void => {
+    edges.push(h('line', {
+      x1, y1, x2, y2, stroke: color, 'stroke-width': 1.6,
+      ...(dashed ? { 'stroke-dasharray': '5 4' } : {}),
+      'marker-end': color === warnColor ? 'url(#campaign-arrow-warn)' : 'url(#campaign-arrow)',
+    }))
+  }
+  const edgeLabel = (x: number, y: number, text: string, color: string, anchor = 'start'): void => {
+    labels.push(h('text', { x, y, 'text-anchor': anchor, 'font-size': 11.5, fill: color }, clipPx(text, 320, 11.5)))
+  }
+
+  // 起始状态: the 派单 that opened this batch, with the 主控's own state on top.
+  shapes.push(
+    h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 42, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
+    h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.batch}`),
+    h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.startNode')} · ${tr('campaign.machine').replace('{machine}', batch.machine)} · ${tr('campaign.progress')} ${String(doneCount)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${current === undefined ? batch.current : current.label}`, textRoom - 120, 12.5)),
+    h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(`${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`, textRoom - 120, 11.5)),
+    h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: masterTone.background, stroke: masterTone.color }),
+    h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: masterTone.color }, tr(`campaign.master.${masterState}`)),
   )
-  spine.push(h('line', { x1: SPINE, y1: 84, x2: SPINE, y2: TOP - 14, stroke: plain, 'stroke-width': 1.5, 'marker-end': 'url(#campaign-arrow)' }))
+
+  let y = 8 + 84 + GAP
+  const planCenterY = y + STAGE_H / 2
+  let lastBottom = 8 + 84
+  let lastColor = plain
+  let lastSolid = true
+
+  // 判定菱形: only where the discipline actually decides (双精度 / 外审 / 批报告).
+  const decisionOf = (id: string): { question: string } | null => {
+    if (id === 'dual') return { question: tr('campaign.decideDual') }
+    if (id === 'review') return { question: tr('campaign.decideReview') }
+    if (id === 'report') return { question: tr('campaign.decideReport') }
+    return null
+  }
 
   batch.stages.forEach((stage, index) => {
-    const y = TOP + index * (NODE_H + GAP)
     const tone = stageTone(stage.status)
+    const isCurrent = stage.id === batch.current
     const issues: string[] = []
     if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
     if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
@@ -428,68 +460,103 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
       stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
-    nodes.push(
-      h('rect', { x: NODE_X, y, width: NODE_W, height: NODE_H, rx: 9, fill: tone.background, stroke: tone.color, 'stroke-width': 1.2 },
-        h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
-      h('rect', { x: NODE_X, y, width: 4, height: NODE_H, rx: 2, fill: tone.color }),
-      h('rect', { x: NODE_X + 12, y: y + 10, width: 22, height: 20, rx: 5, fill: tone.background, stroke: tone.color }),
-      h('text', { x: NODE_X + 23, y: y + 24.5, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: tone.color }, String(index + 1)),
-      h('text', { x: NODE_X + 42, y: y + 25, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(stage.label, textRoom - 170, 14)),
-      h('text', { x: NODE_X + NODE_W - 14, y: y + 25, 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, tr(`campaign.status.${stage.status}`)),
-      h('text', { x: NODE_X + 14, y: y + 47, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.executor')}：${executor}`, textRoom, 12.5)),
-      h('text', { x: NODE_X + 14, y: y + 65, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
-      h('text', { x: NODE_X + 14, y: y + 82, 'font-size': 11.5, fill: plain }, clipPx(meta, textRoom, 11.5)),
-      h('circle', { cx: SPINE, cy: y + NODE_H / 2, r: 5, fill: tone.color }),
-      h('line', { x1: SPINE, y1: y + NODE_H / 2, x2: NODE_X, y2: y + NODE_H / 2, stroke: tone.color, 'stroke-width': 1.2, 'stroke-dasharray': '3 3' }),
+    shapes.push(
+      h('rect', {
+        x: NODE_X, y, width: NODE_W, height: STAGE_H, rx: 10,
+        fill: tone.background, stroke: tone.color, 'stroke-width': isCurrent ? 2.6 : 1.2,
+      },
+      h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
+      h('rect', { x: NODE_X, y, width: 4, height: STAGE_H, rx: 2, fill: tone.color }),
+      h('text', { x: NODE_X + 16, y: y + 27, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
+      isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, `▶ ${tr('campaign.current')}`) : null,
+      h('text', { x: NODE_X + NODE_W - 14, y: y + 27, 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, tr(`campaign.status.${stage.status}`)),
+      h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.executor')}：${executor}`, textRoom, 12.5)),
+      h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
+      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11.5, fill: plain }, clipPx(meta, textRoom, 11.5)),
     )
 
-    if (index < batch.stages.length - 1) {
-      const next = batch.stages[index + 1]
-      const fromY = y + NODE_H + 4
-      const toY = y + NODE_H + GAP - 12
-      const label = stage.status === 'rejected' ? `REJECT → 退回整改`
-        : stage.id === 'review' ? `GO：${stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')}`
-          : stage.status === 'running' ? tr(`campaign.status.${stage.status}`)
-            : ''
-      spine.push(h('line', { x1: SPINE, y1: fromY, x2: SPINE, y2: toY, stroke: next === undefined ? plain : stageTone(next.status).color, 'stroke-width': 1.5, 'marker-end': 'url(#campaign-arrow)' }))
-      if (label !== '') {
-        spine.push(h('text', { x: NODE_X, y: y + NODE_H + 30, 'font-size': 11.5, fill: stage.status === 'rejected' ? '#b06000' : plain }, clipPx(label, textRoom, 11.5)))
+    // The PR links ride on the last state, with their state and conflict.
+    if (stage.id === 'pr' && stage.status !== 'pending' && batch.prs.length > 0) {
+      let x = NODE_X + 16
+      for (const entry of batch.prs.slice(0, 6)) {
+        const hits = (snapshot.community.pr ?? []).filter((row) => row.number === entry.number)
+        const hit = hits.length === 1 ? hits[0] : undefined
+        const text = `PR #${String(entry.number)}${hit === undefined ? '' : `（${tr(prStateKey(hit.state, hit.draft))}${hit.mergeability === 'conflicting' ? ` · ${tr('state.conflicting')}` : ''}）`}`
+        const width = textPx(text, 12)
+        if (x + width > NODE_X + NODE_W - 16) break
+        shapes.push(entry.url === null
+          ? h('text', { x, y: y + 100 - 3, 'font-size': 12, fill: curColor }, text)
+          : h('a', { href: entry.url, target: '_blank', rel: 'noreferrer' }, h('text', { x, y: y + 100 - 3, 'font-size': 12, fill: curColor, 'text-decoration': 'underline' }, text)))
+        x += width + 16
       }
     }
 
-    if (stage.status === 'rejected' || stage.status === 'stopped') {
-      const fromY = y + NODE_H / 2
-      loops.push(h('path', {
-        d: `M ${SPINE - 10} ${fromY} L ${lane + 12} ${fromY} Q ${lane} ${fromY} ${lane} ${fromY - 12} L ${lane} ${planY + 12} Q ${lane} ${planY} ${lane + 12} ${planY} L ${SPINE - 12} ${planY}`,
-        fill: 'none',
-        stroke: '#b06000',
-        'stroke-width': 1.2,
-        'stroke-dasharray': '5 4',
-        'marker-end': 'url(#campaign-arrow-warn)',
-      }))
-      loops.push(h('text', { x: lane + 4, y: (fromY + planY) / 2, 'font-size': 11, fill: '#b06000' }, tr('campaign.revise')))
+    const decision = decisionOf(stage.id)
+    const reached = stage.status !== 'pending'
+    const passed = stage.status === 'done'
+    const rejected = stage.status === 'rejected' || stage.status === 'stopped'
+    const downColor = passed ? okColor : rejected ? warnColor : plain
+    // box bottom → next: a decision node sits on the spine inside a taller gap
+    arrow(SPINE, lastSolid ? lastBottom + 2 : lastBottom, SPINE, y - 4, lastColor, !lastSolid)
+
+    if (decision !== null) {
+      const diaHalfW = 68
+      const diaHalfH = 30
+      const diaCx = SPINE
+      const diaY = y + STAGE_H + 20 + diaHalfH
+      shapes.push(
+        h('polygon', {
+          points: `${String(diaCx)},${String(diaY - diaHalfH)} ${String(diaCx + diaHalfW)},${String(diaY)} ${String(diaCx)},${String(diaY + diaHalfH)} ${String(diaCx - diaHalfW)},${String(diaY)}`,
+          fill: rejected ? 'rgba(214,140,0,0.16)' : passed ? 'rgba(30,142,62,0.14)' : 'rgba(138,145,156,0.10)',
+          stroke: rejected ? warnColor : passed ? okColor : plain,
+          'stroke-width': 1.4,
+        }),
+        h('text', { x: diaCx, y: diaY + 4, 'text-anchor': 'middle', 'font-size': 11.5, fill: rejected ? warnColor : passed ? okColor : plain }, decision.question),
+      )
+      arrow(SPINE, y + STAGE_H + 2, SPINE, diaY - diaHalfH - 2, downColor)
+      // 菱形 → 下一状态（走「是」）: the next stage draws this arrow itself,
+      // from the diamond's bottom vertex, so the run of arrows never doubles up.
+      const nextY = diaY + diaHalfH + 34
+      // the downward exit is the 是 branch; 否 leaves sideways into the 报批道
+      if (passed) edgeLabel(SPINE + 10, diaY + diaHalfH + 18, tr('campaign.verdictYes'), okColor)
+      if (!passed && !rejected) edgeLabel(SPINE + 10, diaY + diaHalfH + 18, tr('campaign.verdictUnknown'), plain)
+      if (stage.id === 'review' && passed) {
+        const passLabel = stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')
+        edgeLabel(SPINE + 10, diaY + diaHalfH + 34, `GO：${passLabel}`, okColor)
+      }
+      if (rejected) {
+        // 否 → 左侧报批道 → 回到写 plan
+        edges.push(h('path', {
+          d: `M ${String(diaCx - diaHalfW)} ${String(diaY)} L ${String(LANE)} ${String(diaY)} L ${String(LANE)} ${String(planCenterY)} L ${String(NODE_X - 3)} ${String(planCenterY)}`,
+          fill: 'none', stroke: warnColor, 'stroke-width': 1.4, 'stroke-dasharray': '6 4',
+          'marker-end': 'url(#campaign-arrow-warn)',
+        }))
+        edgeLabel(LANE + 6, planCenterY - 8, `${tr('campaign.verdictNo')} · ${tr('campaign.revise')}`, warnColor)
+      }
+      lastBottom = diaY + diaHalfH + 2
+      lastColor = rejected ? plain : downColor
+      lastSolid = !rejected
+      y = nextY + GAP
+      return
     }
+
+    lastBottom = y + STAGE_H
+    lastColor = passed ? okColor : reached ? downColor : plain
+    lastSolid = reached
+    y += STAGE_H + GAP
   })
 
-  // PR links live on the last node: the link itself, plus the conflict reading
-  // when the community table has one.
-  const prStage = batch.stages.find((stage) => stage.id === 'pr')
-  const prY = prStage === undefined ? 0 : TOP + batch.stages.indexOf(prStage) * (NODE_H + GAP)
-  const prLinks: unknown[] = []
-  if (prStage !== undefined && prStage.status !== 'pending' && batch.prs.length > 0) {
-    let x = NODE_X + 14
-    for (const entry of batch.prs.slice(0, 6)) {
-      const hits = (snapshot.community.pr ?? []).filter((row) => row.number === entry.number)
-      const hit = hits.length === 1 ? hits[0] : undefined
-      const text = `#${String(entry.number)}${hit === undefined ? '' : `（${tr(prStateKey(hit.state, hit.draft))}${hit.mergeability === 'conflicting' ? ` · ${tr('state.conflicting')}` : ''}）`}`
-      const width = textPx(text, 12)
-      if (x + width > NODE_X + NODE_W - 14) break
-      prLinks.push(entry.url === null
-        ? h('text', { x, y: prY + 96 - 1, 'font-size': 12, fill: '#247bbf' }, text)
-        : h('a', { href: entry.url, target: '_blank', rel: 'noreferrer' }, h('text', { x, y: prY + 96 - 1, 'font-size': 12, fill: '#247bbf', 'text-decoration': 'underline' }, text)))
-      x += width + 14
-    }
-  }
+  // 终态
+  const endY = lastBottom + GAP
+  const delivered = allDone
+  const endTone = delivered ? { color: okColor, background: 'rgba(30,142,62,0.14)' } : { color: plain, background: 'rgba(138,145,156,0.10)' }
+  arrow(SPINE, lastSolid ? lastBottom + 2 : lastBottom, SPINE, endY - 4, delivered ? okColor : lastColor, !lastSolid)
+  shapes.push(
+    h('rect', { x: NODE_X, y: endY, width: NODE_W, height: 52, rx: 26, fill: endTone.background, stroke: endTone.color, 'stroke-width': 1.6 }),
+    h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : tr('campaign.endOpen')),
+    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : tr('campaign.endOpenNote'), textRoom, 11.5)),
+  )
+  const height = endY + 52 + 12
 
   return h('svg', {
     viewBox: `0 0 ${String(W)} ${String(height)}`,
@@ -502,8 +569,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
     h('marker', { id: 'campaign-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
       h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: plain })),
     h('marker', { id: 'campaign-arrow-warn', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
-      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#b06000' }))),
-  ...nodes, ...spine, ...loops, ...prLinks)
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: warnColor }))),
+  ...edges, ...shapes, ...labels)
 }
 
 /** 作战全景图: the owner's execution discipline, one stage at a time, from 主控台账. */
@@ -515,34 +582,44 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   if (batches.length === 0) {
     return h('div', null, head, txt(h, 'p', STYLES.muted, tr('campaign.empty')))
   }
+  const blockOf = (row: CampaignRow): unknown => {
+    const rowCurrent = row.stages.find((stage) => stage.id === row.current)
+    const rowDone = row.stages.filter((stage) => stage.status === 'done').length
+    const banner = h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '12px 14px', marginBottom: 12, background: C_FILL } },
+      h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' } },
+        h('strong', { style: { fontSize: 15 } }, row.batch),
+        h('span', { style: { color: C_SOFT } }, tr('campaign.machine').replace('{machine}', row.machine)),
+        h('span', { style: { color: C_SOFT } }, `${tr('campaign.progress')} ${String(rowDone)}/${String(row.stages.length)}`)),
+      h('div', { style: { marginTop: 6, color: C_TEXT } },
+        `${tr('campaign.now')}：${rowCurrent === undefined ? row.current : rowCurrent.label}`,
+        rowCurrent === undefined ? null : h('span', { style: { ...stageTone(rowCurrent.status), marginLeft: 8, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${rowCurrent.status}`))),
+      h('div', { style: { marginTop: 4, color: C_SOFT, fontSize: 12 } },
+        `${tr('campaign.ledgerAge')} ${formatTime(row.updatedAt)}（${formatAgo(row.updatedAt)}）· ${tr('campaign.rows')} ${String(row.rows)} ${tr('campaign.rowsUnit')} · ${row.file}`))
+
+    const prune = row.revise.length === 0 ? null : h('div', { style: { marginTop: 4, marginBottom: 10, fontSize: 12, color: C_SOFT } },
+      `${tr('campaign.revise')}（${String(row.revise.length)}）：` + row.revise.slice(0, 3).map((entry) => `${entry.at !== null && !entry.text.startsWith(entry.at) ? `${entry.at} ` : ''}${entry.text.slice(0, 70)}`).join('；'))
+
+    return h('div', null, banner, prune,
+      h('div', { style: { marginTop: 6, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto' } },
+        campaignSvgOf(h, row, tr, snapshot)))
+  }
+
   const batch = batches[0] as CampaignRow
-  const stageOf = (id: string): CampaignStageRow | undefined => batch.stages.find((stage) => stage.id === id)
-  const current = stageOf(batch.current)
-  const done = batch.stages.filter((stage) => stage.status === 'done').length
-
-  const banner = h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '12px 14px', marginBottom: 14, background: C_FILL } },
-    h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' } },
-      h('strong', { style: { fontSize: 15 } }, batch.batch),
-      h('span', { style: { color: C_SOFT } }, tr('campaign.machine').replace('{machine}', batch.machine)),
-      h('span', { style: { color: C_SOFT } }, `${tr('campaign.progress')} ${String(done)}/${String(batch.stages.length)}`)),
-    h('div', { style: { marginTop: 6, color: C_TEXT } },
-      `${tr('campaign.now')}：${current === undefined ? batch.current : current.label}`,
-      current === undefined ? null : h('span', { style: { ...stageTone(current.status), marginLeft: 8, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${current.status}`))),
-    h('div', { style: { marginTop: 4, color: C_SOFT, fontSize: 12 } },
-      `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`))
-
-  const prune = batch.revise.length === 0 ? null : h('div', { style: { marginTop: 4, marginBottom: 10, fontSize: 12, color: C_SOFT } },
-    `${tr('campaign.revise')}（${String(batch.revise.length)}）：` + batch.revise.slice(0, 3).map((entry) => `${entry.at !== null && !entry.text.startsWith(entry.at) ? `${entry.at} ` : ''}${entry.text.slice(0, 70)}`).join('；'))
+  const older = batches.slice(1).map((row) => {
+    const rowCurrent = row.stages.find((stage) => stage.id === row.current)
+    const summary = `${row.batch} · ${rowCurrent === undefined ? row.current : rowCurrent.label} · ${tr(`campaign.status.${rowCurrent === undefined ? 'unknown' : rowCurrent.status}`)} · ${formatAgo(row.updatedAt)}`
+    return h('details', { style: { marginTop: 8, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
+      h('summary', { style: { cursor: 'pointer', fontSize: 12.5, color: C_TEXT } }, summary),
+      h('div', { style: { marginTop: 8 } }, blockOf(row)))
+  })
 
   return h('div', null,
     head,
-    banner,
-    prune,
-    h('div', { style: { marginTop: 6, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto' } },
-      campaignSvgOf(h, batch, tr, snapshot)),
+    blockOf(batch),
     h('div', { style: { marginTop: 8, fontSize: 11.5, color: C_SOFT } }, tr('campaign.legend')),
-    batches.length <= 1 ? null : h('div', { style: { marginTop: 14, fontSize: 12, color: C_SOFT } },
-      `${tr('campaign.other')}：` + batches.slice(1).map((row) => `${row.batch}（${(row.stages.find((stage) => stage.id === row.current) ?? { label: row.current }).label}，${formatAgo(row.updatedAt)}）`).join('；')))
+    batches.length <= 1 ? null : h('div', { style: { marginTop: 16 } },
+      h('div', { style: { fontSize: 12, color: C_SOFT, marginBottom: 4 } }, tr('campaign.other')),
+      older))
 }
 
 /** Community · PR: its own filters, defaulting to what still waits on me. */
