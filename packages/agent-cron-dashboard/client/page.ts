@@ -378,7 +378,7 @@ function communityIssueOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, a
     txt(h, 'p', STYLES.hint, tr('issue.hint')),
     h('div', { style: STYLES.controls },
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
-      filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions)),
+      filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions, (option) => (option === 'open' ? 'issue.stateOpen' : stateKey(option)))),
     txt(h, 'p', STYLES.hint, tr('issue.pieHint')),
     communityPiesOf(h, snapshot.community.issue, tr('issue.pieRepo'), tr('issue.pieState'), tr, (state) => (state === 'open' ? 'issue.stateOpen' : `state.${state}`)),
     capMark(h, snapshot.community.issue.length, PAGE_CAPS.issue, tr),
