@@ -582,6 +582,50 @@
           }
         ]
       }
+    },
+    {
+      "id": "thunder-cron-executions-source",
+      "expect": "accept",
+      "config": {
+        "withFleet": true,
+        "fleet": [
+          {
+            "id": "thunder-cron",
+            "kind": "hermes-ssh",
+            "ssh": {
+              "host": "thunder",
+              "jobsJson": "/home/nawenyu/.hermes/cron/jobs.json",
+              "dbPath": "/home/nawenyu/.hermes/cron/executions.db",
+              "errorsLog": "/home/nawenyu/.hermes/logs/errors.log",
+              "layout": "executions",
+              "sshOptions": [
+                "StrictHostKeyChecking=accept-new",
+                "ConnectTimeout=15"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "watch-pr-poll-and-seed-intervals",
+      "expect": "accept",
+      "config": {
+        "identities": [
+          {
+            "platform": "github",
+            "username": "slamdunk111",
+            "tokenEnv": "GITHUB_TOKEN"
+          }
+        ],
+        "watch": {
+          "repos": [
+            "https://github.com/slamdunk111/agent-cron-dashboard"
+          ],
+          "prPollIntervalMs": 300000,
+          "seedIntervalMs": 900000
+        }
+      }
     }
   ]
 }

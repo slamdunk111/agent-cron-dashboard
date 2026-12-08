@@ -26,6 +26,9 @@ const fleetSsh = z.object({
   host: z.string().required(),
   dbPath: z.string(),
   errorsLog: z.string(),
+  jobsJson: z.string(),
+  layout: z.union(['nas', 'executions'] as const),
+  runsQuery: z.string(),
   sshOptions: z.array(z.string()),
 })
 
@@ -74,6 +77,8 @@ export const Config = z.object({
     .object({
       repos: z.array(z.string()).default([]),
       issuePollIntervalMs: z.natural().min(60000).default(300000),
+      prPollIntervalMs: z.natural().min(60000).default(300000),
+      seedIntervalMs: z.natural().min(60000).default(900000),
     })
     .default({}),
   fleet: z.array(fleetSource).default([]),

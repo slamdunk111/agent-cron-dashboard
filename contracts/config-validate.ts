@@ -117,6 +117,12 @@ export interface FleetSshConfigResolved {
   dbPath?: string
   errorsLog?: string
   sshOptions?: string[]
+  /** hermes-ssh: override of the remote `cron/jobs.json` path (fix plan B, R5). */
+  jobsJson?: string
+  /** hermes-ssh: layout of the remote hermes install; `executions` reads `cron/executions.db`. */
+  layout?: 'nas' | 'executions'
+  /** hermes-ssh (executions layout): override of the built-in runs SELECT. */
+  runsQuery?: string
 }
 
 export interface FleetSourceConfigResolved {
@@ -139,7 +145,7 @@ export interface WorkbenchConfig {
   /** P9 addendum 0: the production switch the smoke used to inject through RowOptions. */
   withFleet: boolean
   identities: IdentityConfig[]
-  watch: { repos: string[]; issuePollIntervalMs: number }
+  watch: { repos: string[]; issuePollIntervalMs: number; prPollIntervalMs: number; seedIntervalMs: number }
   fleet: FleetSourceConfigResolved[]
   poll: { fleetIntervalMs: number; backoffMaxMs: number }
   analysis: { llm: { enabled: boolean }; greenRunsToVerify: number; retentionDays: number }
@@ -189,7 +195,7 @@ function validateFleetSource(path: string, value: unknown): FleetSourceConfigRes
   if (value.label !== undefined) source.label = strAt(`${path}.label`, value.label, 0, 100)
   if (value.ssh !== undefined) {
     if (!isRecord(value.ssh)) throw new ConfigValidationError(`${path}.ssh`, 'expected object')
-    rejectUnknownKeys(`${path}.ssh`, value.ssh, ['host', 'dbPath', 'errorsLog', 'sshOptions'])
+    rejectUnknownKeys(`${path}.ssh`, value.ssh, ['host', 'dbPath', 'errorsLog', 'sshOptions', 'jobsJson', 'layout', 'runsQuery'])
     const ssh: FleetSshConfigResolved = { host: strAt(`${path}.ssh.host`, value.ssh.host, 1, 253) }
     if (!SSH_HOST_RE.test(ssh.host)) throw new ConfigValidationError(`${path}.ssh.host`, 'expected ssh host/alias characters only')
     if (value.ssh.dbPath !== undefined) ssh.dbPath = strAt(`${path}.ssh.dbPath`, value.ssh.dbPath, 1, 4096)
@@ -203,6 +209,17 @@ function validateFleetSource(path: string, value: unknown): FleetSourceConfigRes
         if (!SSH_OPTION_RE.test(text)) throw new ConfigValidationError(`${path}.ssh.sshOptions[${index}]`, 'ssh option is not on the allowlist (ConnectTimeout/BatchMode/StrictHostKeyChecking/...)')
         return text
       })
+    }
+    if (value.ssh.jobsJson !== undefined) ssh.jobsJson = strAt(`${path}.ssh.jobsJson`, value.ssh.jobsJson, 1, 4096)
+    if (value.ssh.layout !== undefined) {
+      if (value.ssh.layout !== 'nas' && value.ssh.layout !== 'executions') {
+        throw new ConfigValidationError(`${path}.ssh.layout`, 'expected one of nas|executions')
+      }
+      ssh.layout = value.ssh.layout
+    }
+    if (value.ssh.runsQuery !== undefined) ssh.runsQuery = validateSshQuery(`${path}.ssh.runsQuery`, value.ssh.runsQuery)
+    if (ssh.layout === 'executions' && ssh.dbPath === undefined) {
+      throw new ConfigValidationError(`${path}.ssh.dbPath`, 'required when ssh.layout is executions (the executions table lives in a database)')
     }
     source.ssh = ssh
   }
@@ -235,6 +252,9 @@ function validateFleetSource(path: string, value: unknown): FleetSourceConfigRes
     if (source.ssh === undefined) throw new ConfigValidationError(`${path}.ssh`, 'required for kind agent-status-ssh')
     if (source.ssh.dbPath !== undefined) throw new ConfigValidationError(`${path}.ssh.dbPath`, 'not accepted for kind agent-status-ssh (the probe picks its own databases)')
     if (source.ssh.errorsLog !== undefined) throw new ConfigValidationError(`${path}.ssh.errorsLog`, 'not accepted for kind agent-status-ssh (errors come from the probe)')
+    if (source.ssh.jobsJson !== undefined) throw new ConfigValidationError(`${path}.ssh.jobsJson`, 'not accepted for kind agent-status-ssh (the probe owns the read surface)')
+    if (source.ssh.layout !== undefined) throw new ConfigValidationError(`${path}.ssh.layout`, 'not accepted for kind agent-status-ssh (the probe owns the read surface)')
+    if (source.ssh.runsQuery !== undefined) throw new ConfigValidationError(`${path}.ssh.runsQuery`, 'not accepted for kind agent-status-ssh (the probe owns the read surface)')
     for (const key of ['paths', 'query', 'runsQuery', 'jobsQuery', 'errorsQuery'] as const) {
       if (source[key] !== undefined) throw new ConfigValidationError(`${path}.${key}`, `not accepted for kind agent-status-ssh (the probe owns the read surface)`)
     }
@@ -260,7 +280,7 @@ export function validateWorkbenchConfig(value: unknown): WorkbenchConfig {
 
   const rawWatch = value.watch
   if (rawWatch !== undefined && !isRecord(rawWatch)) throw new ConfigValidationError('$.watch', 'expected object')
-  if (rawWatch !== undefined) rejectUnknownKeys('$.watch', rawWatch, ['repos', 'issuePollIntervalMs'])
+  if (rawWatch !== undefined) rejectUnknownKeys('$.watch', rawWatch, ['repos', 'issuePollIntervalMs', 'prPollIntervalMs', 'seedIntervalMs'])
   const repos: string[] = []
   if (rawWatch?.repos !== undefined) {
     if (!Array.isArray(rawWatch.repos)) throw new ConfigValidationError('$.watch.repos', 'expected array')
@@ -310,6 +330,8 @@ export function validateWorkbenchConfig(value: unknown): WorkbenchConfig {
     watch: {
       repos,
       issuePollIntervalMs: intIn('$.watch.issuePollIntervalMs', rawWatch?.issuePollIntervalMs, 60000, 86400000, 300000),
+      prPollIntervalMs: intIn('$.watch.prPollIntervalMs', rawWatch?.prPollIntervalMs, 60000, 86400000, 300000),
+      seedIntervalMs: intIn('$.watch.seedIntervalMs', rawWatch?.seedIntervalMs, 60000, 86400000, 900000),
     },
     fleet,
     poll: {
