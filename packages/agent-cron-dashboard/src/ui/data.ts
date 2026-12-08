@@ -62,8 +62,28 @@ export function sourcesOf(rows: readonly JobRow[]): string[] {
 /** Lead states that mean "this session is not doing anything right now". */
 const COLLAB_DORMANT = new Set(['idle', 'done', 'completed', 'unknown'])
 
-/** A lead counts as active while it runs, waits on something, or owns workers. */
-export function collabIsActive(row: CollabRow): boolean {
+/**
+ * A session that runs the owner's discipline (a 主控): an interactive lead whose
+ * own words say 派单/主控/OMO, or any lead that was started by hand.
+ */
+export function collabIsMainControl(row: CollabRow): boolean {
+  if (row.leadOrigin === 'interactive') return true
+  return /主控|派单|OMO|Heavy/.test(`${row.leadTitle ?? ''} ${row.leadFirstPrompt ?? ''}`)
+}
+
+/**
+ * A lead counts as active while it runs, waits on something, or owns workers.
+ *
+ * `forced` holds the lead ids the caller has already ruled "unfinished, so it
+ * counts as running" (the freshest 主控 session of a machine whose 主控台账 has
+ * not reached the PR stage). The owner's rule: a run that has not finished the
+ * discipline is unfinished — stalled, blocked or dead still counts as running.
+ * @param row - the lead.
+ * @param forced - lead ids to count as running regardless of their own state.
+ * @returns whether the row belongs to the active scope.
+ */
+export function collabIsActive(row: CollabRow, forced?: ReadonlySet<string>): boolean {
+  if (forced !== undefined && forced.has(`${row.machine.toLowerCase()}\u0000${row.leadId}`)) return true
   // The probe's own heartbeat decides when it reported one: a session that has
   // not been written for 45 minutes is idle even if it still claims "running",
   // and a childless session written a minute ago is active even if it is quiet.
@@ -101,12 +121,12 @@ function collabDupKey(row: CollabRow): string {
  * @param scope - `active` hides dormant sessions, `all` keeps them.
  * @returns the rows to draw plus the hidden/merged counts.
  */
-export function collabScoped(rows: readonly CollabRow[], scope: CollabScope): CollabSlice {
+export function collabScoped(rows: readonly CollabRow[], scope: CollabScope, forced?: ReadonlySet<string>): CollabSlice {
   const kept = new Map<string, CollabRow>()
   let merged = 0
   for (const row of rows) {
     // Live rows get an identity of their own; only the idle archive is folded.
-    const key = collabIsActive(row) ? `${collabDupKey(row)}\u0000${row.leadId}` : collabDupKey(row)
+    const key = collabIsActive(row, forced) ? `${collabDupKey(row)}\u0000${row.leadId}` : collabDupKey(row)
     const previous = kept.get(key)
     if (previous === undefined) {
       kept.set(key, row)
@@ -116,7 +136,7 @@ export function collabScoped(rows: readonly CollabRow[], scope: CollabScope): Co
     if (String(row.leadLastActivityAt ?? '') > String(previous.leadLastActivityAt ?? '')) kept.set(key, row)
   }
   const deduped = [...kept.values()]
-  const active = deduped.filter(collabIsActive)
+  const active = deduped.filter((row) => collabIsActive(row, forced))
   const scoped = scope === 'all' ? deduped : active
   return { rows: scoped, hidden: scope === 'all' ? 0 : deduped.length - active.length, merged, total: deduped.length }
 }

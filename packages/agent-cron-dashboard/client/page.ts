@@ -11,6 +11,7 @@ import {
   PAGE_EVENT_LIMIT,
   collabScoped,
   collabIsActive,
+  collabIsMainControl,
   cwdTail,
   filterEvents,
   filterIssue,
@@ -343,6 +344,168 @@ function stageTone(status: string): { color: string; background: string } {
   return { color: C_FAINT, background: 'rgba(138,145,156,0.10)' }
 }
 
+
+/** Approximate rendered width of a line, in px (CJK full-width, ASCII half). */
+function textPx(text: string, size: number): number {
+  let units = 0
+  for (const ch of text) units += /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch) ? 1 : 0.56
+  return units * size
+}
+
+/** Clip a line so it fits `max` px at `size`, with an ellipsis when cut. */
+function clipPx(text: string, max: number, size: number): string {
+  if (textPx(text, size) <= max) return text
+  let out = ''
+  for (const ch of text) {
+    if (textPx(`${out}${ch}…`, size) > max) break
+    out += ch
+  }
+  return `${out}…`
+}
+
+/**
+ * 作战全景图 — one SVG, read top to bottom.
+ *
+ * The owner's discipline is a state machine, so it is drawn as one: the OMO
+ * 主控 sits on top, the six stages hang under it on a single spine, every node
+ * carries who ran it, how many rounds, how many issues (P0/P1/P2), how much
+ * ledger it left and how long it took, and a rejected stage draws a dashed loop
+ * back to the plan (整改) instead of being flattened into a sentence. The PR
+ * stage carries the links and their conflict state.
+ */
+function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): unknown {
+  const W = 980
+  const PAD = 22
+  const SPINE = PAD + 24
+  const NODE_X = SPINE + 28
+  const NODE_W = W - NODE_X - PAD
+  const NODE_H = 96
+  const GAP = 48
+  const TOP = 100
+  const lane = PAD + 4
+  const height = TOP + batch.stages.length * (NODE_H + GAP) + 8
+  const textRoom = NODE_W - 28
+
+  const current = batch.stages.find((stage) => stage.id === batch.current)
+  const done = batch.stages.filter((stage) => stage.status === 'done').length
+  const nowText = `${tr('campaign.machine').replace('{machine}', batch.machine)} · ${tr('campaign.progress')} ${String(done)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${current === undefined ? batch.current : current.label}（${tr(`campaign.status.${current?.status ?? 'pending'}`)}）`
+
+  const nodes: unknown[] = []
+  const spine: unknown[] = []
+  const loops: unknown[] = []
+  const plain = '#8a919c'
+  const planY = TOP + NODE_H / 2
+
+  // 主控 node: the thing that owns the run, drawn wider than a stage.
+  const master = batch.stages.find(() => false)
+  void master
+  nodes.push(
+    h('rect', { x: PAD, y: 8, width: W - PAD * 2, height: 76, rx: 10, fill: 'rgba(36,123,191,0.10)', stroke: '#247bbf', 'stroke-width': 1.5 }),
+    h('text', { x: PAD + 14, y: 34, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.batch}`),
+    h('text', { x: PAD + 14, y: 56, 'font-size': 12.5, fill: 'inherit' }, clipPx(nowText, W - PAD * 2 - 200, 12.5)),
+    h('text', { x: PAD + 14, y: 74, 'font-size': 11.5, fill: plain }, clipPx(`${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`, W - PAD * 2 - 28, 11.5)),
+    h('rect', { x: W - PAD - 116, y: 20, width: 102, height: 24, rx: 12, fill: stageTone(current?.status ?? 'pending').background, stroke: stageTone(current?.status ?? 'pending').color }),
+    h('text', { x: W - PAD - 65, y: 36, 'text-anchor': 'middle', 'font-size': 12, fill: stageTone(current?.status ?? 'pending').color }, tr(`campaign.status.${current?.status ?? 'pending'}`)),
+  )
+  spine.push(h('line', { x1: SPINE, y1: 84, x2: SPINE, y2: TOP - 14, stroke: plain, 'stroke-width': 1.5, 'marker-end': 'url(#campaign-arrow)' }))
+
+  batch.stages.forEach((stage, index) => {
+    const y = TOP + index * (NODE_H + GAP)
+    const tone = stageTone(stage.status)
+    const issues: string[] = []
+    if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
+    if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
+    if (stage.p2 > 0) issues.push(`P2 ${String(stage.p2)}`)
+    if (stage.p3 > 0) issues.push(`P3 ${String(stage.p3)}`)
+    const total = stage.p0 + stage.p1 + stage.p2 + stage.p3
+    const executor = stage.executors.length === 0 ? tr('campaign.unrecorded') : stage.executors.join('、')
+    const findings = total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`
+    const meta = [
+      stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)}` : null,
+      `${tr('campaign.rows')} ${String(stage.rows)} 条`,
+      stage.spentSec === null ? null : `${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`,
+      stage.at === null ? null : `${tr('campaign.firstAt')} ${stage.at}`,
+      stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
+    ].filter((text): text is string => text !== null).join(' · ')
+
+    nodes.push(
+      h('rect', { x: NODE_X, y, width: NODE_W, height: NODE_H, rx: 9, fill: tone.background, stroke: tone.color, 'stroke-width': 1.2 },
+        h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
+      h('rect', { x: NODE_X, y, width: 4, height: NODE_H, rx: 2, fill: tone.color }),
+      h('rect', { x: NODE_X + 12, y: y + 10, width: 22, height: 20, rx: 5, fill: tone.background, stroke: tone.color }),
+      h('text', { x: NODE_X + 23, y: y + 24.5, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: tone.color }, String(index + 1)),
+      h('text', { x: NODE_X + 42, y: y + 25, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(stage.label, textRoom - 170, 14)),
+      h('text', { x: NODE_X + NODE_W - 14, y: y + 25, 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, tr(`campaign.status.${stage.status}`)),
+      h('text', { x: NODE_X + 14, y: y + 47, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.executor')}：${executor}`, textRoom, 12.5)),
+      h('text', { x: NODE_X + 14, y: y + 65, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
+      h('text', { x: NODE_X + 14, y: y + 82, 'font-size': 11.5, fill: plain }, clipPx(meta, textRoom, 11.5)),
+      h('circle', { cx: SPINE, cy: y + NODE_H / 2, r: 5, fill: tone.color }),
+      h('line', { x1: SPINE, y1: y + NODE_H / 2, x2: NODE_X, y2: y + NODE_H / 2, stroke: tone.color, 'stroke-width': 1.2, 'stroke-dasharray': '3 3' }),
+    )
+
+    if (index < batch.stages.length - 1) {
+      const next = batch.stages[index + 1]
+      const fromY = y + NODE_H + 4
+      const toY = y + NODE_H + GAP - 12
+      const label = stage.status === 'rejected' ? `REJECT → 退回整改`
+        : stage.id === 'review' ? `GO：${stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')}`
+          : stage.status === 'running' ? tr(`campaign.status.${stage.status}`)
+            : ''
+      spine.push(h('line', { x1: SPINE, y1: fromY, x2: SPINE, y2: toY, stroke: next === undefined ? plain : stageTone(next.status).color, 'stroke-width': 1.5, 'marker-end': 'url(#campaign-arrow)' }))
+      if (label !== '') {
+        spine.push(h('text', { x: NODE_X, y: y + NODE_H + 30, 'font-size': 11.5, fill: stage.status === 'rejected' ? '#b06000' : plain }, clipPx(label, textRoom, 11.5)))
+      }
+    }
+
+    if (stage.status === 'rejected' || stage.status === 'stopped') {
+      const fromY = y + NODE_H / 2
+      loops.push(h('path', {
+        d: `M ${SPINE - 10} ${fromY} L ${lane + 12} ${fromY} Q ${lane} ${fromY} ${lane} ${fromY - 12} L ${lane} ${planY + 12} Q ${lane} ${planY} ${lane + 12} ${planY} L ${SPINE - 12} ${planY}`,
+        fill: 'none',
+        stroke: '#b06000',
+        'stroke-width': 1.2,
+        'stroke-dasharray': '5 4',
+        'marker-end': 'url(#campaign-arrow-warn)',
+      }))
+      loops.push(h('text', { x: lane + 4, y: (fromY + planY) / 2, 'font-size': 11, fill: '#b06000' }, tr('campaign.revise')))
+    }
+  })
+
+  // PR links live on the last node: the link itself, plus the conflict reading
+  // when the community table has one.
+  const prStage = batch.stages.find((stage) => stage.id === 'pr')
+  const prY = prStage === undefined ? 0 : TOP + batch.stages.indexOf(prStage) * (NODE_H + GAP)
+  const prLinks: unknown[] = []
+  if (prStage !== undefined && prStage.status !== 'pending' && batch.prs.length > 0) {
+    let x = NODE_X + 14
+    for (const entry of batch.prs.slice(0, 6)) {
+      const hits = (snapshot.community.pr ?? []).filter((row) => row.number === entry.number)
+      const hit = hits.length === 1 ? hits[0] : undefined
+      const text = `#${String(entry.number)}${hit === undefined ? '' : `（${tr(prStateKey(hit.state, hit.draft))}${hit.mergeability === 'conflicting' ? ` · ${tr('state.conflicting')}` : ''}）`}`
+      const width = textPx(text, 12)
+      if (x + width > NODE_X + NODE_W - 14) break
+      prLinks.push(entry.url === null
+        ? h('text', { x, y: prY + 96 - 1, 'font-size': 12, fill: '#247bbf' }, text)
+        : h('a', { href: entry.url, target: '_blank', rel: 'noreferrer' }, h('text', { x, y: prY + 96 - 1, 'font-size': 12, fill: '#247bbf', 'text-decoration': 'underline' }, text)))
+      x += width + 14
+    }
+  }
+
+  return h('svg', {
+    viewBox: `0 0 ${String(W)} ${String(height)}`,
+    width: '100%',
+    role: 'img',
+    'aria-label': `${tr('tab.campaign')} ${batch.batch}`,
+    style: { maxWidth: '100%', height: 'auto', display: 'block' },
+  },
+  h('defs', null,
+    h('marker', { id: 'campaign-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: plain })),
+    h('marker', { id: 'campaign-arrow-warn', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: '#b06000' }))),
+  ...nodes, ...spine, ...loops, ...prLinks)
+}
+
 /** 作战全景图: the owner's execution discipline, one stage at a time, from 主控台账. */
 function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   const batches = snapshot.campaign ?? []
@@ -355,7 +518,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   const batch = batches[0] as CampaignRow
   const stageOf = (id: string): CampaignStageRow | undefined => batch.stages.find((stage) => stage.id === id)
   const current = stageOf(batch.current)
-  const done = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'rejected').length
+  const done = batch.stages.filter((stage) => stage.status === 'done').length
 
   const banner = h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '12px 14px', marginBottom: 14, background: C_FILL } },
     h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' } },
@@ -368,59 +531,16 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     h('div', { style: { marginTop: 4, color: C_SOFT, fontSize: 12 } },
       `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`))
 
-  const stageCard = (stage: CampaignStageRow, index: number): unknown => {
-    const tone = stageTone(stage.status)
-    const issues = [
-      stage.p0 > 0 ? `P0 ${String(stage.p0)}` : null,
-      stage.p1 > 0 ? `P1 ${String(stage.p1)}` : null,
-      stage.p2 > 0 ? `P2 ${String(stage.p2)}` : null,
-      stage.p3 > 0 ? `P3 ${String(stage.p3)}` : null,
-    ].filter((text): text is string => text !== null)
-    const total = stage.p0 + stage.p1 + stage.p2 + stage.p3
-    const detail = [
-      h('div', { style: { marginTop: 3, color: C_TEXT, fontSize: 13 } },
-        `${tr('campaign.executor')}：${stage.executors.length === 0 ? tr('campaign.unrecorded') : stage.executors.join('、')}`),
-      h('div', { style: { marginTop: 2, color: C_TEXT, fontSize: 13 } },
-        `${tr('campaign.issues')}：${total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`}`),
-      h('div', { style: { marginTop: 2, color: C_SOFT, fontSize: 12 } },
-        `${stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)} 轮 · ` : ''}${tr('campaign.rows')} ${String(stage.rows)} 条${stage.at === null ? '' : ` · ${tr('campaign.firstAt')} ${stage.at}`}${stage.spentSec === null ? '' : ` · ${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`}`
-        + (stage.id === 'review' && stage.status === 'done' ? ` · ${stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')}` : '')),
-      stage.evidence === null ? null : h('div', { style: { marginTop: 4, color: C_FAINT, fontSize: 12, lineHeight: 1.5 } }, `${tr('campaign.evidence')}：${stage.evidence}`),
-    ]
-    return h('div', { key: stage.id, style: { display: 'flex', gap: 10, alignItems: 'stretch' } },
-      h('div', { style: { width: 2, background: index === batch.stages.length - 1 ? 'transparent' : C_LINE, marginLeft: 13 } }),
-      h('div', { style: { flex: 1, border: `1px solid ${C_LINE}`, borderRadius: 8, padding: '9px 12px', marginBottom: 8, borderLeft: `3px solid ${tone.color}` } },
-        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-          h('span', { style: { ...tone, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${stage.status}`)),
-          h('strong', { style: { fontSize: 13 } }, `${String(index + 1)}. ${stage.label}`)),
-        ...detail))
-  }
-
   const prune = batch.revise.length === 0 ? null : h('div', { style: { marginTop: 4, marginBottom: 10, fontSize: 12, color: C_SOFT } },
     `${tr('campaign.revise')}（${String(batch.revise.length)}）：` + batch.revise.slice(0, 3).map((entry) => `${entry.at !== null && !entry.text.startsWith(entry.at) ? `${entry.at} ` : ''}${entry.text.slice(0, 70)}`).join('；'))
-
-  const prs = batch.prs.length === 0
-    ? txt(h, 'p', STYLES.muted, tr('campaign.prNone'))
-    : h('div', { style: { marginTop: 8, display: 'flex', gap: 10, flexWrap: 'wrap' } },
-      ...batch.prs.map((entry) => {
-        const matches = (snapshot.community.pr ?? []).filter((row) => row.number === entry.number)
-        const hit = matches.length === 1 ? matches[0] : undefined
-        const label = `#${String(entry.number)}`
-        const link = entry.url ?? hit?.key ?? null
-        const state = hit === undefined ? null : `${tr(prStateKey(hit.state, hit.draft))} · ${tr(stateKey(hit.mergeability))}`
-        return h('div', { key: label, style: { border: `1px solid ${C_LINE}`, borderRadius: 8, padding: '6px 10px', fontSize: 12 } },
-          link === null ? h('span', null, label) : h('a', { href: link, target: '_blank', rel: 'noreferrer' }, label),
-          state === null ? h('span', { style: { color: C_FAINT, marginLeft: 6 } }, tr('campaign.prUnlinked')) : h('span', { style: { marginLeft: 6, color: C_TEXT } }, state))
-      }))
 
   return h('div', null,
     head,
     banner,
     prune,
-    h('div', { style: { marginTop: 4 } }, ...batch.stages.map((stage, index) => stageCard(stage, index))),
-    h('div', { style: { marginTop: 10 } },
-      h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 4 } }, tr('campaign.prTitle')),
-      prs),
+    h('div', { style: { marginTop: 6, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto' } },
+      campaignSvgOf(h, batch, tr, snapshot)),
+    h('div', { style: { marginTop: 8, fontSize: 11.5, color: C_SOFT } }, tr('campaign.legend')),
     batches.length <= 1 ? null : h('div', { style: { marginTop: 14, fontSize: 12, color: C_SOFT } },
       `${tr('campaign.other')}：` + batches.slice(1).map((row) => `${row.batch}（${(row.stages.find((stage) => stage.id === row.current) ?? { label: row.current }).label}，${formatAgo(row.updatedAt)}）`).join('；')))
 }
@@ -542,7 +662,7 @@ function collabOriginLabel(origin: string | null, tr: Tr): string {
 }
 
 /** One lead card: title, state/model, where+when, session id, then its workers. */
-function collabLeadCard(h: H, lead: CollabRow, tr: Tr): unknown {
+function collabLeadCard(h: H, lead: CollabRow, tr: Tr, unfinished = false): unknown {
   const children = lead.workers.length
   const running = lead.workers.filter((worker) => worker.status === 'running').length
   const completed = lead.workers.filter((worker) => worker.status === 'completed').length
@@ -557,6 +677,7 @@ function collabLeadCard(h: H, lead: CollabRow, tr: Tr): unknown {
   h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' } },
     h('strong', { className: 'collab-lead-title', style: { fontSize: 13 } }, lead.leadTitle ?? lead.leadId),
     h('span', { style: { ...STYLES.badge, color: collabColor(lead.leadState) } }, tr(stateKey(lead.leadState))),
+    unfinished ? h('span', { style: { ...STYLES.badge, color: '#247bbf', borderColor: '#247bbf' } }, tr('collab.unfinished')) : null,
     lead.leadModel === null ? null : h('span', { style: STYLES.badge }, lead.leadModel),
   ),
   txt(h, 'div', STYLES.muted, `${tr('collab.dir')} ${lead.leadCwd ?? '—'} · ${tr('collab.started')} ${formatTime(lead.leadStartedAt)} · ${tr('collab.recent')} ${formatTime(lead.leadLastActivityAt)} · ${tr('collab.session')} ${lead.leadId}`),
@@ -613,6 +734,7 @@ export function collabGraphOf(
   tr: Tr,
   machineOrder?: readonly string[],
   allRows?: readonly CollabRow[],
+  forced?: ReadonlySet<string>,
 ): unknown {
   const lanes = new Map<string, CollabRow[]>()
   // Every session of the host, drawn or not: the machine header counts the open
@@ -656,8 +778,8 @@ export function collabGraphOf(
       // running used to read as "1 个活跃会话", which is what made the numbers
       // look wrong.
       txt(h, 'span', STYLES.muted, `${String(leads.length)} ${tr('collab.leadsUnit')} · ${tr('collab.openRecent')} ${String(recentOpenOf(openedByMachine.get(machine) ?? []))} · ${String(leads.reduce((sum, lead) => sum + lead.workers.length, 0))} ${tr('collab.workersUnit')}`)),
-    ...leads.map((lead) => collabLeadCard(h, lead, tr))))
-  )
+    ...leads.map((lead) => collabLeadCard(h, lead, tr, forced !== undefined && forced.has(`${machine.toLowerCase()}\u0000${lead.leadId}`))))
+  ))
 }
 
 
@@ -695,7 +817,9 @@ function collabDetailOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
  * its own board so this page stays a "now" view.
  */
 function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
-  const collabScope = collabScoped(snapshot.collab ?? [], view.collabScope)
+  const unfinished = unfinishedMachinesOf(snapshot)
+  const forced = forcedMainControls(snapshot, unfinished)
+  const collabScope = collabScoped(snapshot.collab ?? [], view.collabScope, forced)
   const healthRows = snapshot.fleet.health.map((row) => [
     hostLabel(row.sourceId),
     tr(stateKey(row.state)),
@@ -719,16 +843,16 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
         'aria-pressed': view.collabScope === scope,
         onClick: () => actions.setFilter('collabScope', scope),
       }, tr(`collab.scope.${scope}`))),
-      txt(h, 'span', STYLES.muted, `${tr('collab.activeNow')}: ${String(collabScoped(snapshot.collab ?? [], 'active').rows.length)} · ${tr('collab.openRecent')}: ${String(recentOpenOf(snapshot.collab ?? []))} · ${tr('collab.idleHidden')}: ${String(collabScope.hidden)} · ${tr('collab.dupMerged')}: ${String(collabScope.merged)}`)),
+      txt(h, 'span', STYLES.muted, `${tr('collab.activeNow')}: ${String(collabScoped(snapshot.collab ?? [], 'active', forced).rows.length)} · ${tr('collab.openRecent')}: ${String(recentOpenOf(snapshot.collab ?? []))} · ${tr('collab.idleHidden')}: ${String(collabScope.hidden)} · ${tr('collab.dupMerged')}: ${String(collabScope.merged)}`)),
     collabScope.rows.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.collabActive'))
-      : collabGraphOf(h, collabScope.rows, tr, snapshot.fleet.health.map((row) => hostLabel(row.sourceId).replace(/（.*）$/, '')), snapshot.collab ?? []),
+      : collabGraphOf(h, collabScope.rows, tr, snapshot.fleet.health.map((row) => hostLabel(row.sourceId).replace(/（.*）$/, '')), snapshot.collab ?? [], forced),
     capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
     // The detail table keeps the idle sessions too (进行中 first): "which
     // session is this, who started it" must stay answerable for the sessions
     // the board itself hides — that is exactly the /tmp question.
-    collabDetailOf(h, [...collabScoped(snapshot.collab ?? [], 'all').rows]
-      .sort((left, right) => Number(collabIsActive(right)) - Number(collabIsActive(left))
+    collabDetailOf(h, [...collabScoped(snapshot.collab ?? [], 'all', forced).rows]
+      .sort((left, right) => Number(collabIsActive(right, unfinished)) - Number(collabIsActive(left, unfinished))
         || String(right.leadLastActivityAt ?? '').localeCompare(String(left.leadLastActivityAt ?? '')))
       .slice(0, 60), tr),
     h('h3', { style: STYLES.sectionTitle }, tr('ledger.record')),
@@ -836,6 +960,41 @@ function drawerOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: 
  * @param tr - dictionary lookup.
  * @param actions - control callbacks.
  */
+/**
+ * Machines whose 主控台账 has not walked the discipline to the end.
+ *
+ * The owner's rule: unfinished means running. A batch counts as finished only
+ * when the PR stage itself is done; anything else — stalled, blocked, dead — is
+ * still 运行中, so its machine's 主控 session must not be filed away as idle.
+ */
+function unfinishedMachinesOf(snapshot: UiSnapshot): Set<string> {
+  const set = new Set<string>()
+  for (const batch of snapshot.campaign ?? []) {
+    const pr = batch.stages.find((stage) => stage.id === 'pr')
+    if (pr !== undefined && pr.status === 'done') continue
+    set.add(batch.machine.toLowerCase())
+  }
+  return set
+}
+
+/**
+ * The 主控 session the machine's unfinished batch belongs to: the freshest
+ * 主控 session on that machine, and only that one.
+ *
+ * Promoting every 主控 session on the machine would file months of archives as
+ * running; the newest one is the run the open ledger describes.
+ */
+function forcedMainControls(snapshot: UiSnapshot, unfinished: ReadonlySet<string>): Set<string> {
+  const best = new Map<string, CollabRow>()
+  for (const row of snapshot.collab ?? []) {
+    const machine = row.machine.toLowerCase()
+    if (!unfinished.has(machine) || !collabIsMainControl(row)) continue
+    const seen = best.get(machine)
+    if (seen === undefined || String(row.leadLastActivityAt ?? '') > String(seen.leadLastActivityAt ?? '')) best.set(machine, row)
+  }
+  return new Set([...best.entries()].map(([machine, row]) => `${machine}\u0000${row.leadId}`))
+}
+
 /**
  * How many sessions are still "open": written to inside the window, whether or
  * not the agent is working right now. The 45-minute rule above answers "who is
