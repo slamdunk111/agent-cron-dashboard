@@ -40,6 +40,7 @@ import { ErrorResolver } from './fleet/resolver.ts'
 import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } from './fleet/tools-errors.ts'
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
 import { fetchGithubRunner, GithubProvider, spawnGhApi } from './community/github.ts'
+import { fetchGitcodeRunner, GitcodeProvider } from './community/gitcode.ts'
 import { makePrWatchService, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
 import { startIssueWatch, type IssueWatchHandle } from './community/community-row.ts'
 import { resolveIdentities, tokenOf } from './community/identity.ts'
@@ -845,11 +846,31 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
       intervalMs: config.watch.prPollIntervalMs,
       log,
     })
-    watch = makePrWatchService({ prTable: tables.pr, cursors: tables.cursors, sources: { github: provider }, log })
+    // GitCode PRs need their own source: the forge adapter would have supplied
+    // them through `ctx.forge`, which this row does not mount. Without a token
+    // the platform stays unwatched (named, never silently repository-wide).
+    const gitcodeToken = tokenOf(process.env, config.identities.find((entry) => entry.platform === 'gitcode')?.tokenEnv)
+    const gitcodeProvider =
+      gitcodeToken === undefined
+        ? undefined
+        : new GitcodeProvider({
+            runner: fetchGitcodeRunner(gitcodeToken),
+            intervalMs: config.watch.prPollIntervalMs,
+            log,
+          })
+    if (gitcodeProvider === undefined) {
+      log('health community:gitcode state=down message="no usable GitCode token (identity missing or tokenEnv unset); GitCode PRs stay unread"')
+    }
+    watch = makePrWatchService({
+      prTable: tables.pr,
+      cursors: tables.cursors,
+      sources: gitcodeProvider === undefined ? { github: provider } : { github: provider, gitcode: gitcodeProvider },
+      log,
+    })
     service.prWatch = watch
     const githubHeaders: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` }
     const reseed = async (): Promise<void> => {
-      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, env: process.env, now: () => new Date(), githubHeaders, log })
+      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, identitiesConfig: config.identities, env: process.env, now: () => new Date(), githubHeaders, log })
       const refs: WatchRef[] = outcome.seeded.map((pr) => ({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number }))
       const applied = watch?.applyWatchSet(refs)
       log(`p2 round: seeded ${String(refs.length)} pr(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)
@@ -1641,6 +1662,7 @@ export {
   type SeedHealth,
 } from './community/seeding.ts'
 export { GithubProvider, fetchGithub, fetchGithubRunner, spawnGhApi, snapshotOf, rollupOf, mergeabilityOf, reviewDecisionOf, githubKey } from './community/github.ts'
+export { GitcodeProvider, fetchGitcode, fetchGitcodeRunner, snapshotOfGitcode, gitcodeKey } from './community/gitcode.ts'
 export { forgeWatchSource, makeGitCodeWatchSource } from './community/gitcode-watch.ts'
 export {
   PrWatchService,

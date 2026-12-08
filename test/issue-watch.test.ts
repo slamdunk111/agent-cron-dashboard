@@ -143,16 +143,30 @@ describe('gitcode reader: measured fixtures (P3 probe 2026-11-08T18:16Z..18:30Z)
     expect(transport.calls[0].url).toContain('/api/v5/user/issues?filter=created&state=all')
   })
 
-  it('reads a repository page and stamps the path the caller asked for', async () => {
-    // The search rows of the repository carry `number` and `user` but no
-    // `owner`; the caller's path is what keys them.
-    const transport = scriptedTransport(() => json(200, gitcodeRepo))
+  it('reads a repository page, stamping the caller path and keeping only my issues', async () => {
+    // The per-repository read carries `user.login`; the caller's path is what
+    // keys the rows. Someone else's issue in a watched repository (3657) is not
+    // this board's subject and is dropped.
+    const rows = [
+      { number: 2923, state: 'open', updated_at: '2026-11-08T10:00:00+08:00', user: { login: ME } },
+      { number: 6232, state: 'open', updated_at: '2026-11-08T10:00:00+08:00', user: { login: ME } },
+      { number: 3657, state: 'open', updated_at: '2026-11-08T10:00:00+08:00', user: { login: 'someone-else' } },
+      { number: 4001, state: 'open', updated_at: '2026-11-08T10:00:00+08:00', assignees: [{ login: ME }] },
+    ]
+    const transport = scriptedTransport(() => json(200, rows))
     const reader = new GitcodeIssueReader({ token: TOKEN, transport })
-    const page = await reader.listRepo('openJiuwen', 'jiuwenswarm', 1, 'all')
+    const page = await reader.listRepo('openJiuwen', 'jiuwenswarm', 1, 'all', ME)
     expect(page.ok).toBe(true)
     if (!page.ok) return
     expect(page.value.items.every((item) => item.owner === 'openJiuwen' && item.repo === 'jiuwenswarm')).toBe(true)
-    expect(page.value.items.some((item) => item.number === 2923)).toBe(true)
+    expect(page.value.items.map((item) => item.number)).toEqual([2923, 6232, 4001])
+  })
+
+  it('keeps nothing from a repository page when no login is known', async () => {
+    const transport = scriptedTransport(() => json(200, [{ number: 2923, state: 'open', user: { login: ME } }]))
+    const reader = new GitcodeIssueReader({ token: TOKEN, transport })
+    const page = await reader.listRepo('openJiuwen', 'jiuwenswarm', 1, 'all')
+    expect(page.ok && page.value.items).toEqual([])
   })
 
   it('maps a detail answer (labels are objects) and refuses a body without state', async () => {
@@ -627,8 +641,12 @@ describe('issue sources: quota cache and token gating', () => {
     expect(transport.calls).toHaveLength(0)
   })
 
-  it('merges repository coverage after the authored list', async () => {
-    const transport = scriptedTransport((url) => (url.includes('/user/issues') ? json(200, gitcodeOpen) : json(200, gitcodeRepo)))
+  it('merges repository coverage after the authored list, mine only', async () => {
+    const repoRows = [
+      { number: 2923, state: 'open', updated_at: '2026-11-08T10:00:00+08:00', user: { login: ME } },
+      { number: 3657, state: 'open', updated_at: '2026-11-08T10:00:00+08:00', user: { login: 'someone-else' } },
+    ]
+    const transport = scriptedTransport((url) => (url.includes('/user/issues') ? json(200, gitcodeOpen) : json(200, repoRows)))
     const sources = makeIssueSources({
       identities: [identity(), identity({ platform: 'github', login: 'me', tokenEnv: undefined })],
       identitiesConfig: [{ platform: 'gitcode', username: ME, tokenEnv: 'GITCODE_TOKEN' }],
@@ -641,10 +659,12 @@ describe('issue sources: quota cache and token gating', () => {
     if (listed === undefined || !listed.ok) return
     expect(sources.gitcodeRepos()).toBe(1)
     const keys = listed.value.items.map((item) => issueKey(item))
-    // The repository page carries issues the subject did not author (e.g. 2923),
-    // and the authored list still wins the duplicate filter.
+    // The repository page adds my own issues the authored list missed (2923) and
+    // drops someone else's (3657); the authored list still wins the duplicate
+    // filter, so 6232 appears once.
     expect(keys).toContain('issue-gitcode-openJiuwen-jiuwenswarm-2923')
     expect(keys).toContain('issue-gitcode-openJiuwen-jiuwenswarm-6232')
+    expect(keys).not.toContain('issue-gitcode-openJiuwen-jiuwenswarm-3657')
     expect(new Set(keys).size).toBe(keys.length)
   })
 

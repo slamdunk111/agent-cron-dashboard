@@ -6,6 +6,17 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 ### Changed
 
+- **GitCode 接进采集链路**：新增 `src/community/gitcode.ts`（api/v5 `private-token`，一次一个 PR 的轮询源）并在 `mountP2` 与 GitHub 源并列挂上；`seedPullRequests` 现在拿到 `identitiesConfig`，GitCode 的 `watch.repos[]` 能真正播种。实测本机板子：24 个 PR 里 16 个来自 GitCode（fmm 3、oil-gas-ops-prospect 4、agent-gateway 7、jiuwenswarm 2）。
+- **拧紧 GitCode issue 覆盖范围**：仓级枚举只保留「我创建的 / 指派给我的」issue（列表行带 `user.login`/`assignees`），同一个仓里别人的 issue 不再灌进看板（实测从 370 行降到 142 行，其中 GitCode 100、GitHub 42）。
+- **草稿 / 评审 / CI 三列能自证**：`是（draft）/否`、`未评审（0 条）`、`无 CI 检查`；GitCode 没有 reviews / check-runs 端点，这两格直接写「平台不提供」，并在表头下方加了一行列含义说明（草稿＝作者标了未就绪，通常不评审也不合并）。
+- **协同连线图默认只看进行中**：新增「只看进行中 / 全部（含空闲）」开关，默认隐藏 idle；标题行给出「进行中 X · 空闲已隐藏 Y · 同目录重复已合并 Z」。同一机器、同一标题、同一目录的空闲会话只留最新一条；有 worker 或正在跑的会话永不合并。
+- **方框说清楚是什么**：第一行会话标题、第二行「状态 · 会话自己记录的模型」、第三行「N 个子任务 · 最近活动时间」、第四行「目录」（末两段），并给 SVG 加 `viewBox`，三条泳道整体缩放不再被裁。
+- **不再有「已截断」**：probe 的 `COLLAB_LEAD_CAP` 32→400、`COLLAB_WORKER_CAP` 128→400；快照侧 `collabLeads`/`collabWorkers` 同步到 400；`EVENT_LIMIT` 200→2000，且事件窗口、未渲染的 `agents` 段、按字节裁事件都不再把整个看板标成 truncation。
+
+### Added
+
+- `test/gitcode-provider.test.ts`（10 例）、`test/ui-collab-scope.test.ts`（10 例）：覆盖 GitCode 载荷投影、401 停轮、merged 停轮、只看进行中、同目录去重、有 worker 不合并、目录尾段。
+
 - 社区看板拆成两个独立页签：`社区 · PR` 与 `社区 · Issue`，各自带自己的平台/状态过滤条；原先把两个状态下拉并排放在两表之上，筛「待修」却看到「已关闭」是布局与状态串台造成的误读。
 - 两个社区页签默认状态为「待修」（open）：首屏只显示欠着的活，已合并/已关闭改下拉才出。
 - `巡检` 页签改名 `巡检作战指挥仓`，只留「源健康 + 协同连线图 + 错误台账」；任务表迁出。

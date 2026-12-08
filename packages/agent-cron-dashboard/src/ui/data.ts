@@ -11,9 +11,9 @@ import type { CollabRow, EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow
 export type { CollabRow, EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot }
 
 /** The page's own copy of the segment caps (asserted equal to `SEGMENT_CAPS` in tests). */
-export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 40, collabWorkers: 200 } as const
+export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 400, collabWorkers: 400 } as const
 /** The event ceiling the route slices to (`EVENT_LIMIT`). */
-export const PAGE_EVENT_LIMIT = 200
+export const PAGE_EVENT_LIMIT = 2000
 
 /** The four filters the boards expose. */
 export interface Filters {
@@ -58,6 +58,72 @@ export function filterJob(rows: readonly JobRow[], filters: JobFilters): JobRow[
 export function sourcesOf(rows: readonly JobRow[]): string[] {
   return [...new Set(rows.map((row) => row.sourceId))].sort()
 }
+
+/** Lead states that mean "this session is not doing anything right now". */
+const COLLAB_DORMANT = new Set(['idle', 'done', 'completed', 'unknown'])
+
+/** A lead counts as active while it runs, waits on something, or owns workers. */
+export function collabIsActive(row: CollabRow): boolean {
+  if (row.workers.length > 0) return true
+  return !COLLAB_DORMANT.has(row.leadState)
+}
+
+/** One collab scope: `active` = what runs now, `all` = also the idle archive. */
+export type CollabScope = 'active' | 'all'
+
+/** The graph input after scoping, with the counts the header has to name. */
+export interface CollabSlice {
+  readonly rows: CollabRow[]
+  /** Idle sessions hidden by the `active` scope. */
+  readonly hidden: number
+  /** Rows folded away because they repeat the same directory+title. */
+  readonly merged: number
+  readonly total: number
+}
+
+/** Two sessions share a directory and a title: the archive shows one box, not six. */
+function collabDupKey(row: CollabRow): string {
+  return `${row.machine}\u0000${row.leadTitle ?? ''}\u0000${row.leadCwd ?? ''}`
+}
+
+/**
+ * Scope and de-duplicate the collab rows.
+ *
+ * Only dormant sessions are folded: a live lead — running, waiting, or owning
+ * workers — is always its own box, even when it shares a directory and a title
+ * with another live lead (两个同名目录的 active 会话是两个真会话). Childless
+ * repeats of the same `machine/title/cwd` collapse to the freshest one.
+ * @param rows - the snapshot's collab segment.
+ * @param scope - `active` hides dormant sessions, `all` keeps them.
+ * @returns the rows to draw plus the hidden/merged counts.
+ */
+export function collabScoped(rows: readonly CollabRow[], scope: CollabScope): CollabSlice {
+  const kept = new Map<string, CollabRow>()
+  let merged = 0
+  for (const row of rows) {
+    // Live rows get an identity of their own; only the idle archive is folded.
+    const key = collabIsActive(row) ? `${collabDupKey(row)}\u0000${row.leadId}` : collabDupKey(row)
+    const previous = kept.get(key)
+    if (previous === undefined) {
+      kept.set(key, row)
+      continue
+    }
+    merged += 1
+    if (String(row.leadLastActivityAt ?? '') > String(previous.leadLastActivityAt ?? '')) kept.set(key, row)
+  }
+  const deduped = [...kept.values()]
+  const active = deduped.filter(collabIsActive)
+  const scoped = scope === 'all' ? deduped : active
+  return { rows: scoped, hidden: scope === 'all' ? 0 : deduped.length - active.length, merged, total: deduped.length }
+}
+
+/** The last two path segments of a working directory (what a node can spell out). */
+export function cwdTail(cwd: string | null): string {
+  if (cwd === null || cwd.length === 0) return ''
+  const parts = cwd.split('/').filter((part) => part.length > 0)
+  return parts.slice(-2).join('/')
+}
+
 
 /** Filter events by level (the only filter the timeline applies). */
 export function filterEvents(rows: readonly EventRow[], filters: Filters): EventRow[] {

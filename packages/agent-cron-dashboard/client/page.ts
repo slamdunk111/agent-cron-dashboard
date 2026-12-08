@@ -9,6 +9,9 @@
 import {
   PAGE_CAPS,
   PAGE_EVENT_LIMIT,
+  collabScoped,
+  collabIsActive,
+  cwdTail,
   filterEvents,
   filterIssue,
   filterJob,
@@ -44,6 +47,8 @@ export interface ViewState {
   jobSource: string
   jobStatus: string
   jobQuery: string
+  /** Collab graph scope: only what runs now, or the whole archive too. */
+  collabScope: 'active' | 'all'
 }
 /** One page render input. */
 export interface PageInput {
@@ -55,7 +60,7 @@ export interface PageInput {
 /** Callbacks the builder hangs on controls. */
 export interface Actions {
   selectTab(tab: Tab): void
-  setFilter(field: 'platform' | 'prState' | 'issueState' | 'level' | 'note' | 'jobSource' | 'jobStatus' | 'jobQuery', value: string): void
+  setFilter(field: 'platform' | 'prState' | 'issueState' | 'level' | 'note' | 'jobSource' | 'jobStatus' | 'jobQuery' | 'collabScope', value: string): void
   openRecord(recordId: string): void
   closeRecord(): void
   copyResolve(action: string): void
@@ -78,6 +83,7 @@ export function initialView(): ViewState {
     jobSource: 'all',
     jobStatus: 'all',
     jobQuery: '',
+    collabScope: 'active',
   }
 }
 
@@ -196,14 +202,17 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
   const pr = filterPr(snapshot.community.pr, view as Filters)
   const rows = pr.map((row) => {
     const last = lastEventOf(snapshot, row.key)
+    // GitCode exposes neither reviews nor check-runs (measured on api/v5): the
+    // cell says so instead of pretending the answer is an empty value.
+    const absent = row.platform === 'gitcode'
     return [
       `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`,
       row.title,
       tr(stateKey(row.state)),
-      row.draft ? tr('state.draft') : tr('state.none'),
+      row.draft ? tr('pr.draftYes') : tr('pr.draftNo'),
       tr(stateKey(row.mergeability)),
-      tr(stateKey(row.reviewDecision)),
-      tr(stateKey(row.checksRollup)),
+      absent ? tr('pr.platformAbsent') : row.reviewDecision === 'none' ? tr('pr.reviewNone') : tr(stateKey(row.reviewDecision)),
+      absent ? tr('pr.platformAbsent') : row.checksRollup === 'none' ? tr('pr.ciNone') : tr(stateKey(row.checksRollup)),
       last === null ? '—' : formatTime(last.at),
     ]
   })
@@ -268,7 +277,7 @@ export function collabColor(status: string | null): string {
 }
 
 /** Layout constants of the collab SVG (one lane per machine, lead column + worker column). */
-const COLLAB = { laneWidth: 460, leadWidth: 190, leadHeight: 44, workerWidth: 170, workerHeight: 26, gapY: 6, padX: 12, padTop: 30, padBottom: 12 } as const
+const COLLAB = { laneWidth: 620, leadWidth: 260, leadHeight: 70, workerWidth: 200, workerHeight: 26, gapY: 6, padX: 12, padTop: 30, padBottom: 12 } as const
 
 /**
  * The collab graph: one SVG lane per machine; lead nodes left, worker nodes
@@ -303,13 +312,18 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
       const color = collabColor(lead.leadState)
       const leadTop = y
       const children = lead.workers.length
-      // The second line answers "why is this node unconnected": a lead with zero
-      // workers has nothing to draw an edge to, and the count says so explicitly.
-      const detail = `${tr(stateKey(lead.leadState))}${lead.leadModel === null ? '' : ` · ${lead.leadModel}`} · ${children === 0 ? tr('collab.childless') : `${String(children)} ${tr('collab.children')}`}`
+      // Line 2 = what the box is (session state · the model the session itself
+      // recorded · how many child tasks), line 3 = where it runs and when it last
+      // moved, so an old October session can never read as "now".
+      const detail = `${tr(stateKey(lead.leadState))}${lead.leadModel === null ? '' : ` · ${lead.leadModel}`}`
+      const work = `${children === 0 ? tr('collab.childless') : `${String(children)} ${tr('collab.children')}`} · ${tr('collab.recent')} ${formatTime(lead.leadLastActivityAt)}`
+      const where = `${tr('collab.dir')} ${cwdTail(lead.leadCwd) || '—'}`
       nodes.push(h('g', { className: 'collab-lead', 'data-lead': lead.leadId, 'data-children': String(children) },
         h('rect', { x: leadX, y: leadTop, width: COLLAB.leadWidth, height: COLLAB.leadHeight, rx: 8, fill: 'none', stroke: color, strokeWidth: 1.5 }),
-        h('text', { x: leadX + 8, y: leadTop + 17, fontSize: 11, fill: 'currentColor' }, (lead.leadTitle ?? lead.leadId).slice(0, 26)),
-        h('text', { x: leadX + 8, y: leadTop + 33, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, detail.slice(0, 44)),
+        h('text', { x: leadX + 8, y: leadTop + 16, fontSize: 11, fill: 'currentColor' }, (lead.leadTitle ?? lead.leadId).slice(0, 32)),
+        h('text', { x: leadX + 8, y: leadTop + 32, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, detail.slice(0, 46)),
+        h('text', { x: leadX + 8, y: leadTop + 46, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, work.slice(0, 46)),
+        h('text', { x: leadX + 8, y: leadTop + 60, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, where.slice(0, 46)),
       ))
       let workerTop = leadTop + COLLAB.leadHeight + COLLAB.gapY
       for (const worker of lead.workers) {
@@ -320,7 +334,7 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
         edges.push(h('path', { className: `collab-edge collab-edge-${worker.status ?? 'other'}`, d: `M ${cx1} ${leadTop + COLLAB.leadHeight / 2} C ${cx1 + 30} ${leadTop + COLLAB.leadHeight / 2}, ${cx2 - 30} ${cy}, ${cx2} ${cy}`, fill: 'none', stroke: workerColor, strokeWidth: 1.5 }))
         nodes.push(h('g', { className: `collab-worker collab-worker-${worker.status ?? 'other'}`, 'data-task': worker.taskId ?? '' },
           h('rect', { x: workerX, y: workerTop, width: COLLAB.workerWidth, height: COLLAB.workerHeight, rx: 6, fill: 'none', stroke: workerColor, strokeWidth: 1 }),
-          h('text', { x: workerX + 6, y: workerTop + 17, fontSize: 10, fill: 'currentColor' }, `${worker.name ?? worker.taskId ?? '?'} · ${worker.status ?? '?'}`.slice(0, 30)),
+          h('text', { x: workerX + 6, y: workerTop + 17, fontSize: 10, fill: 'currentColor' }, (worker.name ?? worker.taskId ?? '?').slice(0, 28)),
         ))
         workerTop += COLLAB.workerHeight + COLLAB.gapY
       }
@@ -335,7 +349,7 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
     ))
     offsetX += COLLAB.laneWidth
   }
-  return h('svg', { className: 'collab-graph', width: offsetX, height: maxBottom, role: 'img', 'aria-label': tr('collab.title'), style: { maxWidth: '100%', height: 'auto' } }, ...laneNodes)
+  return h('svg', { className: 'collab-graph', width: offsetX, height: maxBottom, viewBox: `0 0 ${String(offsetX)} ${String(maxBottom)}`, role: 'img', 'aria-label': tr('collab.title'), style: { maxWidth: '100%', height: 'auto' } }, ...laneNodes)
 }
 
 /**
@@ -344,6 +358,7 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
  * its own board so this page stays a "now" view.
  */
 function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const collabScope = collabScoped(snapshot.collab ?? [], view.collabScope)
   const healthRows = snapshot.fleet.health.map((row) => [
     row.sourceId, tr(stateKey(row.state)), row.latencyMs === null ? '—' : `${String(row.latencyMs)} ms`, formatTime(row.checkedAt), String(row.consecutiveFailures),
   ])
@@ -354,8 +369,18 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
     snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr, [210, 80, 100, 140, 90]),
     h('h3', { style: STYLES.sectionTitle }, tr('collab.title')),
     txt(h, 'p', STYLES.hint, tr('collab.legend')),
+    h('div', { style: STYLES.controls },
+      ...(['active', 'all'] as const).map((scope) => h('button', {
+        type: 'button',
+        style: view.collabScope === scope ? STYLES.activeTab : STYLES.tab,
+        'aria-pressed': view.collabScope === scope,
+        onClick: () => actions.setFilter('collabScope', scope),
+      }, tr(`collab.scope.${scope}`))),
+      txt(h, 'span', STYLES.muted, `${tr('collab.activeNow')}: ${String(collabScoped(snapshot.collab ?? [], 'active').rows.length)} · ${tr('collab.idleHidden')}: ${String(collabScope.hidden)} · ${tr('collab.dupMerged')}: ${String(collabScope.merged)}`)),
+    collabScope.rows.length === 0
+      ? txt(h, 'p', STYLES.muted, tr('empty.collabActive'))
+      : collabGraphOf(h, collabScope.rows, tr),
     capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
-    collabGraphOf(h, snapshot.collab ?? [], tr),
     h('h3', { style: STYLES.sectionTitle }, tr('ledger.record')),
     capMark(h, snapshot.ledger.length, PAGE_CAPS.ledger, tr),
     snapshot.ledger.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.ledger')) : ledgerList(h, snapshot, tr, actions, STYLES),

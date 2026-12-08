@@ -44,9 +44,11 @@ PROCESS_CAP = 2000
 # Collab graph (lead session -> worker task edges; 详设 协同连线图 2026-12-08).
 OMO_PROJECTS = os.path.join(".omo", "agent", "projects")
 OMO_SHARDS = os.path.join(".omo", "agent", "rpc", "shards")
-COLLAB_LEAD_CAP = 32
+# Raised so a normal fleet round never truncates the graph (the board hides
+# idle leads by default instead of cutting rows).
+COLLAB_LEAD_CAP = 400
 COLLAB_WORKERS_PER_LEAD = 64
-COLLAB_WORKER_CAP = 128
+COLLAB_WORKER_CAP = 400
 COLLAB_ORPHAN_WINDOW_MS = 7 * 24 * 3600 * 1000
 COLLAB_HEAD_BYTES = 8 * 1024
 COLLAB_TAIL_BYTES = 64 * 1024

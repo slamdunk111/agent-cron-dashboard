@@ -122,6 +122,7 @@ describe('collab SVG tree', () => {
     leadTitle: 'board lead',
     leadModel: 'glm-5.3-flash',
     leadState: 'running',
+    leadCwd: '/home/nawenyu/dev/dsh-dev',
     leadLastActivityAt: ISO,
     waitingChildren: 2,
     waitingBackground: 0,
@@ -158,6 +159,23 @@ describe('collab SVG tree', () => {
     expect(workerNodes).toHaveLength(2)
     const errorEdge = edges.find((node) => (node.props.className ?? '').includes('collab-edge-error'))
     expect(errorEdge?.props.stroke).toBe(collabColor('error'))
+  })
+
+  it('spells out the box: title, state/model/children and dir/last activity', () => {
+    const tree = collabGraphOf(h, [row], tr) as { children: unknown[] }
+    const texts: string[] = []
+    const walk = (node: unknown): void => {
+      const item = node as { tag?: string; children?: unknown[] }
+      if (item?.tag === 'text') for (const child of item.children ?? []) if (typeof child === 'string') texts.push(child)
+      for (const child of item?.children ?? []) walk(child)
+    }
+    walk(tree)
+    expect(texts).toContain('board lead')
+    expect(texts.some((text) => text.includes('state.running') && text.includes('glm-5.3-flash'))).toBe(true)
+    // How much work is under it, and when it last moved — on their own line.
+    expect(texts.some((text) => text.includes('collab.children') && text.includes('collab.recent'))).toBe(true)
+    // The third line answers "which directory is this box" — the tail, never a bare hash.
+    expect(texts.some((text) => text.includes('collab.dir') && text.includes('dev/dsh-dev'))).toBe(true)
   })
 
   it('shows a named empty state when no leads exist', () => {

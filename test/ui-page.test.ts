@@ -171,6 +171,29 @@ describe('buildPage layout branches', () => {
     expect(findByText(mergedOnly, 'GC o/r#9', 'td')).toBeDefined()
   })
 
+  it('labels draft, review and CI so a 无/0 answer explains itself', () => {
+    const gitcodeOpen = {
+      ...PR_ROW,
+      key: 'gitcode/o/r/7',
+      platform: 'gitcode',
+      number: 7,
+      title: 'GC open',
+      draft: false,
+      reviewDecision: 'none',
+      checksRollup: 'none',
+    }
+    const snapshot: UiSnapshot = { ...FULL, community: { pr: [gitcodeOpen, PR_ROW], issue: [] } }
+    const tree = buildPage(h, inputOf(snapshot), translate, recordingActions())
+    expect(findByText(tree, 'GC o/r#7', 'td')).toBeDefined()
+    // GitCode has no reviews/check-runs endpoint: the cell names the platform, not a blank.
+    expect(findByText(tree, en['pr.platformAbsent'], 'td')).toBeDefined()
+    expect(findByText(tree, en['pr.draftNo'], 'td')).toBeDefined()
+    // The GitHub row keeps its real readings.
+    expect(findByText(tree, en['pr.draftYes'], 'td')).toBeDefined()
+    expect(findByText(tree, en['state.approved'], 'td')).toBeDefined()
+    expect(findByText(tree, en['pr.hint'], 'p')).toBeDefined()
+  })
+
   it('renders the issue board on its own, with its own state filter', () => {
     const tree = buildPage(h, inputOf(FULL, { tab: 'community-issue' }), translate, recordingActions())
     expect(findByText(tree, en['tab.communityIssue'], 'h3')).toBeDefined()
@@ -195,7 +218,7 @@ describe('buildPage layout branches', () => {
     const tree = buildPage(h, inputOf(FULL, { tab: 'fleet', level: 'high' }), translate, actions)
     expect(findByText(tree, 'nas', 'td')).toBeDefined()
     expect(findByText(tree, en['health.legend'], 'p')).toBeDefined()
-    expect(findByText(tree, en['empty.collab'], 'p')).toBeDefined()
+    expect(findByText(tree, en['empty.collabActive'], 'p')).toBeDefined()
     expect(findByText(tree, en['filters.level'], 'p')).toBeDefined()
     findByText(tree, '● rec-1').props.onClick?.()
     expect(actions.calls).toContain('open:rec-1')

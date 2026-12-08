@@ -62,6 +62,6 @@ describe('the registration keys', () => {
 
   it('keeps the page caps equal to the route constants', () => {
     expect(PAGE_CAPS.pr).toBe(500)
-    expect(PAGE_EVENT_LIMIT).toBe(200)
+    expect(PAGE_EVENT_LIMIT).toBe(2000)
   })
 })

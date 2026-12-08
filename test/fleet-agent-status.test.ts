@@ -211,14 +211,16 @@ describe('U7: `/proc` cross-check and the engine->exe table', () => {
 })
 
 describe('U9/U10: the agents snapshot segment', () => {
-  it('caps the agents segment at 72 rows and names the truncation', () => {
+  it('caps the agents segment at 72 rows without flagging the whole page', () => {
     const rows: Record<string, AgentSessionRecord> = {}
     for (const row of CAP_ROWS) rows[`${row.sourceId}:${row.engine}:${row.sessionId}`] = row
     const tables: Partial<DomainTables> = { agentSessions: tableOf(rows) }
     const snapshot = snapshotOf(tables, NOW)
     expect(SEGMENT_CAPS.agents).toBe(72)
     expect(snapshot.agents).toHaveLength(72)
-    expect(snapshot.truncated).toBe(true)
+    // No board renders `agents`; the header's truncated badge is about segments
+    // the user actually reads (pr/issue/collab/jobs/ledger).
+    expect(snapshot.truncated).toBe(false)
   })
 
   it('names the agent domain in missing[] when the table is absent', () => {

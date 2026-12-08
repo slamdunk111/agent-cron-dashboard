@@ -25,11 +25,11 @@ import { decodeEventKey } from '../fleet/event-key.ts'
 /** Route path the page (P7b) and the probe fetch the snapshot from. */
 export const SNAPSHOT_PATH = '/workbench/ui-snapshot.json'
 /** How many events the snapshot carries (newest first). */
-export const EVENT_LIMIT = 200
+export const EVENT_LIMIT = 2000
 /** Upper bound of the serialized snapshot; a bigger body sets `truncated`. */
 export const SNAPSHOT_MAX_BYTES = 1_048_576
 /** Per-segment row caps (the whole body has no hard ceiling; each segment is bounded). */
-export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 40, collabWorkers: 200 } as const
+export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 400, collabWorkers: 400 } as const
 
 /** One table as the storage domain hands it over. */
 interface Table<T> {
@@ -174,6 +174,8 @@ export interface CollabRow {
   readonly leadTitle: string | null
   readonly leadModel: string | null
   readonly leadState: string
+  /** Lead working directory (what the box in the graph actually is). */
+  readonly leadCwd: string | null
   readonly leadLastActivityAt: string | null
   readonly waitingChildren: number | null
   readonly waitingBackground: number | null
@@ -311,6 +313,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     leadTitle: row.leadTitle === null ? null : maskSecrets(row.leadTitle),
     leadModel: row.leadModel === null ? null : maskSecrets(row.leadModel),
     leadState: row.leadState,
+    leadCwd: row.leadCwd === null || row.leadCwd === undefined ? null : maskSecrets(row.leadCwd),
     leadLastActivityAt: row.leadLastActivityAt,
     waitingChildren: row.waitingChildren,
     waitingBackground: row.waitingBackground,
@@ -358,7 +361,6 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     collectedAt: row.collectedAt,
   })).sort((left, right) => `${left.sourceId}/${left.jobId}`.localeCompare(`${right.sourceId}/${right.jobId}`))
 
-  const seen = (eventEntries ?? []).length > EVENT_LIMIT
   const events: EventRow[] = []
   for (const entry of eventEntries ?? []) {
     const decoded = decodeRow(entry.key, entry.event)
@@ -386,14 +388,16 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     collab: collab.slice(0, SEGMENT_CAPS.collabLeads),
     events: kept,
     missing,
+    // The event list is a window (newest first) and never makes the header say
+    // "truncated": only a segment that lost rows does.
     truncated:
-      seen ||
       pr.length > SEGMENT_CAPS.pr ||
       issue.length > SEGMENT_CAPS.issue ||
       ledger.length > SEGMENT_CAPS.ledger ||
       jobs.length > SEGMENT_CAPS.jobs ||
       health.length > SEGMENT_CAPS.health ||
-      agents.length > SEGMENT_CAPS.agents ||
+      // `agents` is not rendered by any board; its cap must not make the header
+      // claim the page is truncated (the probe reports hundreds of sessions).
       collab.length > SEGMENT_CAPS.collabLeads ||
       collab.reduce((sum, row) => sum + row.workers.length, 0) > SEGMENT_CAPS.collabWorkers,
   }
