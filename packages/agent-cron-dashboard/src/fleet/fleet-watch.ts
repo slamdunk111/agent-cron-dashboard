@@ -8,15 +8,29 @@
  * domain under the key shape P4 uses (`<at>|<subjectKey>|<kind>|<n>`).
  */
 import { CHANGE_LEVELS, type ChangeEvent } from '../../../../contracts/events.ts'
-import type { ErrorEntry, FleetJob, FleetRun, SinceCursor } from '../../../../contracts/fleet-source.ts'
+import type { ErrorEntry, FleetJob, FleetRun, FleetRunStatus, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { FleetSource } from '../../../../contracts/fleet-source.ts'
 import type { AgentCollabRecord, AgentSessionRecord, CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
 import { eventKeyOf as encodeEventKey } from './event-key.ts'
 import { gradeHealth, gradeRun, type FleetGraded } from './grade-fleet.ts'
 
+/** Newest-first recent runs, at most ten, one entry per (instant, status). */
+export function dedupeRuns(runs: readonly { readonly at: string; readonly status: FleetRunStatus }[]): { at: string; status: FleetRunStatus }[] {
+  const seen = new Set<string>()
+  const out: { at: string; status: FleetRunStatus }[] = []
+  for (const run of runs) {
+    const key = `${run.at}|${run.status}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ at: run.at, status: run.status })
+    if (out.length >= 10) break
+  }
+  return out
+}
+
 /** Storage surfaces the watch writes (the row hands it the opened domain tables). */
 export interface FleetWatchTables {
-  readonly jobs: { get(key: string): FleetJobRecord | undefined; put(key: string, value: FleetJobRecord): Promise<void>; keys(): readonly string[] }
+  readonly jobs: { get(key: string): FleetJobRecord | undefined; put(key: string, value: FleetJobRecord): Promise<void>; keys(): readonly string[]; delete(key: string): Promise<boolean> }
   readonly cursors: { get(key: string): CursorRecord | undefined; put(key: string, value: CursorRecord): Promise<void> }
   readonly health: { get(key: string): SourceHealth | undefined; put(key: string, value: SourceHealth): Promise<void>; keys(): readonly string[] }
   readonly events: { get(key: string): ChangeEvent | undefined; put(key: string, value: ChangeEvent): Promise<void> }
@@ -233,6 +247,14 @@ export class FleetWatchService {
   /** Store job records with the running green streak. */
   private async persistJobs(sourceId: string, jobs: readonly FleetJob[]): Promise<void> {
     const collectedAt = this.now().toISOString()
+    // A source that answered this round with no jobs owns none: drop the rows it
+    // used to report (the agent-status pseudo engine jobs), so the board does
+    // not keep a table of names that no longer exist.
+    if (jobs.length === 0) {
+      for (const key of this.tables.jobs.keys()) {
+        if (key.startsWith(`${sourceId}/`)) await this.tables.jobs.delete(key)
+      }
+    }
     for (const job of jobs) {
       const key = `${sourceId}/${job.id}`
       const previous = this.tables.jobs.get(key)
@@ -246,6 +268,10 @@ export class FleetWatchService {
         lastRunAt: job.lastRunAt ?? previous?.lastRunAt ?? null,
         lastStatus: job.lastStatus ?? previous?.lastStatus ?? null,
         greenStreak: streak,
+        description: job.description ?? previous?.description ?? null,
+        // The source may hand the whole recent history; the run stream below
+        // keeps it fresh between job reads.
+        recentRuns: job.recentRuns ?? previous?.recentRuns ?? [],
         collectedAt,
       }
       await this.tables.jobs.put(key, record)
@@ -271,6 +297,7 @@ export class FleetWatchService {
           lastRunAt: run.startedAt,
           lastStatus: after,
           greenStreak: streak,
+          recentRuns: dedupeRuns([{ at: run.startedAt, status: after }, ...(record.recentRuns ?? [])]),
         })
       }
       for (const change of gradeRun(before, after, run.jobId)) await this.emit(sourceId, jobKey, change, names.get(run.jobId) ?? run.jobId)

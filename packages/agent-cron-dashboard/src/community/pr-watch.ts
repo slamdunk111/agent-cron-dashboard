@@ -55,6 +55,10 @@ export interface ForgeSnapshot {
   readonly reviewDecision: 'approved' | 'changes-requested' | 'review-required' | 'none'
   readonly checks?: readonly { readonly name: string }[]
   readonly checksRollup: 'none' | 'pending' | 'success' | 'failure'
+  /** Reviewer logins the merge gate waits on (empty when the source has none). */
+  readonly reviewers?: readonly string[]
+  /** Comment count reported by the host, when it reports one. */
+  readonly commentCount?: number
   readonly updatedAt: string
   readonly closedAt?: string | null
 }
@@ -274,6 +278,8 @@ export class PrWatchService {
       mergeability: snapshot.mergeability,
       reviewDecision: snapshot.reviewDecision,
       checksRollup: snapshot.checksRollup,
+      reviewers: snapshot.reviewers ?? [],
+      commentCount: snapshot.commentCount ?? 0,
       headSha: snapshot.headSha,
       updatedAt: snapshot.updatedAt,
       firstSeenAt: this.nowIso(),
@@ -345,6 +351,8 @@ export class PrWatchService {
       mergeability: snapshot.mergeability,
       reviewDecision: snapshot.reviewDecision,
       checksRollup: snapshot.checksRollup,
+      reviewers: snapshot.reviewers ?? before.reviewers ?? [],
+      commentCount: snapshot.commentCount ?? before.commentCount ?? 0,
       headSha: snapshot.headSha,
       updatedAt: snapshot.updatedAt,
       lastSeenAt: this.nowIso(),

@@ -24,9 +24,10 @@ import {
   timelineOf,
   type CollabRow,
   type Filters,
+  type JobRow,
   type UiSnapshot,
 } from '../src/ui/data.ts'
-import { analysisKey, badgeTone, formatTime, platformLabel, repoLabel, stateKey, streakLabel, summarizeList } from '../src/ui/formats.ts'
+import { analysisKey, badgeTone, ciKey, formatAgo, formatClock, formatTime, platformLabel, prStateKey, repoLabel, rowUrl, scheduleText, stateKey, summarizeList } from '../src/ui/formats.ts'
 
 /** The dictionary lookup the page uses (missing key falls back to English, then the key). */
 export type Tr = (key: string) => string
@@ -129,6 +130,29 @@ function toneStyle(tone: string): Record<string, unknown> {
   return { color: 'var(--dsw-alias-font-secondary, #5b6472)' }
 }
 
+/** A cell that opens the PR/issue on its own platform (the repo+number column). */
+function linkCell(h: H, label: string, href: string): unknown {
+  return h('a', {
+    href,
+    target: '_blank',
+    rel: 'noreferrer noopener',
+    className: 'row-link',
+    style: { color: 'var(--dsw-alias-state-business-primary, #247bbf)', textDecoration: 'underline' },
+  }, label)
+}
+
+/**
+ * Fleet source id → "host (what it measures)". Two sources can share a host
+ * (`thunder-agent-status` and `thunder-cron`), and printing `thunder` twice
+ * looked like a duplicate row.
+ */
+export function hostLabel(sourceId: string): string {
+  if (sourceId.endsWith('-agent-status')) return `${sourceId.slice(0, -'-agent-status'.length)}（会话）`
+  if (sourceId.endsWith('-cron')) return `${sourceId.slice(0, -'-cron'.length)}（定时任务）`
+  if (sourceId.endsWith('-status')) return sourceId.slice(0, -'-status'.length)
+  return sourceId
+}
+
 /** One table: a header row plus one row per cell array (scrolls, never squeezes). */
 function tableOf(h: H, columns: readonly string[], rows: readonly unknown[][], tr: Tr, widths?: readonly number[]): unknown {
   void tr
@@ -151,7 +175,7 @@ function headerOf(h: H, input: PageInput, tr: Tr): unknown {
   const { snapshot } = input
   return h('div', { style: STYLES.header },
     h('h2', { style: STYLES.title }, tr('title')),
-    txt(h, 'span', STYLES.muted, `${tr('refreshed')}: ${snapshot === null ? '—' : formatTime(snapshot.at)}`),
+    txt(h, 'span', STYLES.muted, `${tr('refreshed')}: ${snapshot === null ? '—' : `${formatTime(snapshot.at)}（${formatAgo(snapshot.at)}）`} · ${tr('autoRefresh')}`),
     snapshot !== null && snapshot.truncated ? txt(h, 'span', STYLES.badge, tr('truncated.events')) : null,
     snapshot !== null && snapshot.missing.length > 0 ? txt(h, 'span', STYLES.warn, `${tr('missingDomains')}: ${snapshot.missing.join(', ')}`) : null,
   )
@@ -178,11 +202,20 @@ function tabsOf(h: H, view: ViewState, tr: Tr, actions: Actions): unknown {
 }
 
 /** One labeled filter select. */
-function filterOf(h: H, label: string, field: 'platform' | 'prState' | 'issueState' | 'level' | 'jobSource' | 'jobStatus', options: readonly string[], view: ViewState, tr: Tr, actions: Actions): unknown {
+function filterOf(
+  h: H,
+  label: string,
+  field: 'platform' | 'prState' | 'issueState' | 'level' | 'jobSource' | 'jobStatus',
+  options: readonly string[],
+  view: ViewState,
+  tr: Tr,
+  actions: Actions,
+  labelOf?: (option: string) => string,
+): unknown {
   const value = view[field]
   return h('label', { style: STYLES.muted }, `${label}:`,
     h('select', { value, onChange: (event: { target: { value: string } }) => actions.setFilter(field, event.target.value) },
-      ...options.map((option) => h('option', { value: option }, option === 'all' ? tr('filters.all') : tr(`state.${option}`)))))
+      ...options.map((option) => h('option', { value: option }, option === 'all' ? tr('filters.all') : tr(labelOf === undefined ? `state.${option}` : labelOf(option))))))
 }
 
 /** One free-text filter input (the job board's keyword box). */
@@ -273,6 +306,7 @@ function communityPiesOf(
   titleRepo: string,
   titleState: string,
   tr: Tr,
+  stateLabelOf?: (state: string) => string,
 ): unknown {
   const repo = slicesOf(rows, (row) => `${row.platform === 'gitcode' ? 'GC' : 'GH'} ${row.repo}`)
   const stateOrder = ['open', 'merged', 'closed']
@@ -287,26 +321,29 @@ function communityPiesOf(
   }
   return h('div', { className: 'pie-row', style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 } },
     pieOf(h, titleRepo, repo, (index) => PIE_PALETTE[index % PIE_PALETTE.length] ?? '#5b6472', (label) => label === '__other__' ? tr('pie.other') : label, tr),
-    pieOf(h, titleState, stateSlices, stateColor, (label) => tr(stateKey(label)), tr))
+    pieOf(h, titleState, stateSlices, stateColor, (label) => tr(stateLabelOf === undefined ? stateKey(label) : stateLabelOf(label)), tr))
 }
 
-/** Community · PR: only this board's own state filter, defaulting to 待修. */
+/** Community · PR: its own filters, defaulting to what still waits on me. */
 function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const pr = filterPr(snapshot.community.pr, view as Filters)
   const rows = pr.map((row) => {
-    const last = lastEventOf(snapshot, row.key)
-    // GitCode exposes neither reviews nor check-runs (measured on api/v5): the
-    // cell says so instead of pretending the answer is an empty value.
-    const absent = row.platform === 'gitcode'
+    // The render gate: GitCode has no check-run endpoint, so a repo gets a CI
+    // reading only when one is configured (see the hint under the title).
+    const ciMode = row.platform === 'gitcode' ? 'none' : 'platform'
+    const reviewerNames = row.reviewers ?? []
+    const reviewers = reviewerNames.length === 0
+      ? tr('pr.reviewerNone')
+      : `${tr('pr.reviewersPending')} ${String(reviewerNames.length)} ${tr('pr.peopleUnit')}：${summarizeList(reviewerNames, 2)}`
     return [
-      `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`,
+      linkCell(h, `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`, rowUrl(row.platform, row.repo, row.number, 'pull')),
       row.title,
-      tr(stateKey(row.state)),
-      row.draft ? tr('pr.draftYes') : tr('pr.draftNo'),
+      tr(prStateKey(row.state, row.draft)),
       tr(stateKey(row.mergeability)),
-      absent ? tr('pr.platformAbsent') : row.reviewDecision === 'none' ? tr('pr.reviewNone') : tr(stateKey(row.reviewDecision)),
-      absent ? tr('pr.platformAbsent') : row.checksRollup === 'none' ? tr('pr.ciNone') : tr(stateKey(row.checksRollup)),
-      last === null ? '—' : formatTime(last.at),
+      reviewers,
+      String(row.commentCount ?? 0),
+      tr(ciKey(row.checksRollup, ciMode)),
+      `${formatTime(row.updatedAt ?? row.lastSeenAt)}（${formatAgo(row.updatedAt ?? row.lastSeenAt)}）`,
     ]
   })
   return h('div', { style: STYLES.section },
@@ -314,32 +351,28 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
     txt(h, 'p', STYLES.hint, tr('pr.hint')),
     h('div', { style: STYLES.controls },
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
-      filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions)),
+      filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions, (option) => prStateKey(option, false))),
     txt(h, 'p', STYLES.hint, tr('pr.pieHint')),
-    communityPiesOf(h, snapshot.community.pr, tr('pr.pieRepo'), tr('pr.pieState'), tr),
+    communityPiesOf(h, snapshot.community.pr, tr('pr.pieRepo'), tr('pr.pieState'), tr, (state) => prStateKey(state, false)),
     capMark(h, snapshot.community.pr.length, PAGE_CAPS.pr, tr),
     pr.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.pr'))
-      : tableOf(h, [tr('pr.repo'), tr('pr.title'), tr('pr.state'), tr('pr.draft'), tr('pr.mergeability'), tr('pr.reviewDecision'), tr('pr.ci'), tr('pr.lastEvent')], rows, tr, [200, 340, 70, 60, 90, 110, 80, 110]),
+      : tableOf(h, [tr('pr.repo'), tr('pr.title'), tr('pr.state'), tr('pr.mergeability'), tr('pr.reviewers'), tr('pr.comments'), tr('pr.ci'), tr('pr.updatedAt')], rows, tr, [190, 290, 82, 84, 168, 56, 96, 128]),
   )
 }
 
-/** Community · Issue: its own platform/state filter, defaulting to 待修. */
+/** Community · Issue: its own platform/state filter, opening on the open ones. */
 function communityIssueOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const issue = filterIssue(snapshot.community.issue, view as Filters)
-  const rows = issue.map((row) => {
-    const last = lastEventOf(snapshot, row.key)
-    return [
-      `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`,
-      row.title,
-      tr(stateKey(row.state)),
-      summarizeList(row.labels),
-      summarizeList(row.assignees),
-      String(row.comments),
-      row.lastCommentBy === null ? tr('issue.noCommenter') : `${row.lastCommentBy} ${formatTime(row.lastCommentAt)}`,
-      last === null ? '—' : formatTime(last.at),
-    ]
-  })
+  const rows = issue.map((row) => [
+    linkCell(h, `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`, rowUrl(row.platform, row.repo, row.number, 'issue')),
+    row.title,
+    tr(row.state === 'open' ? 'issue.stateOpen' : stateKey(row.state)),
+    summarizeList(row.labels),
+    summarizeList(row.assignees),
+    String(row.comments),
+    `${formatTime(row.updatedAt)}（${formatAgo(row.updatedAt)}）`,
+  ])
   return h('div', { style: STYLES.section },
     h('h3', { style: STYLES.sectionTitle }, tr('tab.communityIssue')),
     txt(h, 'p', STYLES.hint, tr('issue.hint')),
@@ -347,11 +380,11 @@ function communityIssueOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, a
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
       filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions)),
     txt(h, 'p', STYLES.hint, tr('issue.pieHint')),
-    communityPiesOf(h, snapshot.community.issue, tr('issue.pieRepo'), tr('issue.pieState'), tr),
+    communityPiesOf(h, snapshot.community.issue, tr('issue.pieRepo'), tr('issue.pieState'), tr, (state) => (state === 'open' ? 'issue.stateOpen' : `state.${state}`)),
     capMark(h, snapshot.community.issue.length, PAGE_CAPS.issue, tr),
     issue.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.issue'))
-      : tableOf(h, [tr('issue.repo'), tr('issue.title'), tr('issue.state'), tr('issue.labels'), tr('issue.assignees'), tr('issue.comments'), tr('issue.lastComment'), tr('issue.lastEvent')], rows, tr, [200, 320, 70, 190, 130, 70, 190, 110]),
+      : tableOf(h, [tr('issue.repo'), tr('issue.title'), tr('issue.state'), tr('issue.labels'), tr('issue.assignees'), tr('issue.comments'), tr('issue.updatedAt')], rows, tr, [190, 330, 76, 180, 130, 60, 150]),
   )
 }
 
@@ -458,7 +491,7 @@ function collabLegendOf(h: H, tr: Tr): unknown {
   const item = (status: string | null, key: string): unknown => h('div', { style: { display: 'flex', gap: 6, alignItems: 'flex-start' } },
     h('span', { style: { width: 10, height: 10, marginTop: 4, borderRadius: 2, border: `2px solid ${collabColor(status)}`, display: 'inline-block', flexShrink: 0 } }),
     txt(h, 'span', STYLES.muted, tr(key)))
-  return h('div', { className: 'collab-legend', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 6, marginBottom: 10 } },
+  return h('div', { className: 'collab-legend', style: { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10, maxWidth: 980 } },
     item('running', 'collab.color.running'),
     item('completed', 'collab.color.completed'),
     item('error', 'collab.color.error'),
@@ -471,7 +504,7 @@ function collabLegendOf(h: H, tr: Tr): unknown {
  * Inside a machine row every lead is a card with its workers as chips, so the
  * colour, the child tasks and the failure终点 are all spelled out in text.
  */
-export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
+export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr, machineOrder?: readonly string[]): unknown {
   const lanes = new Map<string, CollabRow[]>()
   // Leads that actually have workers first (most children first), then the
   // freshest activity: a machine row reads as "what is running" at the top.
@@ -484,8 +517,17 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
     lanes.set(row.machine, lane)
   }
   if (lanes.size === 0) return txt(h, 'p', STYLES.muted, tr('empty.collab'))
+  // Stable machine order: the profile's own source order first (gmk, thunder,
+  // macmini), anything unknown after it alphabetically — a lane must not move
+  // just because another machine got busier.
+  const order = machineOrder ?? []
+  const rank = (machine: string): number => {
+    const index = order.indexOf(machine)
+    return index === -1 ? order.length : index
+  }
+  const lanePairs = ([...lanes] as Array<[string, CollabRow[]]>).sort((left, right) => rank(left[0]) - rank(right[0]) || left[0].localeCompare(right[0]))
   return h('div', { className: 'collab-board', style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-    ...([...lanes] as Array<[string, CollabRow[]]>).map(([machine, leads]) => h('section', {
+    ...lanePairs.map(([machine, leads]) => h('section', {
       className: 'collab-lane',
       'data-machine': machine,
       style: { border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', borderRadius: 10, padding: '8px 10px' },
@@ -534,13 +576,18 @@ function collabDetailOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
 function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const collabScope = collabScoped(snapshot.collab ?? [], view.collabScope)
   const healthRows = snapshot.fleet.health.map((row) => [
-    row.sourceId, tr(stateKey(row.state)), row.latencyMs === null ? '—' : `${String(row.latencyMs)} ms`, formatTime(row.checkedAt), String(row.consecutiveFailures),
+    hostLabel(row.sourceId),
+    tr(stateKey(row.state)),
+    row.latencyMs === null ? '—' : `${String(row.latencyMs)} ms`,
+    formatTime(row.checkedAt),
+    String(row.consecutiveFailures),
+    row.message === null ? '—' : row.message,
   ])
   return h('div', { style: STYLES.section },
     h('h3', { style: STYLES.sectionTitle }, tr('health.title')),
     txt(h, 'p', STYLES.hint, tr('health.legend')),
     capMark(h, snapshot.fleet.health.length, PAGE_CAPS.health, tr),
-    snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr, [210, 80, 100, 140, 90]),
+    snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures'), tr('health.message')], healthRows, tr, [90, 70, 96, 140, 78, 500]),
     h('h3', { style: STYLES.sectionTitle }, tr('collab.title')),
     txt(h, 'p', STYLES.hint, tr('collab.legend')),
     collabLegendOf(h, tr),
@@ -554,7 +601,7 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
       txt(h, 'span', STYLES.muted, `${tr('collab.activeNow')}: ${String(collabScoped(snapshot.collab ?? [], 'active').rows.length)} · ${tr('collab.idleHidden')}: ${String(collabScope.hidden)} · ${tr('collab.dupMerged')}: ${String(collabScope.merged)}`)),
     collabScope.rows.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.collabActive'))
-      : collabGraphOf(h, collabScope.rows, tr),
+      : collabGraphOf(h, collabScope.rows, tr, snapshot.fleet.health.map((row) => hostLabel(row.sourceId).replace(/（.*）$/, ''))),
     capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
     // The detail table keeps the idle sessions too (进行中 first): "which
     // session is this, who started it" must stay answerable for the sessions
@@ -570,15 +617,33 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
   )
 }
 
-/** 巡检任务详情: the job table, with source / status / keyword filters of its own. */
+/** A 10-dot tally: one dot per recent run, plus the success/failure count. */
+function recentRunsCell(h: H, recent: JobRow['recentRuns'], tr: Tr): unknown {
+  const runs = recent ?? []
+  if (runs.length === 0) return txt(h, 'span', STYLES.muted, tr('jobs.noHistory'))
+  const ok = runs.filter((run) => run.status === 'ok').length
+  const bad = runs.filter((run) => run.status === 'failed' || run.status === 'timeout').length
+  const dots = runs.map((run) => {
+    const tone = run.status === 'ok' ? '#1e8e3e' : run.status === 'running' ? '#a15c00' : '#c0392b'
+    return h('span', { title: `${formatTime(run.at)} · ${tr(stateKey(run.status))}`, style: { color: tone, fontSize: 13, lineHeight: 1 } }, '●')
+  })
+  return h('span', { style: { display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+    ...dots,
+    txt(h, 'span', STYLES.muted, `${String(ok)} ${tr('jobs.okUnit')} / ${String(bad)} ${tr('jobs.badUnit')}`))
+}
+
+/** 巡检任务详情: host, what the job does, when it runs, and how the last 10 went. */
 function jobsOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const jobs = filterJob(snapshot.fleet.jobs, { source: view.jobSource, status: view.jobStatus, query: view.jobQuery })
   const rows = jobs.map((row) => [
-    row.sourceId,
-    row.name,
-    row.schedule ?? '—',
+    hostLabel(row.sourceId),
+    h('div', null,
+      h('strong', null, row.name),
+      txt(h, 'div', STYLES.muted, row.description === null || row.description === undefined ? tr('jobs.noDescription') : row.description)),
+    scheduleText(row.schedule) ?? tr('jobs.noSchedule'),
     row.lastStatus === null ? tr('jobs.notRun') : tr(stateKey(row.lastStatus)),
-    streakLabel(row.greenStreak),
+    recentRunsCell(h, row.recentRuns, tr),
+    row.greenStreak === 0 ? tr('jobs.streakNone') : `${String(row.greenStreak)} ${tr('jobs.streakUnit')}`,
     formatTime(row.lastRunAt),
   ])
   return h('div', { style: STYLES.section },
@@ -594,7 +659,7 @@ function jobsOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Ac
       ? txt(h, 'p', STYLES.muted, tr('empty.jobs'))
       : jobs.length === 0
         ? txt(h, 'p', STYLES.muted, tr('empty.jobsFiltered'))
-        : tableOf(h, [tr('jobs.source'), tr('jobs.name'), tr('jobs.schedule'), tr('jobs.lastStatus'), tr('jobs.streak'), tr('jobs.lastRunAt')], rows, tr, [200, 240, 140, 90, 90, 140]),
+        : tableOf(h, [tr('jobs.host'), tr('jobs.name'), tr('jobs.schedule'), tr('jobs.lastStatus'), tr('jobs.recent'), tr('jobs.streak'), tr('jobs.lastRunAt')], rows, tr, [92, 320, 160, 76, 200, 118, 130]),
   )
 }
 
@@ -676,7 +741,7 @@ export interface PageDeps {
   React: {
     createElement: H
     useState<T>(value: T): [T, (next: T | ((current: T) => T)) => void]
-    useEffect(run: () => () => void): void
+    useEffect(run: () => () => void, deps?: readonly unknown[]): void
   }
   fetchSnapshot(): Promise<UiSnapshot>
   translate: Tr
@@ -709,12 +774,29 @@ export function createPage(deps: PageDeps): () => unknown {
         })
       }
       refresh()
-      const timer = setInterval(refresh, 30_000)
+      // 15s, and the effect must run **once**: without the empty dep list React
+      // re-runs it after every render, so each fetched snapshot started another
+      // timer and the board both hammered the route and stalled behind it.
+      const timer = setInterval(refresh, 15_000)
+      // A tab that was hidden for a while must not show the snapshot it left
+      // behind: refresh the moment it becomes visible again.
+      const doc = (globalThis as {
+        document?: {
+          visibilityState?: string
+          addEventListener?: (type: string, run: () => void) => void
+          removeEventListener?: (type: string, run: () => void) => void
+        }
+      }).document
+      const onVisible = (): void => {
+        if (doc?.visibilityState === 'visible') refresh()
+      }
+      doc?.addEventListener?.('visibilitychange', onVisible)
       return () => {
         cancelled = true
         clearInterval(timer)
+        doc?.removeEventListener?.('visibilitychange', onVisible)
       }
-    })
+    }, [])
     const actions: Actions = {
       selectTab: (tab) => setView((value) => ({ ...value, tab })),
       setFilter: (field, value) => setView((current) => ({ ...current, [field]: value })),

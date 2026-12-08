@@ -85,6 +85,8 @@ const prSnapshot = z.object({
   mergeability: z.enum(['mergeable', 'conflicting', 'unknown']),
   reviewDecision: z.enum(['approved', 'changes-requested', 'review-required', 'none']),
   checksRollup: z.enum(['none', 'pending', 'success', 'failure']),
+  reviewers: z.array(z.string()).optional(),
+  commentCount: z.number().int().nonnegative().optional(),
   headSha: z.string(),
   updatedAt: iso,
   firstSeenAt: iso,
@@ -121,6 +123,8 @@ const fleetJobRecord = z.object({
   lastRunAt: iso.nullable(),
   lastStatus: z.enum(['ok', 'failed', 'timeout', 'running']).nullable(),
   greenStreak: z.number().int().nonnegative(),
+  description: z.string().nullish(),
+  recentRuns: z.array(z.object({ at: iso, status: z.enum(['ok', 'failed', 'timeout', 'running']) })).nullish(),
   collectedAt: iso,
 })
 
@@ -168,6 +172,7 @@ const agentCollabRecord = z.object({
   leadOrigin: z.string().nullish(),
   leadFirstPrompt: z.string().nullish(),
   leadLastActivityAt: iso.nullable(),
+  leadActive: z.boolean().nullish(),
   waitingChildren: z.number().int().nullable(),
   waitingBackground: z.number().int().nullable(),
   waitingHuman: z.number().int().nullable(),
@@ -885,7 +890,23 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
       let stored = 0
       for (const pr of outcome.closed) {
         const key = watchKey({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number })
-        if (tables.pr.get(key) !== undefined) continue
+        const seen = tables.pr.get(key)
+        if (seen !== undefined) {
+          // The row was seeded while the PR was open and the poll loop stopped
+          // once it left the open set: refresh the terminal state here, or the
+          // board keeps calling a merged PR "待合入" forever.
+          if (seen.state !== pr.state || (pr.title ?? '') !== seen.title) {
+            await tables.pr.put(key, {
+              ...seen,
+              title: pr.title ?? seen.title,
+              state: pr.state,
+              updatedAt: pr.updatedAt === '' ? seen.updatedAt : pr.updatedAt,
+              lastSeenAt: nowIso,
+            })
+            stored += 1
+          }
+          continue
+        }
         await tables.pr.put(key, {
           platform: pr.platform,
           owner: pr.owner,
@@ -1327,7 +1348,10 @@ function pipelineTablesOf(service: WorkbenchService): PipelineTables | undefined
 /** The last runs of one job, newest first (empty when the watch has not seen it yet). */
 function recentRunsOf(service: WorkbenchService, sourceId: string, jobId: string): readonly { startedAt: string; status: string }[] {
   const record = pipelineTablesOf(service)?.jobs.get(`${sourceId}/${jobId}`)
-  return record === undefined || record.lastRunAt === null ? [] : [{ startedAt: record.lastRunAt, status: record.lastStatus ?? 'unknown' }]
+  if (record === undefined) return []
+  const recent = record.recentRuns ?? []
+  if (recent.length > 0) return recent.map((run) => ({ startedAt: run.at, status: run.status }))
+  return record.lastRunAt === null ? [] : [{ startedAt: record.lastRunAt, status: record.lastStatus ?? 'unknown' }]
 }
 
 /**

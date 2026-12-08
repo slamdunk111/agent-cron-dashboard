@@ -26,6 +26,13 @@ export interface PrSnapshot {
   readonly mergeability: 'mergeable' | 'conflicting' | 'unknown'
   readonly reviewDecision: 'approved' | 'changes-requested' | 'review-required' | 'none'
   readonly checksRollup: 'none' | 'pending' | 'success' | 'failure'
+  /**
+   * Reviewers the merge gate still waits on (GitCode `approval_reviewers`,
+   * GitHub review authors). Optional: rows collected before P10 lack it.
+   */
+  readonly reviewers?: readonly string[]
+  /** Comments the host reports on the change request. */
+  readonly commentCount?: number
   readonly headSha: string
   /** ISO 8601 of the host's last update. */
   readonly updatedAt: string
@@ -71,6 +78,10 @@ export interface FleetJobRecord {
   readonly lastStatus: FleetRunStatus | null
   /** Consecutive `ok` runs since the last non-ok run; drives the verify rule of P6. */
   readonly greenStreak: number
+  /** What the job does, in words (prompt head or script name). */
+  readonly description?: string | null
+  /** Newest-first outcome of the last runs, at most 10 (newest first). */
+  readonly recentRuns?: readonly { readonly at: string; readonly status: FleetRunStatus }[]
   /** ISO 8601 of the last collection. */
   readonly collectedAt: string
 }
@@ -259,6 +270,8 @@ export interface AgentCollabRecord {
   readonly leadFirstPrompt?: string | null
   /** ISO 8601 of the lead's last observed activity, or null. */
   readonly leadLastActivityAt: string | null
+  /** The session file was written inside the probe's active window (running now). */
+  readonly leadActive?: boolean | null
   /** Waiting-on counts from the latest lifecycle, or null when unknown. */
   readonly waitingChildren: number | null
   readonly waitingBackground: number | null

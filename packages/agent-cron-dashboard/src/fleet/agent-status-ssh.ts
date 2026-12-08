@@ -74,6 +74,8 @@ export interface ProbeCollabWorker {
 
 /** One lead entry inside the probe's collab section. */
 export interface ProbeCollabLead {
+  /** Written inside the probe's active window (the session is running now). */
+  readonly active?: boolean
   readonly sessionId: string
   readonly title?: string | null
   readonly model?: string | null
@@ -314,37 +316,16 @@ export class AgentStatusSshAdapter implements FleetSource {
   }
 
   /** Job per engine; the slot status is the most severe state of the round. */
-  async listJobs(signal?: AbortSignal): Promise<FleetJob[]> {
-    const probe = await this.probe(signal)
-    if (probe.report === null) return []
-    const label = this.options.config.label ?? this.id
-    return AGENT_ENGINES.map((engine) => {
-      const section = this.engineOf(probe.report as ProbeReport, engine)
-      const sessions = section.sessions ?? []
-      let worst: FleetRunStatus | null = null
-      let lastRunAt: string | null = null
-      for (const session of sessions) {
-        const status = runStatusOf(session)
-        if (rankOf(status) > rankOf(worst)) worst = status
-        const at = session.lastActivityAt ?? null
-        if (at !== null && (lastRunAt === null || at > lastRunAt)) lastRunAt = at
-      }
-      return {
-        id: engine,
-        name: `${engine} (${label})${section.present === true ? '' : ' (absent)'}`,
-        schedule: null,
-        script: null,
-        lastRunAt,
-        lastStatus: worst,
-      }
-    })
+  /**
+   * No cron jobs here: an agent-status source measures *sessions*, and its
+   * three engine rows (`omo (gmk)`, `opencode (gmk)`, …) were never jobs — they
+   * filled 巡检任务详情 with names that said nothing and a plan column of dashes.
+   * Engine health lives in the source-health table instead.
+   */
+  async listJobs(_signal?: AbortSignal): Promise<FleetJob[]> {
+    return []
   }
 
-  /**
-   * Snapshot diff -> runs. First sight records a baseline (gradeRun's `before=null`
-   * rule) *unless* the session is already failed/timeout: a baseline must not
-   * swallow an established fault (詳設 §5.3 rule 1).
-   */
   async fetchRuns(cursor: SinceCursor | null, signal?: AbortSignal): Promise<{ runs: FleetRun[]; cursor: SinceCursor }> {
     const probe = await this.probe(signal)
     if (probe.report === null) {
@@ -499,6 +480,7 @@ export class AgentStatusSshAdapter implements FleetSource {
         leadOrigin: lead.origin ?? null,
         leadFirstPrompt: lead.firstPrompt === null || lead.firstPrompt === undefined ? null : this.mask(lead.firstPrompt),
         leadLastActivityAt: lead.lastActivityAt ?? null,
+        leadActive: lead.active === true,
         waitingChildren: lead.waitingOn?.children ?? null,
         waitingBackground: lead.waitingOn?.background ?? null,
         waitingHuman: lead.waitingOn?.human ?? null,

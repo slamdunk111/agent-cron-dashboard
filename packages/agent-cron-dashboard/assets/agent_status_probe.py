@@ -38,6 +38,11 @@ MAX_SESSIONS = 40
 TITLE_MAX = 120
 OUTPUT_CAP = 256 * 1024
 ACTIVE_WINDOW_MS = 5 * 60 * 1000
+# Sessions touched inside this window are all reported as leads (14h).
+COLLAB_LEAD_WINDOW_MS = 14 * 60 * 60 * 1000
+# A session counts as *active now* only when its file was written this recently:
+# the lifecycle word alone lied (a three-day-old session still said running).
+COLLAB_ACTIVE_WINDOW_MS = 45 * 60 * 1000
 HEARTBEAT_MS = 15 * 60 * 1000
 PROCESS_CAP = 2000
 
@@ -319,6 +324,22 @@ def collab_lead_detail(path):
     return detail
 
 
+def session_title(header, first_prompt):
+    """A label a human can recognise: header title, else the opening prompt."""
+    if isinstance(header, dict):
+        title = clip(header.get("title"))
+        if title:
+            return title
+    if isinstance(first_prompt, str) and first_prompt.strip() != "":
+        head = " ".join(first_prompt.split())
+        return head[:56] + ("…" if len(head) > 56 else "")
+    if isinstance(header, dict):
+        base = os.path.basename((header.get("cwd") or "").rstrip("/"))
+        if base:
+            return clip(base, 56)
+    return None
+
+
 def collab_section(home, at_ms):
     """Lead session -> worker task edges from senpi-task stores + shard metas.
 
@@ -372,10 +393,23 @@ def collab_section(home, at_ms):
     # session id -> path index from FILE NAMES only (no content read here).
     sessions_root = os.path.join(home, OMO_SESSIONS)
     session_paths = {}
+    recent_ids = set()
     for path in glob.glob(os.path.join(sessions_root, "*", "*.jsonl")):
         stem = os.path.basename(path)
-        if stem.endswith(".jsonl") and "_" in stem:
-            session_paths[stem[:-6].rsplit("_", 1)[-1]] = path
+        if not stem.endswith(".jsonl") or "_" not in stem:
+            continue
+        session_id = stem[:-6].rsplit("_", 1)[-1]
+        session_paths[session_id] = path
+        try:
+            mtime_ms = int(os.path.getmtime(path) * 1000)
+        except OSError:
+            continue
+        # Every session touched inside the window is a lead, workers or not: a
+        # human-opened session with no child task used to be invisible, which is
+        # exactly the "gmk 开了四五个，你只显示一个" report.
+        if at_ms - mtime_ms <= COLLAB_LEAD_WINDOW_MS:
+            recent_ids.add(session_id)
+    lead_ids |= recent_ids
 
     leads = []
     midnight = local_midnight_ms(at_ms)
@@ -418,10 +452,22 @@ def collab_section(home, at_ms):
                 mtime_ms = None
         if state is None:
             state = "unknown" if path is None else ("running" if (mtime_ms is not None and at_ms - mtime_ms < ACTIVE_WINDOW_MS) else "idle")
+        # "Active now" is measured by the file's own heartbeat, not by the
+        # lifecycle word: a session whose last write is older than the window is
+        # a session nobody is driving (gmk showed 4 open but only 4 written in
+        # the last hour, and a three-day-old one kept claiming "running").
+        active_now = mtime_ms is not None and (at_ms - mtime_ms) <= COLLAB_ACTIVE_WINDOW_MS
+        # A finished session is not active even if the file was touched a minute
+        # ago (the last write is often the terminal transition itself).
+        if state in ("done", "completed", "exited", "archived"):
+            active_now = False
         leads.append(
             {
+                "active": active_now,
                 "sessionId": session_id,
-                "title": clip(header.get("title") if isinstance(header, dict) else None) or clip(os.path.basename(header.get("cwd") or "") or None, 80) if isinstance(header, dict) else None,
+                # Title, else the session's own first prompt (a directory name says
+                # nothing: two sessions in /home/nawenyu both read "nawenyu").
+                "title": session_title(header, detail["firstPrompt"]),
                 "model": model,
                 "state": state,
                 "cwd": clip(header.get("cwd"), 160) if isinstance(header, dict) else None,

@@ -67,6 +67,9 @@ export interface GithubPullJson {
   readonly user?: { login?: string }
   readonly head?: { ref?: string; sha?: string }
   readonly base?: { ref?: string }
+  /** Comment count the pull payload carries (`comments`). */
+  readonly comments?: number
+  readonly review_comments?: number
 }
 
 export interface GithubReviewsJson {
@@ -204,6 +207,10 @@ export function snapshotOf(
       mergeReady: state === 'open' && pull.draft !== true && pull.mergeable === true && pull.mergeable_state === 'clean',
       mergeMethods: ['merge', 'squash', 'rebase'],
       reviewDecision: reviewDecisionOf(reviews),
+      // The real readings behind the review cell: who is on the review, and how
+      // many comments the thread holds (GitHub reports both on the pull).
+      reviewers: (reviews ?? []).map((review) => review.user?.login ?? '').filter((login) => login !== ''),
+      commentCount: pull.comments ?? 0,
       checks: checksList,
       checksRollup: composed.rollup,
       checksTruncated: false,

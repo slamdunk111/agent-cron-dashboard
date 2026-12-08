@@ -9,8 +9,13 @@
  * - `GET /repos/{o}/{r}/pulls/{n}` → state, draft, mergeable, mergeable_state,
  *   head/base, user, updated_at.
  * - no `/pulls/{n}/reviews`, no `/pulls/{n}/check-runs`, no commit status:
- *   `reviewDecision` and `checksRollup` are recorded as `none` (the platform
- *   has no such reading, not "the value is missing").
+ *   `checksRollup` stays `none` and the CI cell reads "未配置" until a private
+ *   CI command is configured for that repo.
+ * - `/pulls/{n}/comments` answers 200 (a plain list), and the detail payload
+ *   carries `approval_reviewers`, so the review cell has real numbers: how many
+ *   reviewers the merge gate still waits on, and how many comments the PR got.
+ *   `reviewDecision` is `review-required` while a reviewer is still pending;
+ *   with an empty list it stays `none` (nothing pending is not "approved").
  * - the token goes in a `private-token` header; `Authorization: Bearer` is
  *   rejected with 401 `token not found`.
  */
@@ -34,6 +39,9 @@ interface GitcodePullJson {
   readonly base?: { readonly ref?: string }
   readonly mergeable?: boolean
   readonly mergeable_state?: { readonly state?: boolean; readonly conflict_passed?: boolean } | null
+  /** Reviewers the merge gate waits on (GitCode has no `reviews` endpoint). */
+  readonly approval_reviewers?: readonly { readonly login?: string; readonly name?: string }[]
+  readonly assignees?: readonly { readonly login?: string; readonly name?: string }[]
 }
 
 /** One read of the API: a path under `/api/v5`, the raw JSON text back. */
@@ -74,11 +82,23 @@ function failureOf(error: unknown): { code: string; message: string } {
  * @param pull - the `GET /pulls/{n}` payload.
  * @returns the snapshot (no failure path: the caller only calls this on 200).
  */
-export function snapshotOfGitcode(ref: WatchRef, pull: GitcodePullJson): { snapshot: ForgeSnapshot } {
+export function snapshotOfGitcode(
+  ref: WatchRef,
+  pull: GitcodePullJson,
+  comments: readonly { readonly body?: string }[] = [],
+): { snapshot: ForgeSnapshot } {
   const merged = typeof pull.merged_at === 'string' && pull.merged_at.length > 0
   const state: ForgeSnapshot['state'] = merged ? 'merged' : pull.state === 'open' ? 'open' : 'closed'
   const mergeableState = pull.mergeable_state ?? null
   const conflicting = mergeableState?.conflict_passed === false
+  const reviewers = (pull.approval_reviewers ?? [])
+    .map((entry) => entry.login ?? entry.name ?? '')
+    .filter((name) => name !== '')
+  // GitCode answers the merge gate with `can_merge_check`/`mergeable_state` and
+  // the approver list; an empty list means no reviewer is pending (which is not
+  // the same as "approved", so the cell shows the list itself, not a verdict).
+  const reviewDecision: ForgeSnapshot['reviewDecision'] =
+    state === 'open' && reviewers.length > 0 ? 'review-required' : 'none'
   const mergeability: ForgeSnapshot['mergeability'] =
     conflicting ? 'conflicting' : pull.mergeable === true ? 'mergeable' : pull.mergeable === false ? 'conflicting' : 'unknown'
   return {
@@ -95,9 +115,9 @@ export function snapshotOfGitcode(ref: WatchRef, pull: GitcodePullJson): { snaps
       mergeability,
       // GitCode already answers the whole gate in `mergeable_state.state`.
       mergeReady: state === 'open' && pull.draft !== true && mergeableState?.state === true,
-      // No review endpoint and no check-runs endpoint on GitCode: `none` is the
-      // reading, and the board labels it "platform does not provide".
-      reviewDecision: 'none',
+      reviewDecision,
+      reviewers,
+      commentCount: comments.length,
       checks: [],
       checksRollup: 'none',
       updatedAt: pull.updated_at ?? new Date(0).toISOString(),
@@ -123,7 +143,16 @@ export async function fetchGitcode(
   } catch {
     return { code: 'unavailable', message: 'pull payload is not JSON' }
   }
-  return snapshotOfGitcode(ref, pull)
+  let comments: readonly { readonly body?: string }[] = []
+  try {
+    const raw = await runner(`repos/${ref.owner}/${ref.repo}/pulls/${String(ref.number)}/comments`)
+    const parsed = JSON.parse(raw) as unknown
+    if (Array.isArray(parsed)) comments = parsed as readonly { readonly body?: string }[]
+  } catch {
+    // The comment list is a nicety: a PR without it still has a valid snapshot.
+    comments = []
+  }
+  return snapshotOfGitcode(ref, pull, comments)
 }
 
 /** Options for `GitcodeProvider`. */

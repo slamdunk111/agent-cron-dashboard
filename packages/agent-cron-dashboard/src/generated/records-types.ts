@@ -49,6 +49,8 @@ export interface PrSnapshot {
   readonly mergeability: 'mergeable' | 'conflicting' | 'unknown'
   readonly reviewDecision: 'approved' | 'changes-requested' | 'review-required' | 'none'
   readonly checksRollup: 'none' | 'pending' | 'success' | 'failure'
+  readonly reviewers?: readonly string[]
+  readonly commentCount?: number
   readonly headSha: string
   /** ISO 8601 of the host's last update. */
   readonly updatedAt: string
@@ -94,6 +96,8 @@ export interface FleetJobRecord {
   readonly lastStatus: FleetRunStatus | null
   /** Consecutive `ok` runs since the last non-ok run; drives the verify rule of P6. */
   readonly greenStreak: number
+  readonly description?: string | null
+  readonly recentRuns?: readonly { readonly at: string; readonly status: FleetRunStatus }[]
   /** ISO 8601 of the last collection. */
   readonly collectedAt: string
 }

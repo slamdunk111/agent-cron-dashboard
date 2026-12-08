@@ -75,6 +75,12 @@ export interface PrRow {
   readonly mergeability: string
   readonly reviewDecision: string
   readonly checksRollup: string
+  /** Reviewers the merge gate waits on (real names, never "platform N/A"). */
+  readonly reviewers?: readonly string[]
+  /** Comments on the thread. */
+  readonly commentCount?: number
+  /** When the host last touched the PR (the honest "最近更新"). */
+  readonly updatedAt?: string
   readonly lastSeenAt: string
 }
 
@@ -113,6 +119,10 @@ export interface JobRow {
   readonly lastRunAt: string | null
   readonly lastStatus: string | null
   readonly greenStreak: number
+  /** What the job does, in words. */
+  readonly description?: string | null
+  /** Newest-first outcomes of the last runs (≤10). */
+  readonly recentRuns?: readonly { readonly at: string; readonly status: string }[]
   readonly collectedAt: string
 }
 
@@ -183,6 +193,8 @@ export interface CollabRow {
   /** Clipped first human prompt of the session (who started it and why), or null. */
   readonly leadFirstPrompt: string | null
   readonly leadLastActivityAt: string | null
+  /** Written inside the active window: this session is running right now. */
+  readonly leadActive?: boolean | null
   readonly waitingChildren: number | null
   readonly waitingBackground: number | null
   readonly waitingHuman: number | null
@@ -271,6 +283,9 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     mergeability: row.mergeability,
     reviewDecision: row.reviewDecision,
     checksRollup: row.checksRollup,
+    reviewers: row.reviewers ?? [],
+    commentCount: row.commentCount ?? 0,
+    updatedAt: row.updatedAt,
     lastSeenAt: row.lastSeenAt,
   })).sort((left, right) => left.key.localeCompare(right.key))
 
@@ -324,6 +339,8 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     leadOrigin: row.leadOrigin ?? null,
     leadFirstPrompt: row.leadFirstPrompt === null || row.leadFirstPrompt === undefined ? null : maskSecrets(row.leadFirstPrompt),
     leadLastActivityAt: row.leadLastActivityAt,
+    // The probe's heartbeat, straight through: the client hides what is idle.
+    leadActive: row.leadActive ?? null,
     waitingChildren: row.waitingChildren,
     waitingBackground: row.waitingBackground,
     waitingHuman: row.waitingHuman,
@@ -367,6 +384,8 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     lastRunAt: row.lastRunAt,
     lastStatus: row.lastStatus,
     greenStreak: row.greenStreak,
+    description: row.description ?? null,
+    recentRuns: row.recentRuns ?? [],
     collectedAt: row.collectedAt,
   })).sort((left, right) => `${left.sourceId}/${left.jobId}`.localeCompare(`${right.sourceId}/${right.jobId}`))
 

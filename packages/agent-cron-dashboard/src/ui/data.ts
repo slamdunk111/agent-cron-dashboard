@@ -64,6 +64,10 @@ const COLLAB_DORMANT = new Set(['idle', 'done', 'completed', 'unknown'])
 
 /** A lead counts as active while it runs, waits on something, or owns workers. */
 export function collabIsActive(row: CollabRow): boolean {
+  // The probe's own heartbeat decides when it reported one: a session that has
+  // not been written for 45 minutes is idle even if it still claims "running",
+  // and a childless session written a minute ago is active even if it is quiet.
+  if (row.leadActive !== null && row.leadActive !== undefined) return row.leadActive
   if (row.workers.length > 0) return true
   return !COLLAB_DORMANT.has(row.leadState)
 }
