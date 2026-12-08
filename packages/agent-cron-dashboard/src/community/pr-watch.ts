@@ -95,7 +95,11 @@ const DIFF_FIELDS = ['state', 'draft', 'mergeability', 'checksRollup', 'reviewDe
 
 /** Key used by both tables. */
 export function watchKey(ref: WatchRef): string {
-  return `${ref.platform}/${ref.owner}/${ref.repo}/${ref.number}`
+  // Path-safe per-record key (dsh-storage-json assertSafeKey accepts
+  // [a-zA-Z0-9_-]+ only): the slash-joined form degraded every pr row on the
+  // first live mount, exactly like the issue keys before them.
+  const tail = `${ref.owner}-${ref.repo}-${String(ref.number)}`.replace(/[^a-zA-Z0-9_-]/g, '-')
+  return `pr-${ref.platform}-${tail}`
 }
 
 /** Empty queue record for a key. */
