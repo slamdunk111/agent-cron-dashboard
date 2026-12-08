@@ -102,7 +102,12 @@ export const ISSUE_DIFF_FIELDS = ['state', 'labels', 'assignees', 'comments', 'l
 
 /** Key used by both tables. */
 export function issueKey(ref: IssueRef): string {
-  return `${ref.platform}/${ref.owner}/${ref.repo}/${ref.number}`
+  // Path-safe per-record key (dsh-storage-json assertSafeKey accepts
+  // [a-zA-Z0-9_-]+ only): the slash-joined form was rejected on the very first
+  // live mount (every row degraded, board empty). GitHub owners never contain
+  // dots but repos may, so the whole tail is sanitized to the safe class.
+  const tail = `${ref.owner}-${ref.repo}-${String(ref.number)}`.replace(/[^a-zA-Z0-9_-]/g, '-')
+  return `issue-${ref.platform}-${tail}`
 }
 
 /** Empty pair queue for a key. */
@@ -166,7 +171,7 @@ export class IssueWatchService {
   private readonly options: IssueWatchOptions
   private readonly log: (line: string) => void
   private readonly cursors$ = new Map<string, PlatformCursorRecord>()
-  private readonly watched: Partial<Record<NonNullable<Platform>, Set<string>>> = {}
+  private readonly watched: Partial<Record<NonNullable<Platform>, Set<IssueRef & ListedIssue>>> = {}
   /** `updated_at` and ETag of the last detail read per key (the round cache). */
   private readonly cache = new Map<string, { updatedAt: string; etag?: string; lastCommentBy: string | null; lastCommentAt: string | null }>()
 
@@ -184,9 +189,9 @@ export class IssueWatchService {
     return Object.values(this.watched).reduce((sum, set) => sum + (set?.size ?? 0), 0)
   }
 
-  /** Watched keys of one platform (the gate counts them per platform). */
-  watchedKeys(platform: NonNullable<Platform>): string[] {
-    return [...(this.watched[platform] ?? new Set<string>())]
+  /** Watched issues of one platform (the gate counts them per platform). */
+  watchedKeys(platform: NonNullable<Platform>): Array<IssueRef & ListedIssue> {
+    return [...(this.watched[platform] ?? new Set<IssueRef & ListedIssue>())]
   }
 
   /** Bookkeeping of one platform as the last completed round stored it. */
@@ -217,7 +222,7 @@ export class IssueWatchService {
     }
     let cursor: PlatformCursorRecord = { ...this.cursorOf(platform), rounds: this.cursorOf(platform).rounds + 1 }
     this.log(`round#${String(cursor.rounds)} platform=${platform} issues=${String((this.watched[platform] ?? new Set<string>()).size)}`)
-    const set = (this.watched[platform] ??= new Set<string>())
+    const set = (this.watched[platform] ??= new Set<IssueRef & ListedIssue>())
     let ok = true
     let consideredInRound = 0
     let changed = 0
@@ -259,12 +264,15 @@ export class IssueWatchService {
     // The watch set is "everything the list said"; an issue that vanished from
     // the list stays watched only if a previous round put it there and the
     // list still answers (a host cannot un-author an issue, a list failure can).
+    // The set carries the refs themselves — a key is a lossy encoding once
+    // `issueKey` is path-safe (the old slash key round-tripped through
+    // `keyOfKey`, the new one cannot be split back).
     if (listed.length > 0) {
-      for (const item of listed) set.add(issueKey(item))
+      for (const item of listed) set.add(item)
     }
 
     // ---- detail + comments ---------------------------------------------------
-    const keys = [...set].map((key) => keyOfKey(key))
+    const keys = [...set]
     const budget = this.options.maxDetailPerRound ?? Number.POSITIVE_INFINITY
     // Same-platform subjects are read two at a time: GitCode sends no
     // rate-limit header and each read is ~0.3-0.6 s, so a sequential pass over
@@ -495,11 +503,6 @@ function issueDiffSignature(snapshot: IssueSnapshot): string {
 }
 
 /** Turn a stored key back into a ref (the watch set stores plain strings). */
-function keyOfKey(key: string): IssueRef {
-  const [platform, owner, repo, number] = key.split('/')
-  return { platform: platform as NonNullable<Platform>, owner, repo, number: Number(number) }
-}
-
 /** Build the poller with the row's defaults. */
 export function makeIssueWatchService(options: IssueWatchOptions): IssueWatchService {
   return new IssueWatchService(options)

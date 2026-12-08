@@ -18,7 +18,8 @@ describe('ssh executor (P5 whitelist)', () => {
     })
     const result = await run(sqlRead)
     expect(calls[0]).toContain('ssh -o BatchMode=yes -o ConnectTimeout=10 nas')
-    expect(calls[0]).toContain("sqlite3 -json 'file:/root/.hermes/state.db?mode=ro'")
+    expect(calls[0]).toContain("python3 -c 'import sqlite3,json,sys")
+    expect(calls[0]).toContain("'file:/root/.hermes/state.db?mode=ro'")
     expect(result.stdout).toBe('[{"id":3365}]\n')
     expect(result.stderr).toBe('')
     expect(result.code).toBe(0)
@@ -44,9 +45,13 @@ describe('ssh executor (P5 whitelist)', () => {
   })
 
   it('builds the sqlite JSON shape with a read-only URI', () => {
-    expect(buildRemoteCommand(sqlRead)).toBe(
-      "sqlite3 -json 'file:/root/.hermes/state.db?mode=ro' 'SELECT id, job_id FROM cron_run_events WHERE id > 0 ORDER BY id'",
-    )
+    const built = buildRemoteCommand(sqlRead)
+    // The stdlib bridge travels as `python3 -c <script> <uri> <sql>`; the
+    // read-only URI and the single SELECT keep their own argv slots.
+    expect(built).toMatch(/^python3 -c 'import sqlite3,json,sys/)
+    expect(built).toContain("'file:/root/.hermes/state.db?mode=ro'")
+    expect(built).toContain("'SELECT id, job_id FROM cron_run_events WHERE id > 0 ORDER BY id'")
+    expect(built).not.toContain('sqlite3 -json')
   })
 
   it('builds the tail / wc / stat shapes', () => {
