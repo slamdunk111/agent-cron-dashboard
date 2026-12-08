@@ -751,7 +751,9 @@ function mountP3(ctx: Context, options: RowOptions): () => void {
     }
     if (stopped) return
     const identities = await resolveIdentities({ identities: config.identities, env: process.env, now: () => new Date(), log })
-    handle = startIssueWatch({ config, env: process.env, identities, tables: { issueTable: tables.issue, cursors: tables.cursors }, log, autostart: true })
+    const token = tokenOf(process.env, config.identities.find((entry) => entry.platform === 'github')?.tokenEnv)
+    const githubHeaders: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` }
+    handle = startIssueWatch({ config, env: process.env, identities, tables: { issueTable: tables.issue, cursors: tables.cursors }, githubHeaders, log, autostart: true })
     service.issueWatch = handle
     log(`p3 ready: ${String(config.watch.repos.length)} repo(s), interval ${String(handle.intervalMs)}ms`)
   })
@@ -805,8 +807,9 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
     })
     watch = makePrWatchService({ prTable: tables.pr, cursors: tables.cursors, sources: { github: provider }, log })
     service.prWatch = watch
+    const githubHeaders: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` }
     const reseed = async (): Promise<void> => {
-      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, env: process.env, now: () => new Date(), log })
+      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, env: process.env, now: () => new Date(), githubHeaders, log })
       const refs: WatchRef[] = outcome.seeded.map((pr) => ({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number }))
       const applied = watch?.applyWatchSet(refs)
       log(`p2 round: seeded ${String(refs.length)} pr(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)

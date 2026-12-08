@@ -58,6 +58,8 @@ export interface SeedOptions {
   readonly identitiesConfig?: readonly IdentityConfig[]
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly transport?: SeedTransport
+  /** GitHub request headers (the bearer token; fix plan A/R3 — anonymous core quota is 60/h). */
+  readonly githubHeaders?: Readonly<Record<string, string>>
   readonly now?: () => Date
   readonly log?: (line: string) => void
 }
@@ -160,7 +162,7 @@ export async function seedPullRequests(options: SeedOptions): Promise<SeedOutcom
     const url = `https://api.github.com/repos/${repo.owner}/${repo.name}/pulls?state=open&per_page=${LIST_PER_PAGE}&page=1`
     let result: { status: number; text: string; link?: string | null }
     try {
-      result = await transport.get(url, { Accept: 'application/vnd.github+json' })
+      result = await transport.get(url, { Accept: 'application/vnd.github+json', ...options.githubHeaders })
     } catch (error) {
       githubProblems.push(`${repo.owner}/${repo.name}: request failed (${error instanceof Error ? error.message : String(error)})`)
       continue

@@ -159,6 +159,8 @@ export interface StartIssueWatchOptions {
   readonly transport?: HttpGet
   /** Overrides the GitHub transport only (the `gh`-credential path in the smoke). */
   readonly githubTransport?: HttpGet
+  /** GitHub request headers (the bearer token; fix plan A/R3 — no `gh` on the board host). */
+  readonly githubHeaders?: Readonly<Record<string, string>>
   readonly now?: () => Date
   readonly log?: (line: string) => void
   /** P4 hook; absent means pairs are persisted only. */
@@ -192,6 +194,7 @@ export function startIssueWatch(options: StartIssueWatchOptions): IssueWatchHand
     env: options.env,
     transport: options.transport,
     githubTransport: options.githubTransport,
+    githubHeaders: options.githubHeaders,
     now,
     repos: options.config.watch.repos,
     log,
