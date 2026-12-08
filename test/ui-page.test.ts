@@ -147,45 +147,75 @@ describe('buildPage layout branches', () => {
     expect(input?.props.disabled).toBe(true)
   })
 
-  it('renders the community board with both tables and the filters', () => {
+  it('renders the PR board on its own, defaulting to the open state', () => {
     const actions = recordingActions()
     const tree = buildPage(h, inputOf(FULL), translate, actions)
-    expect(findByText(tree, `Community · PR`, 'h3')).toBeDefined()
-    expect(findByText(tree, `Community · Issue`, 'h3')).toBeDefined()
+    expect(findByText(tree, en['tab.communityPr'], 'h3')).toBeDefined()
     expect(findByText(tree, 'PR one', 'td')).toBeDefined()
-    expect(findByText(tree, 'bug, ui, p2 +1', 'td')).toBeDefined()
-    expect(findByText(tree, '2026-12-03 08:00', 'td')).toBeDefined()
-    findByText(tree, en['tab.fleet']).props.onClick?.()
+    expect(findByText(tree, 'GH o/r#1', 'td')).toBeDefined()
+    // the merged PR stays hidden under the default 待修 filter
+    let merged = false
     walk(tree, (element) => {
-      if (element.tag === 'select' && element.props.value === 'all' && typeof element.props.onChange === 'function') {
-        (element.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'github' } })
-      }
+      if (element.tag === 'td' && element.children.includes('GC o/r#9')) merged = true
     })
-    expect(actions.calls).toContain('tab:fleet')
-    expect(actions.calls).toContain('filter:platform=github')
+    expect(merged).toBe(false)
+    // only this board's own filters exist: platform + prState
+    const selects: El[] = []
+    walk(tree, (element) => {
+      if (element.tag === 'select') selects.push(element)
+    })
+    expect(selects.map((select) => select.props.value)).toEqual(['all', 'open'])
+    ;(selects[1]!.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'merged' } })
+    expect(actions.calls).toContain('filter:prState=merged')
+    const mergedOnly = buildPage(h, inputOf(FULL, { prState: 'merged' }), translate, recordingActions())
+    expect(findByText(mergedOnly, 'GC o/r#9', 'td')).toBeDefined()
   })
 
-  it('renders the empty community state when the filters match nothing', () => {
+  it('renders the issue board on its own, with its own state filter', () => {
+    const tree = buildPage(h, inputOf(FULL, { tab: 'community-issue' }), translate, recordingActions())
+    expect(findByText(tree, en['tab.communityIssue'], 'h3')).toBeDefined()
+    expect(findByText(tree, 'bug, ui, p2 +1', 'td')).toBeDefined()
+    const selects: El[] = []
+    walk(tree, (element) => {
+      if (element.tag === 'select') selects.push(element)
+    })
+    expect(selects.map((select) => select.props.value)).toEqual(['all', 'open'])
+    expect(findByText(tree, 'GC o/r#2', 'td')).toBeDefined()
+  })
+
+  it('renders the per-board empty states when the filters match nothing', () => {
     const tree = buildPage(h, inputOf(EMPTY), translate, recordingActions())
-    expect(findByText(tree, en['empty.community'], 'p')).toBeDefined()
+    expect(findByText(tree, en['empty.pr'], 'p')).toBeDefined()
+    const issue = buildPage(h, inputOf(EMPTY, { tab: 'community-issue' }), translate, recordingActions())
+    expect(findByText(issue, en['empty.issue'], 'p')).toBeDefined()
   })
 
-  it('renders the fleet board with health, jobs and the unresolved ledger', () => {
+  it('renders the inspect room with health, the collab graph and the unresolved ledger', () => {
     const actions = recordingActions()
     const tree = buildPage(h, inputOf(FULL, { tab: 'fleet', level: 'high' }), translate, actions)
     expect(findByText(tree, 'nas', 'td')).toBeDefined()
-    expect(findByText(tree, 'nas/cron-1', 'td')).toBeDefined()
-    expect(findByText(tree, '4×', 'td')).toBeDefined()
+    expect(findByText(tree, en['health.legend'], 'p')).toBeDefined()
+    expect(findByText(tree, en['empty.collab'], 'p')).toBeDefined()
     expect(findByText(tree, en['filters.level'], 'p')).toBeDefined()
     findByText(tree, '● rec-1').props.onClick?.()
     expect(actions.calls).toContain('open:rec-1')
   })
 
-  it('renders the three fleet empty states', () => {
-    const tree = buildPage(h, inputOf(EMPTY, { tab: 'fleet' }), translate, recordingActions())
-    expect(findByText(tree, en['empty.health'], 'p')).toBeDefined()
-    expect(findByText(tree, en['empty.jobs'], 'p')).toBeDefined()
-    expect(findByText(tree, en['empty.ledger'], 'p')).toBeDefined()
+  it('renders the job board with its filters and the matched counter', () => {
+    const tree = buildPage(h, inputOf(FULL, { tab: 'jobs' }), translate, recordingActions())
+    expect(findByText(tree, 'backup', 'td')).toBeDefined()
+    expect(findByText(tree, '4×', 'td')).toBeDefined()
+    expect(findByText(tree, 'Matched: 1 / 1', 'p')).toBeDefined()
+    const filtered = buildPage(h, inputOf(FULL, { tab: 'jobs', jobQuery: 'zzz' }), translate, recordingActions())
+    expect(findByText(filtered, en['empty.jobsFiltered'], 'p')).toBeDefined()
+  })
+
+  it('renders the inspect and job empty states', () => {
+    const inspect = buildPage(h, inputOf(EMPTY, { tab: 'fleet' }), translate, recordingActions())
+    expect(findByText(inspect, en['empty.health'], 'p')).toBeDefined()
+    expect(findByText(inspect, en['empty.ledger'], 'p')).toBeDefined()
+    const jobs = buildPage(h, inputOf(EMPTY, { tab: 'jobs' }), translate, recordingActions())
+    expect(findByText(jobs, en['empty.jobs'], 'p')).toBeDefined()
   })
 
   it('renders the truncated mark and the missing-domain list', () => {

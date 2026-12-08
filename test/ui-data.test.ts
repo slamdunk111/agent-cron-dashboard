@@ -6,11 +6,13 @@ import {
   errorSubjectKey,
   filterEvents,
   filterIssue,
+  filterJob,
   filterPr,
   lastEventOf,
   recordOf,
   resolveCallText,
   segmentTruncated,
+  sourcesOf,
   timelineOf,
 } from '../packages/agent-cron-dashboard/src/ui/data.ts'
 import { EVENT_LIMIT, SEGMENT_CAPS } from '../packages/agent-cron-dashboard/src/ui/p7-routes.ts'
@@ -100,6 +102,22 @@ describe('filters', () => {
     expect(filterEvents(SNAPSHOT.events, filters)).toHaveLength(4)
     expect(filterEvents(SNAPSHOT.events, { ...filters, level: 'medium' })).toHaveLength(1)
     expect(filterEvents(SNAPSHOT.events, { ...filters, level: 'high' })).toHaveLength(3)
+  })
+
+  it('filters jobs by source, last status and keyword, and lists the sources', () => {
+    const jobs = [
+      { sourceId: 'gmk-agent-status', jobId: 'omo', name: 'omo', schedule: null, lastRunAt: null, lastStatus: 'ok', greenStreak: 1, collectedAt: '2026-12-04T10:00:00+08:00' },
+      { sourceId: 'thunder-cron', jobId: 'cron-1', name: 'nas backup', schedule: '0 3 * * *', lastRunAt: null, lastStatus: 'failed', greenStreak: 0, collectedAt: '2026-12-04T10:00:00+08:00' },
+      { sourceId: 'thunder-cron', jobId: 'cron-2', name: 'never', schedule: null, lastRunAt: null, lastStatus: null, greenStreak: 0, collectedAt: '2026-12-04T10:00:00+08:00' },
+    ]
+    const none = { source: 'all', status: 'all', query: '' }
+    expect(filterJob(jobs, none)).toHaveLength(3)
+    expect(filterJob(jobs, { ...none, source: 'thunder-cron' })).toHaveLength(2)
+    expect(filterJob(jobs, { ...none, status: 'failed' }).map((row) => row.jobId)).toEqual(['cron-1'])
+    expect(filterJob(jobs, { ...none, status: 'none' }).map((row) => row.jobId)).toEqual(['cron-2'])
+    expect(filterJob(jobs, { ...none, query: '  BACKUP ' }).map((row) => row.jobId)).toEqual(['cron-1'])
+    expect(filterJob(jobs, { ...none, query: 'cron-2' }).map((row) => row.jobId)).toEqual(['cron-2'])
+    expect(sourcesOf(jobs)).toEqual(['gmk-agent-status', 'thunder-cron'])
   })
 })
 

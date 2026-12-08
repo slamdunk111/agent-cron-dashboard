@@ -36,6 +36,29 @@ export function filterIssue(rows: readonly IssueRow[], filters: Filters): IssueR
   return rows.filter((row) => keep(row.platform, filters.platform) && keep(row.state, filters.issueState))
 }
 
+/** The job-panel filters (source, last status, free-text query). */
+export interface JobFilters {
+  readonly source: string
+  readonly status: string
+  readonly query: string
+}
+
+/** Filter job rows by source, last status and a case-insensitive name/id query. */
+export function filterJob(rows: readonly JobRow[], filters: JobFilters): JobRow[] {
+  const query = filters.query.trim().toLowerCase()
+  return rows.filter((row) => {
+    if (!keep(row.sourceId, filters.source)) return false
+    if (filters.status !== 'all' && (row.lastStatus ?? 'none') !== filters.status) return false
+    if (query.length === 0) return true
+    return `${row.name} ${row.jobId} ${row.sourceId}`.toLowerCase().includes(query)
+  })
+}
+
+/** The distinct sources a job table holds (for the source filter options). */
+export function sourcesOf(rows: readonly JobRow[]): string[] {
+  return [...new Set(rows.map((row) => row.sourceId))].sort()
+}
+
 /** Filter events by level (the only filter the timeline applies). */
 export function filterEvents(rows: readonly EventRow[], filters: Filters): EventRow[] {
   return rows.filter((row) => keep(row.level, filters.level))

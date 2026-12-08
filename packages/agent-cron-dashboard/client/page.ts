@@ -11,11 +11,13 @@ import {
   PAGE_EVENT_LIMIT,
   filterEvents,
   filterIssue,
+  filterJob,
   filterPr,
   lastEventOf,
   recordOf,
   resolveCallText,
   segmentTruncated,
+  sourcesOf,
   timelineOf,
   type CollabRow,
   type Filters,
@@ -27,9 +29,11 @@ import { analysisKey, badgeTone, formatTime, platformLabel, repoLabel, stateKey,
 export type Tr = (key: string) => string
 /** `React.createElement` by another name. */
 type H = (tag: string, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
+/** The four boards: PR list, issue list, the inspect room and the job detail. */
+export type Tab = 'community-pr' | 'community-issue' | 'fleet' | 'jobs'
 /** The client-side view state the user drives. */
 export interface ViewState {
-  tab: 'community' | 'fleet'
+  tab: Tab
   platform: string
   prState: string
   issueState: string
@@ -37,6 +41,9 @@ export interface ViewState {
   note: string
   recordId: string | null
   copied: 'ok' | 'fail' | null
+  jobSource: string
+  jobStatus: string
+  jobQuery: string
 }
 /** One page render input. */
 export interface PageInput {
@@ -47,16 +54,31 @@ export interface PageInput {
 }
 /** Callbacks the builder hangs on controls. */
 export interface Actions {
-  selectTab(tab: 'community' | 'fleet'): void
-  setFilter(field: 'platform' | 'prState' | 'issueState' | 'level' | 'note', value: string): void
+  selectTab(tab: Tab): void
+  setFilter(field: 'platform' | 'prState' | 'issueState' | 'level' | 'note' | 'jobSource' | 'jobStatus' | 'jobQuery', value: string): void
   openRecord(recordId: string): void
   closeRecord(): void
   copyResolve(action: string): void
 }
 
-/** Fresh view state (the page always opens on the community board). */
+/**
+ * Fresh view state: both community boards open on `待修` (open) so the first
+ * screen is the work still owed, never the merged/closed archive.
+ */
 export function initialView(): ViewState {
-  return { tab: 'community', platform: 'all', prState: 'all', issueState: 'all', level: 'all', note: '', recordId: null, copied: null }
+  return {
+    tab: 'community-pr',
+    platform: 'all',
+    prState: 'open',
+    issueState: 'open',
+    level: 'all',
+    note: '',
+    recordId: null,
+    copied: null,
+    jobSource: 'all',
+    jobStatus: 'all',
+    jobQuery: '',
+  }
 }
 
 /** Theme-token styles; a missing token only degrades the look (plan §3.8). */
@@ -75,7 +97,8 @@ const STYLES = {
   activeTab: { border: '1px solid var(--dsw-alias-state-business-primary, #247bbf)', color: 'var(--dsw-alias-state-business-primary, #247bbf)', borderRadius: 8, padding: '4px 12px', cursor: 'pointer' },
   section: { marginBottom: 16 },
   sectionTitle: { fontSize: 14, fontWeight: 600, margin: '0 0 8px' },
-  table: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' },
+  table: { width: '100%', minWidth: 860, borderCollapse: 'collapse', tableLayout: 'fixed' },
+  tableWrap: { overflowX: 'auto', maxWidth: '100%' },
   cell: { borderBottom: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', padding: '4px 8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' },
   rowButton: { background: 'transparent', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' },
   drawer: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)', display: 'flex', justifyContent: 'flex-end' },
@@ -84,6 +107,9 @@ const STYLES = {
   fieldKey: { minWidth: 96, color: 'var(--dsw-alias-font-secondary, #5b6472)' },
   timeline: { margin: '8px 0', paddingLeft: 12, borderLeft: '2px solid var(--dsw-alias-border-l3, #d8dbe0)' },
   controls: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 },
+  // A one-line explanation under a board title (what a column actually measures).
+  hint: { color: 'var(--dsw-alias-font-secondary, #5b6472)', fontSize: 12, margin: '0 0 8px' },
+  input: { border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', borderRadius: 8, background: 'transparent', color: 'inherit', padding: '2px 8px', font: 'inherit' },
 } as const
 
 /** Small text node helper (keeps the tree builder readable). */
@@ -97,12 +123,15 @@ function toneStyle(tone: string): Record<string, unknown> {
   return { color: 'var(--dsw-alias-font-secondary, #5b6472)' }
 }
 
-/** One table: a header row plus one row per cell array. */
-function tableOf(h: H, columns: readonly string[], rows: readonly unknown[][], tr: Tr): unknown {
+/** One table: a header row plus one row per cell array (scrolls, never squeezes). */
+function tableOf(h: H, columns: readonly string[], rows: readonly unknown[][], tr: Tr, widths?: readonly number[]): unknown {
   void tr
-  return h('table', { style: STYLES.table },
-    h('thead', null, h('tr', null, ...columns.map((column) => h('th', { style: STYLES.cell, scope: 'col' }, column)))),
-    h('tbody', null, ...rows.map((cells) => h('tr', null, ...cells.map((cell) => h('td', { style: STYLES.cell }, cell)))))
+  const widthOf = (index: number): Record<string, unknown> => (widths === undefined ? {} : { width: widths[index] ?? 120 })
+  return h('div', { style: STYLES.tableWrap },
+    h('table', { style: STYLES.table },
+      h('thead', null, h('tr', null, ...columns.map((column, index) => h('th', { style: { ...STYLES.cell, ...widthOf(index) }, scope: 'col' }, column)))),
+      h('tbody', null, ...rows.map((cells) => h('tr', null, ...cells.map((cell) => h('td', { style: STYLES.cell }, cell)))))
+    )
   )
 }
 
@@ -127,44 +156,77 @@ function bannerOf(h: H, input: PageInput, tr: Tr): unknown {
   return input.status === 'error' ? h('div', { style: STYLES.banner, role: 'alert' }, `${tr('error.readFailed')}: ${input.message ?? ''}`) : null
 }
 
-/** Tabs: community / fleet. */
+/** The four boards, in reading order (each owns its own filter bar). */
+const TABS: ReadonlyArray<{ id: Tab; key: string }> = [
+  { id: 'community-pr', key: 'tab.communityPr' },
+  { id: 'community-issue', key: 'tab.communityIssue' },
+  { id: 'fleet', key: 'tab.fleet' },
+  { id: 'jobs', key: 'tab.jobs' },
+]
+
+/** Tabs: community PR, community issue, the inspect room and the job detail. */
 function tabsOf(h: H, view: ViewState, tr: Tr, actions: Actions): unknown {
-  const tab = (id: 'community' | 'fleet'): unknown =>
-    h('button', { type: 'button', style: view.tab === id ? STYLES.activeTab : STYLES.tab, 'aria-pressed': view.tab === id, onClick: () => actions.selectTab(id) }, tr(`tab.${id}`))
-  return h('div', { style: STYLES.tabs, role: 'tablist' }, tab('community'), tab('fleet'))
+  const tab = (id: Tab, key: string): unknown =>
+    h('button', { type: 'button', style: view.tab === id ? STYLES.activeTab : STYLES.tab, 'aria-pressed': view.tab === id, onClick: () => actions.selectTab(id) }, tr(key))
+  return h('div', { style: STYLES.tabs, role: 'tablist' }, ...TABS.map((entry) => tab(entry.id, entry.key)))
 }
 
 /** One labeled filter select. */
-function filterOf(h: H, label: string, field: 'platform' | 'prState' | 'issueState' | 'level', options: readonly string[], view: ViewState, tr: Tr, actions: Actions): unknown {
+function filterOf(h: H, label: string, field: 'platform' | 'prState' | 'issueState' | 'level' | 'jobSource' | 'jobStatus', options: readonly string[], view: ViewState, tr: Tr, actions: Actions): unknown {
   const value = view[field]
   return h('label', { style: STYLES.muted }, `${label}:`,
     h('select', { value, onChange: (event: { target: { value: string } }) => actions.setFilter(field, event.target.value) },
       ...options.map((option) => h('option', { value: option }, option === 'all' ? tr('filters.all') : tr(`state.${option}`)))))
 }
 
-/** Community board: filter bar, PR table and issue table. */
-function communityOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+/** One free-text filter input (the job board's keyword box). */
+function searchOf(h: H, label: string, view: ViewState, tr: Tr, actions: Actions): unknown {
+  return h('label', { style: STYLES.muted }, `${label}:`,
+    h('input', {
+      type: 'search',
+      style: STYLES.input,
+      value: view.jobQuery,
+      placeholder: tr('filters.searchPlaceholder'),
+      onChange: (event: { target: { value: string } }) => actions.setFilter('jobQuery', event.target.value),
+    }))
+}
+
+/** Community · PR: only this board's own state filter, defaulting to 待修. */
+function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const pr = filterPr(snapshot.community.pr, view as Filters)
-  const issue = filterIssue(snapshot.community.issue, view as Filters)
-  const prRows = pr.map((row) => {
+  const rows = pr.map((row) => {
     const last = lastEventOf(snapshot, row.key)
     return [
-      platformLabel(row.platform),
-      repoLabel(row.repo, row.number),
+      `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`,
       row.title,
       tr(stateKey(row.state)),
       row.draft ? tr('state.draft') : tr('state.none'),
-      row.mergeability,
-      row.reviewDecision,
-      row.checksRollup,
+      tr(stateKey(row.mergeability)),
+      tr(stateKey(row.reviewDecision)),
+      tr(stateKey(row.checksRollup)),
       last === null ? '—' : formatTime(last.at),
     ]
   })
-  const issueRows = issue.map((row) => {
+  return h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('tab.communityPr')),
+    txt(h, 'p', STYLES.hint, tr('pr.hint')),
+    h('div', { style: STYLES.controls },
+      filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
+      filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions)),
+    capMark(h, snapshot.community.pr.length, PAGE_CAPS.pr, tr),
+    pr.length === 0
+      ? txt(h, 'p', STYLES.muted, tr('empty.pr'))
+      : tableOf(h, [tr('pr.repo'), tr('pr.title'), tr('pr.state'), tr('pr.draft'), tr('pr.mergeability'), tr('pr.reviewDecision'), tr('pr.ci'), tr('pr.lastEvent')], rows, tr, [200, 340, 70, 60, 90, 110, 80, 110]),
+  )
+}
+
+/** Community · Issue: its own platform/state filter, defaulting to 待修. */
+function communityIssueOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const issue = filterIssue(snapshot.community.issue, view as Filters)
+  const rows = issue.map((row) => {
     const last = lastEventOf(snapshot, row.key)
     return [
-      platformLabel(row.platform),
-      repoLabel(row.repo, row.number),
+      `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`,
       row.title,
       tr(stateKey(row.state)),
       summarizeList(row.labels),
@@ -175,16 +237,15 @@ function communityOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, action
     ]
   })
   return h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('tab.communityIssue')),
+    txt(h, 'p', STYLES.hint, tr('issue.hint')),
     h('div', { style: STYLES.controls },
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
-      filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions),
       filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions)),
-    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.community')} · PR`),
-    capMark(h, snapshot.community.pr.length, PAGE_CAPS.pr, tr),
-    pr.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.community')) : tableOf(h, [tr('pr.repo'), tr('pr.title'), tr('pr.state'), tr('pr.draft'), tr('pr.mergeability'), tr('pr.reviewDecision'), tr('pr.ci'), tr('pr.lastEvent')], prRows, tr),
-    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.community')} · Issue`),
     capMark(h, snapshot.community.issue.length, PAGE_CAPS.issue, tr),
-    issue.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.community')) : tableOf(h, [tr('issue.repo'), tr('issue.title'), tr('issue.state'), tr('issue.labels'), tr('issue.assignees'), tr('issue.comments'), tr('issue.lastComment')], issueRows, tr),
+    issue.length === 0
+      ? txt(h, 'p', STYLES.muted, tr('empty.issue'))
+      : tableOf(h, [tr('issue.repo'), tr('issue.title'), tr('issue.state'), tr('issue.labels'), tr('issue.assignees'), tr('issue.comments'), tr('issue.lastComment'), tr('issue.lastEvent')], rows, tr, [200, 320, 70, 190, 130, 70, 190, 110]),
   )
 }
 
@@ -233,12 +294,16 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
     const leadX = COLLAB.padX
     const workerX = COLLAB.padX + COLLAB.leadWidth + 60
     for (const lead of leads) {
-      const color = collabColor(lead.leadState === 'running' ? 'running' : null)
+      const color = collabColor(lead.leadState)
       const leadTop = y
-      nodes.push(h('g', { className: 'collab-lead', 'data-lead': lead.leadId },
+      const children = lead.workers.length
+      // The second line answers "why is this node unconnected": a lead with zero
+      // workers has nothing to draw an edge to, and the count says so explicitly.
+      const detail = `${tr(stateKey(lead.leadState))}${lead.leadModel === null ? '' : ` · ${lead.leadModel}`} · ${children === 0 ? tr('collab.childless') : `${String(children)} ${tr('collab.children')}`}`
+      nodes.push(h('g', { className: 'collab-lead', 'data-lead': lead.leadId, 'data-children': String(children) },
         h('rect', { x: leadX, y: leadTop, width: COLLAB.leadWidth, height: COLLAB.leadHeight, rx: 8, fill: 'none', stroke: color, strokeWidth: 1.5 }),
         h('text', { x: leadX + 8, y: leadTop + 17, fontSize: 11, fill: 'currentColor' }, (lead.leadTitle ?? lead.leadId).slice(0, 26)),
-        h('text', { x: leadX + 8, y: leadTop + 33, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, `${lead.leadState}${lead.leadModel === null ? '' : ` · ${lead.leadModel}`}`),
+        h('text', { x: leadX + 8, y: leadTop + 33, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, detail.slice(0, 44)),
       ))
       let workerTop = leadTop + COLLAB.leadHeight + COLLAB.gapY
       for (const worker of lead.workers) {
@@ -267,28 +332,56 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
   return h('svg', { className: 'collab-graph', width: offsetX, height: maxBottom, role: 'img', 'aria-label': tr('collab.title'), style: { maxWidth: '100%', height: 'auto' } }, ...laneNodes)
 }
 
-/** Fleet board: source health, jobs, the collab graph, and the error ledger. */
-function fleetOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+/**
+ * 巡检作战指挥仓: what is up right now (source health), what is running
+ * (collab graph) and what is owed (the error ledger). The job table moved to
+ * its own board so this page stays a "now" view.
+ */
+function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const healthRows = snapshot.fleet.health.map((row) => [
     row.sourceId, tr(stateKey(row.state)), row.latencyMs === null ? '—' : `${String(row.latencyMs)} ms`, formatTime(row.checkedAt), String(row.consecutiveFailures),
   ])
-  const jobRows = snapshot.fleet.jobs.map((row) => [
-    `${row.sourceId}/${row.jobId}`, row.name, row.schedule ?? '—', row.lastStatus === null ? '—' : tr(stateKey(row.lastStatus)), streakLabel(row.greenStreak), formatTime(row.lastRunAt),
-  ])
   return h('div', { style: STYLES.section },
-    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.fleet')} · ${tr('health.state')}`),
+    h('h3', { style: STYLES.sectionTitle }, tr('health.title')),
+    txt(h, 'p', STYLES.hint, tr('health.legend')),
     capMark(h, snapshot.fleet.health.length, PAGE_CAPS.health, tr),
-    snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr),
+    snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr, [210, 80, 100, 140, 90]),
     h('h3', { style: STYLES.sectionTitle }, tr('collab.title')),
+    txt(h, 'p', STYLES.hint, tr('collab.legend')),
     capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
     collabGraphOf(h, snapshot.collab ?? [], tr),
-    h('h3', { style: STYLES.sectionTitle }, `${tr('tab.fleet')} · ${tr('jobs.name')}`),
-    capMark(h, snapshot.fleet.jobs.length, PAGE_CAPS.jobs, tr),
-    snapshot.fleet.jobs.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.jobs')) : tableOf(h, [tr('jobs.name'), tr('jobs.schedule'), tr('jobs.lastStatus'), tr('jobs.streak'), tr('jobs.lastRunAt')], jobRows, tr),
     h('h3', { style: STYLES.sectionTitle }, tr('ledger.record')),
     capMark(h, snapshot.ledger.length, PAGE_CAPS.ledger, tr),
     snapshot.ledger.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.ledger')) : ledgerList(h, snapshot, tr, actions, STYLES),
     view.level === 'all' ? null : txt(h, 'p', STYLES.muted, tr('filters.level')),
+  )
+}
+
+/** 巡检任务详情: the job table, with source / status / keyword filters of its own. */
+function jobsOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
+  const jobs = filterJob(snapshot.fleet.jobs, { source: view.jobSource, status: view.jobStatus, query: view.jobQuery })
+  const rows = jobs.map((row) => [
+    row.sourceId,
+    row.name,
+    row.schedule ?? '—',
+    row.lastStatus === null ? tr('jobs.notRun') : tr(stateKey(row.lastStatus)),
+    streakLabel(row.greenStreak),
+    formatTime(row.lastRunAt),
+  ])
+  return h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('tab.jobs')),
+    txt(h, 'p', STYLES.hint, tr('jobs.hint')),
+    h('div', { style: STYLES.controls },
+      filterOf(h, tr('filters.source'), 'jobSource', ['all', ...sourcesOf(snapshot.fleet.jobs)], view, tr, actions),
+      filterOf(h, tr('filters.state'), 'jobStatus', ['all', 'ok', 'failed', 'timeout'], view, tr, actions),
+      searchOf(h, tr('filters.search'), view, tr, actions)),
+    txt(h, 'p', STYLES.muted, `${tr('jobs.matched')}: ${String(jobs.length)} / ${String(snapshot.fleet.jobs.length)}`),
+    capMark(h, snapshot.fleet.jobs.length, PAGE_CAPS.jobs, tr),
+    snapshot.fleet.jobs.length === 0
+      ? txt(h, 'p', STYLES.muted, tr('empty.jobs'))
+      : jobs.length === 0
+        ? txt(h, 'p', STYLES.muted, tr('empty.jobsFiltered'))
+        : tableOf(h, [tr('jobs.source'), tr('jobs.name'), tr('jobs.schedule'), tr('jobs.lastStatus'), tr('jobs.streak'), tr('jobs.lastRunAt')], rows, tr, [200, 240, 140, 90, 90, 140]),
   )
 }
 
@@ -348,7 +441,13 @@ export function buildPage(h: H, input: PageInput, tr: Tr, actions: Actions): unk
   const { snapshot, view } = input
   const body = snapshot === null
     ? txt(h, 'p', STYLES.muted, tr('loading'))
-    : view.tab === 'community' ? communityOf(h, snapshot, view, tr, actions) : fleetOf(h, snapshot, view, tr, actions)
+    : view.tab === 'community-pr'
+      ? communityPrOf(h, snapshot, view, tr, actions)
+      : view.tab === 'community-issue'
+        ? communityIssueOf(h, snapshot, view, tr, actions)
+        : view.tab === 'jobs'
+          ? jobsOf(h, snapshot, view, tr, actions)
+          : inspectOf(h, snapshot, view, tr, actions)
   return h('section', { style: STYLES.root, 'aria-label': tr('title') },
     headerOf(h, input, tr),
     bannerOf(h, input, tr),
