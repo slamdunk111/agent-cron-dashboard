@@ -1269,6 +1269,14 @@ function makeRunEventBridge(service: WorkbenchService, pipeline: ErrorPipeline, 
     log('p6: no hermes-ssh source with ssh.dbPath is configured; the cron_run_events bridge stays off (named)')
     return undefined
   }
+  if (source.ssh.layout === 'executions') {
+    // The thunder hermes keeps no `cron_run_events` table at all; its failed
+    // runs already reach the pipeline through the P5 executions error stream
+    // (fix plan B: hermes-ssh fetchErrorEntries). A second bridge would read
+    // a table that does not exist — stay off by name.
+    log(`p6: ${source.id} runs the executions layout (failed runs flow through the P5 error stream); the cron_run_events bridge stays off (named)`)
+    return undefined
+  }
   const dbPath = source.ssh.dbPath
   const target = { host: source.ssh.host, sshOptions: source.ssh.sshOptions }
   const run = makeRunRemote(target, { spawn: spawnProcess })
