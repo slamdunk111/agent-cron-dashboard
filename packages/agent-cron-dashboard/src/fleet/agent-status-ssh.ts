@@ -22,7 +22,7 @@
  */
 import { maskSecrets } from './secret-mask.ts'
 import { redact } from '../community/identity.ts'
-import type { AgentCollabRecord, AgentCollabWorkerRecord, AgentSessionRecord } from '../../../../contracts/records.ts'
+import type { AgentCollabRecord, AgentCollabWorkerRecord, AgentLedgerRecord, AgentSessionRecord } from '../../../../contracts/records.ts'
 import type { ErrorEntry, ErrorSeverity, FleetJob, FleetRun, FleetRunStatus, FleetSource, FleetSourceConfig, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { SourceHealth } from '../../../../contracts/records.ts'
 import type { RunRemote } from './ssh-exec.ts'
@@ -96,6 +96,40 @@ export interface ProbeCollab {
   readonly leads?: readonly ProbeCollabLead[]
 }
 
+/** One execution-discipline stage of the probe's ledger section. */
+export interface ProbeLedgerStage {
+  readonly id?: string
+  readonly label?: string
+  readonly status?: string
+  readonly rows?: number
+  readonly findings?: { readonly p0?: number; readonly p1?: number; readonly p2?: number; readonly p3?: number }
+  readonly executors?: readonly string[]
+  readonly at?: string | null
+  readonly spentSec?: number | null
+  readonly evidence?: string | null
+  readonly ownerGo?: boolean
+  readonly urls?: readonly string[]
+}
+
+/** One 主控台账 batch of the probe's ledger section. */
+export interface ProbeLedgerBatch {
+  readonly batch?: string
+  readonly file?: string
+  readonly current?: string
+  readonly updatedAt?: string
+  readonly ageHours?: number | null
+  readonly rows?: number
+  readonly stages?: readonly ProbeLedgerStage[]
+  readonly revise?: readonly { readonly at?: string | null; readonly text?: string; readonly status?: string }[]
+  readonly prs?: readonly { readonly number?: number; readonly url?: string | null }[]
+}
+
+/** The optional `ledger` section of the probe report (作战全景图). */
+export interface ProbeLedger {
+  readonly present?: boolean
+  readonly batches?: readonly ProbeLedgerBatch[]
+}
+
 /** The single JSON object the probe prints. */
 export interface ProbeReport {
   readonly schema?: number
@@ -103,6 +137,7 @@ export interface ProbeReport {
   readonly generatedAt?: string
   readonly engines?: Record<string, ProbeEngine | undefined>
   readonly collab?: ProbeCollab
+  readonly ledger?: ProbeLedger
   readonly processScan?: readonly { readonly pid: number; readonly exe: string }[]
   readonly truncated?: boolean
 }
@@ -486,6 +521,62 @@ export class AgentStatusSshAdapter implements FleetSource {
         waitingHuman: lead.waitingOn?.human ?? null,
         workers,
         truncated,
+      })
+    }
+    return records
+  }
+
+  /**
+   * Campaign ledgers (作战全景图): the 主控台账 rows of the machine, one record
+   * per batch. A probe without the section emits zero rows, never a throw.
+   */
+  async fetchLedger(signal?: AbortSignal): Promise<AgentLedgerRecord[]> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) return []
+    const report = probe.report
+    const ledger = report.ledger
+    if (ledger === undefined || ledger.present !== true) return []
+    const machine = report.machine ?? this.machine
+    const records: AgentLedgerRecord[] = []
+    for (const batch of ledger.batches ?? []) {
+      if (typeof batch.batch !== 'string' || batch.batch === '') continue
+      const stages = (batch.stages ?? []).map((stage) => ({
+        id: typeof stage.id === 'string' && stage.id !== '' ? stage.id : 'unknown',
+        label: typeof stage.label === 'string' ? stage.label : '',
+        status: (['done', 'running', 'rejected', 'stopped', 'unknown', 'pending'].includes(String(stage.status))
+          ? String(stage.status)
+          : 'unknown') as AgentLedgerRecord['stages'][number]['status'],
+        rows: typeof stage.rows === 'number' ? stage.rows : 0,
+        p0: stage.findings?.p0 ?? 0,
+        p1: stage.findings?.p1 ?? 0,
+        p2: stage.findings?.p2 ?? 0,
+        p3: stage.findings?.p3 ?? 0,
+        executors: (stage.executors ?? []).filter((name): name is string => typeof name === 'string'),
+        at: stage.at ?? null,
+        spentSec: typeof stage.spentSec === 'number' ? stage.spentSec : null,
+        evidence: stage.evidence === null || stage.evidence === undefined ? null : this.mask(stage.evidence),
+        ownerGo: stage.ownerGo === true,
+        urls: (stage.urls ?? []).filter((url): url is string => typeof url === 'string'),
+      }))
+      if (stages.length === 0) continue
+      records.push({
+        sourceId: this.id,
+        machine,
+        batch: batch.batch,
+        file: batch.file ?? batch.batch,
+        current: typeof batch.current === 'string' && batch.current !== '' ? batch.current : (stages[0]?.id ?? 'plan'),
+        updatedAt: batch.updatedAt ?? this.now().toISOString(),
+        ageHours: typeof batch.ageHours === 'number' ? batch.ageHours : null,
+        rows: typeof batch.rows === 'number' ? batch.rows : 0,
+        stages,
+        revise: (batch.revise ?? []).map((entry) => ({
+          at: entry.at ?? null,
+          text: this.mask(entry.text ?? ''),
+          status: entry.status ?? 'unknown',
+        })),
+        prs: (batch.prs ?? [])
+          .filter((entry) => typeof entry.number === 'number')
+          .map((entry) => ({ number: entry.number as number, url: entry.url ?? null })),
       })
     }
     return records

@@ -188,3 +188,35 @@ export function resolveCallText(recordId: string, action: string, note: string):
   const clipped = note.slice(0, NOTE_LIMIT)
   return `workbench_resolve ${JSON.stringify({ recordId, action, note: clipped })}`
 }
+
+/** One stage of the owner's execution discipline (作战全景图, from 主控台账). */
+export interface CampaignStageRow {
+  readonly id: string
+  readonly label: string
+  readonly status: string
+  readonly rows: number
+  readonly p0: number
+  readonly p1: number
+  readonly p2: number
+  readonly p3: number
+  readonly executors: readonly string[]
+  readonly at: string | null
+  readonly spentSec: number | null
+  readonly evidence: string | null
+  readonly ownerGo: boolean
+}
+
+/** One batch of the 主控台账 (作战全景图). */
+export interface CampaignRow {
+  readonly sourceId: string
+  readonly machine: string
+  readonly batch: string
+  readonly file: string
+  readonly current: string
+  readonly updatedAt: string
+  readonly ageHours: number | null
+  readonly rows: number
+  readonly stages: readonly CampaignStageRow[]
+  readonly revise: readonly { readonly at: string | null; readonly text: string; readonly status: string }[]
+  readonly prs: readonly { readonly number: number; readonly url: string | null }[]
+}

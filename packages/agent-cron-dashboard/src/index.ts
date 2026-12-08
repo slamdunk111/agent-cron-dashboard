@@ -180,6 +180,39 @@ const agentCollabRecord = z.object({
   truncated: z.boolean(),
 })
 
+/** One execution-discipline stage of the campaign view (contracts AgentLedgerStageRecord). */
+const agentLedgerStageRecord = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  status: z.enum(['done', 'running', 'rejected', 'stopped', 'unknown', 'pending']),
+  rows: z.number().int().nonnegative(),
+  p0: z.number().int().nonnegative(),
+  p1: z.number().int().nonnegative(),
+  p2: z.number().int().nonnegative(),
+  p3: z.number().int().nonnegative(),
+  executors: z.array(z.string()),
+  at: z.string().nullable(),
+  spentSec: z.number().nonnegative().nullable(),
+  evidence: z.string().nullable(),
+  ownerGo: z.boolean(),
+  urls: z.array(z.string()),
+})
+
+/** One 主控台账 batch (contracts AgentLedgerRecord). */
+const agentLedgerRecord = z.object({
+  sourceId: z.string().min(1),
+  machine: z.string().min(1),
+  batch: z.string().min(1),
+  file: z.string(),
+  current: z.string().min(1),
+  updatedAt: iso,
+  ageHours: z.number().nullable(),
+  rows: z.number().int().nonnegative(),
+  stages: z.array(agentLedgerStageRecord),
+  revise: z.array(z.object({ at: z.string().nullable(), text: z.string(), status: z.string() })),
+  prs: z.array(z.object({ number: z.number().int().nonnegative(), url: z.string().nullable() })),
+})
+
 /** Source health (contracts/records.ts SourceHealth). */
 const sourceHealth = z.object({
   sourceId: z.string().min(1),
@@ -328,6 +361,13 @@ export const fleetAgentCollabDomain = defineDomain({
   tables: { collab: domainTable<string, z.infer<typeof agentCollabRecord>>(agentCollabRecord) },
 })
 
+/** Campaign ledgers (作战全景图), key `<sourceId>:<batch>`. */
+export const fleetAgentLedgerDomain = defineDomain({
+  name: 'workbench_agent_ledger',
+  version: 1,
+  tables: { ledger: domainTable<string, z.infer<typeof agentLedgerRecord>>(agentLedgerRecord) },
+})
+
 /** Every domain the workbench owns, in declaration order. */
 export const DOMAINS = [
   eventsDomain,
@@ -340,6 +380,7 @@ export const DOMAINS = [
   sourceHealthDomain,
   fleetAgentSessionsDomain,
   fleetAgentCollabDomain,
+  fleetAgentLedgerDomain,
 ] as const
 
 /** Row config accepted by {@link apply}; dsh validates it with {@link RowConfig}. */
@@ -718,6 +759,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
   if (pr === undefined || issue === undefined || jobs === undefined || errors === undefined || events === undefined || health === undefined) return undefined
   const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<DomainTables['agentSessions']> } | undefined
   const agentCollab = domains.workbench_agent_collab as { table(name: string): NonNullable<DomainTables['agentCollab']> } | undefined
+  const agentLedger = domains.workbench_agent_ledger as { table(name: string): NonNullable<DomainTables['agentLedger']> } | undefined
   return {
     pr: pr.table('snapshots'),
     issue: issue.table('snapshots'),
@@ -727,6 +769,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
     health: health.table('health'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
     ...(agentCollab === undefined ? {} : { agentCollab: agentCollab.table('collab') }),
+    ...(agentLedger === undefined ? {} : { agentLedger: agentLedger.table('ledger') }),
   }
 }
 
@@ -1669,8 +1712,13 @@ function fleetTables(service: WorkbenchService): FleetWatchTables | undefined {
   const health = domains.workbench_fleet_health as { table(name: string): FleetWatchTables['health'] } | undefined
   const events = domains.workbench_events as { table(name: string): FleetWatchTables['events'] } | undefined
   if (jobs === undefined || cursors === undefined || health === undefined || events === undefined) return undefined
+  // The ledger table is declared unconditionally: waiting for it here keeps the
+  // mount from freezing a tables object that predates the open (the first boot
+  // after the domain landed logged "ledger table absent" for every source).
+  if (domains.workbench_agent_ledger === undefined) return undefined
   const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<FleetWatchTables['agentSessions']> } | undefined
   const agentCollab = domains.workbench_agent_collab as { table(name: string): NonNullable<FleetWatchTables['agentCollab']> } | undefined
+  const agentLedger = domains.workbench_agent_ledger as { table(name: string): NonNullable<FleetWatchTables['agentLedger']> } | undefined
   return {
     jobs: jobs.table('jobs'),
     cursors: cursors.table('cursors'),
@@ -1678,6 +1726,7 @@ function fleetTables(service: WorkbenchService): FleetWatchTables | undefined {
     events: events.table('events'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
     ...(agentCollab === undefined ? {} : { agentCollab: agentCollab.table('collab') }),
+    ...(agentLedger === undefined ? {} : { agentLedger: agentLedger.table('ledger') }),
   }
 }
 

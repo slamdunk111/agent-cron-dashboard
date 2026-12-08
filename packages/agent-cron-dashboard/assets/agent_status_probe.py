@@ -830,18 +830,286 @@ def zcode_section(home, at_ms):
     return section
 
 
-def build_report(engines, machine, scan, at_ms, collab=None):
+# ---------------------------------------------------------------------------
+# Campaign ledger (作战全景图): the OMO 主控台账 markdown tables, turned into the
+# six-step execution-discipline state machine the owner actually walks:
+# plan -> 双精度 -> 外审 -> 实施 -> 批报告审核 -> 提交 PR.
+# Nothing is invented: a stage without a ledger row stays "pending", and the
+# issue counters only carry numbers the ledger itself spelled out (P0/P1/P2).
+# ---------------------------------------------------------------------------
+
+LEDGER_GLOB = "project/report/*主控台账*.md"
+LEDGER_BATCHES = 3
+
+STAGES = [
+    ("plan", "写 plan（首版）"),
+    ("dual", "双精度评审"),
+    ("review", "外审（拿 GO）"),
+    ("implement", "实施"),
+    ("report", "批报告审核"),
+    ("pr", "提交 PR"),
+]
+
+RULES = [
+    ("report", re.compile(r"批报告|报告外审|报告\s*R\d|batch-report|report-draft")),
+    ("pr", re.compile(r"PR\s*#|pull request|交付链|落远端|推送远端")),
+    ("implement", re.compile(r"实施|WO-\d|\bW[1-4]\b|落层")),
+    ("review", re.compile(r"外审|看门狗|\bR\d\b")),
+    ("dual", re.compile(r"双精度|dual")),
+    ("revise", re.compile(r"整改|修订|修订单|补丁")),
+    ("plan", re.compile(r"plan|首版")),
+]
+ENGINES = re.compile(
+    r"claude|doubao|豆包|codebuddy|codex|opencode|ocx|agy|gemini|hydrogen|mcode|luna|sonnet|gpt|看门狗|主控|子智能体|light|heavy",
+    re.I,
+)
+TIME_CELL = re.compile(r"^\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|\d{1,2}月\d{1,2}日|#?\d+\s*$)")
+SEV_BEFORE = re.compile(r"P([0-3])\s*(?:[×xX*]\s*(\d+)|=\s*(\d+))")
+SEV_AFTER = re.compile(r"(\d+)\s*[×xX*]\s*P([0-3])")
+RUNNING = re.compile(r"在飞|进行中|在跑|收单中|派发中|开工中|等回单|盯梢|送审")
+DONE = re.compile(r"完成|成功|rc\s*=\s*0|VERDICT:\s*GO|已合入|merged|闭环|落地|收讫|定稿|全绿|收官|三件齐|GO")
+FAILED = re.compile(r"停线|终止|已停|已死|硬死|CHAIN_DEAD|超时|timeout|受阻")
+REJECT = re.compile(r"REJECT")
+PRNUM = re.compile(r"PR\s*#?\s*(\d{2,5})|!(\d{2,5})")
+PRURL = re.compile(r"https?://(?:www\.)?(?:github|gitcode)\.com/[\w.\-]+/[\w.\-]+/pull/(\d+)")
+DURATION = re.compile(r"(\d{2,5})\s*s\b|(\d{1,3})\s*min")
+OWNER_GO = re.compile(r"owner|授权|裁定|启动令")
+AT = re.compile(r"(\d{4}-\d{2}-\d{2})|(\d{1,2}:\d{2})")
+
+
+def ledger_clip(text, limit=240):
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def strip_md(text):
+    return re.sub(r"[*`]", "", text).strip()
+
+
+def clean_text(text):
+    """The ledger's words without markdown emphasis (never a rewrite)."""
+    return strip_md(re.sub(r"\s+", " ", text))
+
+
+def stage_of(text):
+    for name, pattern in RULES:
+        if pattern.search(text):
+            return name
+    return None
+
+
+def status_of(text):
+    if FAILED.search(text):
+        return "stopped"
+    if REJECT.search(text):
+        return "rejected"
+    if RUNNING.search(text):
+        return "running"
+    if DONE.search(text):
+        return "done"
+    return "unknown"
+
+
+def findings_of(text):
+    out = {"p0": 0, "p1": 0, "p2": 0, "p3": 0}
+    for severity, times, equals in SEV_BEFORE.findall(text):
+        out["p%d" % int(severity)] += int(times or equals or 1)
+    for times, severity in SEV_AFTER.findall(text):
+        out["p%d" % int(severity)] += int(times)
+    return out
+
+
+def executor_of(text):
+    """The cell that names who ran the step — never a path, a log or a time."""
+    cells = [strip_md(part) for part in re.split(r"｜|\|", text)]
+    cells = [cell for cell in cells if len(cell) >= 3 and not cell.startswith("/") and ".log" not in cell and not re.match(r"^\d", cell)]
+    strong = re.compile(r"CLI|直派|worker|看门狗|子智能体|ocx|bash_\d+", re.I)
+    status = re.compile(r"^(完成|在飞|进行|停|已|未|超时|派|收单|结果|\d)")
+    for cell in cells:
+        if strong.search(cell) and not status.match(cell):
+            return ledger_clip(cell, 40)
+    anchored = re.compile(r"^(claude|doubao|豆包|codebuddy|codex|opencode|ocx|agy|gemini|hydrogen|mcode|luna|sonnet|gpt|看门狗|子智能体|light|heavy)", re.I)
+    for cell in cells:
+        if anchored.match(cell):
+            return ledger_clip(cell, 34)
+    return None
+
+
+def duration_of(text):
+    total = 0
+    for seconds, minutes in DURATION.findall(text):
+        total += int(seconds or 0) + int(minutes or 0) * 60
+    return total or None
+
+
+def table_rows(lines):
+    rows = []
+    in_dispatch = False
+    for line in lines:
+        if line.startswith("#"):
+            heading = line.strip("# ").strip()
+            in_dispatch = "派单" in heading or "流水" in heading
+            continue
+        if not in_dispatch or not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if set("".join(cells)) <= set("-: "):
+            continue
+        if cells[0] in ("时点", "#", "遍", "项", "票") or cells[0].startswith("---"):
+            continue
+        if not TIME_CELL.match(cells[0]) and not re.search(r"\d", cells[0]):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def entry_of(text, at, entries):
+    stage = stage_of(text)
+    if stage is None:
+        return None
+    return {
+        "stage": stage,
+        "at": at,
+        "text": ledger_clip(clean_text(text), 300),
+        "status": status_of(text),
+        "findings": findings_of(text),
+        "executor": executor_of(text) if at is not None else None,
+        "durationSec": duration_of(text),
+        "urls": PRURL.findall(text),
+        "prs": [int(a or b) for a, b in PRNUM.findall(text) if (a or b)],
+        "ownerGo": bool(re.search(r"owner", text, re.I)) and "GO" in text,
+    }
+
+
+def parse(path):
+    lines = [line.rstrip("\n") for line in open(path, encoding="utf-8", errors="replace")]
+    entries = []
+    for cells in table_rows(lines):
+        entry = entry_of(" ｜ ".join(cells), cells[0], entries)
+        if entry is not None:
+            entries.append(entry)
+    for line in lines:
+        if re.match(r"^#{2,4} ", line) is None:
+            continue
+        text = re.sub(r"^#{2,4}\s*", "", line).strip()
+        text = re.sub(r"^§[\d.]+\s*", "", text)
+        entry = entry_of(text, None, entries)
+        if entry is None:
+            continue
+        entry["text"] = ledger_clip(clean_text(text), 220)
+        entries.append(entry)
+    verdicts = []
+    for line in lines:
+        text = line.strip()
+        if text == "" or text.startswith("#") or text.startswith("|"):
+            continue
+        found = findings_of(text)
+        if sum(found.values()) == 0:
+            continue
+        stage = stage_of(text)
+        if stage is None:
+            continue
+        verdicts.append({"stage": stage, "findings": found})
+    stages = []
+    for name, label in STAGES:
+        mine = [entry for entry in entries if entry["stage"] == name]
+        findings = {"p0": 0, "p1": 0, "p2": 0, "p3": 0}
+        for entry in mine:
+            for key, value in entry["findings"].items():
+                findings[key] = max(findings[key], value)
+        for verdict in verdicts:
+            if verdict["stage"] != name:
+                continue
+            for key, value in verdict["findings"].items():
+                findings[key] = max(findings[key], value)
+        # The ledger is chronological: the last row of a stage is its truth.
+        status = "pending"
+        if mine:
+            status = mine[-1]["status"]
+        seconds = [entry["durationSec"] for entry in mine if entry["durationSec"]]
+        stages.append(
+            {
+                "id": name,
+                "label": label,
+                "status": status,
+                "rows": len(mine),
+                "findings": findings,
+                "executors": sorted({entry["executor"] for entry in mine if entry["executor"]})[:3],
+                "at": next((entry["at"] for entry in mine if entry["at"]), None),
+                "spentSec": sum(seconds) if seconds else None,
+                "evidence": (mine[-1]["text"] if mine else None),
+                "urls": sorted({url for entry in mine for url in entry["urls"]}),
+                "ownerGo": any(entry["ownerGo"] for entry in mine),
+            }
+        )
+    revise = [{"at": entry["at"], "text": entry["text"], "status": entry["status"]} for entry in entries if entry["stage"] == "revise"]
+    current = None
+    for stage in stages:
+        if stage["status"] == "running":
+            current = stage["id"]
+    if current is None:
+        touched = [stage["id"] for stage in stages if stage["status"] != "pending"]
+        current = touched[-1] if touched else "plan"
+    prs = []
+    for stage in stages:
+        for url in stage["urls"]:
+            prs.append({"number": int(url), "url": url})
+    known = {int(url): url for entry in entries for url in entry.get("urls", [])}
+    for entry in entries:
+        for number in entry.get("prs", []):
+            prs.append({"number": number, "url": known.get(number)})
+    prs = list({(item["number"], item["url"]): item for item in prs}.values())[:8]
+    return {
+        "file": path,
+        "batch": re.sub(r"-(主控)?台账.*$", "", os.path.basename(path)),
+        "stages": stages,
+        "revise": revise[:12],
+        "current": current,
+        "prs": prs[:8],
+        "rows": len(entries),
+    }
+
+
+
+
+def ledger_section(home, at_ms):
+    """Read the newest 主控台账 files and hand back their state machine."""
+    paths = glob.glob(os.path.join(home, LEDGER_GLOB))
+    paths = [path for path in paths if os.path.isfile(path)]
+    if len(paths) == 0:
+        return {"present": False, "batches": []}
+    paths.sort(key=os.path.getmtime, reverse=True)
+    batches = []
+    for path in paths[:LEDGER_BATCHES]:
+        try:
+            parsed = parse(path)
+        except Exception as error:  # a broken ledger must not sink the probe
+            batches.append({"batch": os.path.basename(path), "error": str(error)[:120], "stages": []})
+            continue
+        parsed["file"] = os.path.basename(path)
+        parsed["updatedAt"] = iso_of_ms(int(os.path.getmtime(path) * 1000))
+        parsed["ageHours"] = round((at_ms - os.path.getmtime(path) * 1000) / 3600000.0, 1)
+        batches.append(parsed)
+    return {"present": True, "batches": batches}
+
+
+def build_report(engines, machine, scan, at_ms, collab=None, ledger=None):
     for section in engines.values():
         if len(section.get("sessions", [])) > MAX_SESSIONS:
             section["sessions"] = section["sessions"][:MAX_SESSIONS]
     if collab is None:
         collab = {"present": False, "truncated": False, "leads": []}
+    if ledger is None:
+        ledger = {"present": False, "batches": []}
     report = {
         "schema": 1,
         "machine": machine,
         "generatedAt": iso_of_ms(at_ms),
         "engines": engines,
         "collab": collab,
+        "ledger": ledger,
         "processScan": [{"pid": entry["pid"], "exe": entry["exe"]} for entry in scan[:PROCESS_CAP]],
         "truncated": False,
     }
@@ -855,6 +1123,12 @@ def build_report(engines, machine, scan, at_ms, collab=None):
         if longest is None or longest_len == 0:
             break
         engines[longest]["sessions"].pop()
+        report["truncated"] = True
+    # The ledgers are the last thing to give: drop the oldest batch, never the
+    # current one, if the payload is still over the cap.
+    batches = report["ledger"].get("batches") or []
+    while len(json.dumps(report, separators=(",", ":")).encode("utf-8")) > OUTPUT_CAP and len(batches) > 1:
+        batches.pop()
         report["truncated"] = True
     return report
 
@@ -997,7 +1271,8 @@ def main(argv):
     if engine in ("all", "zcode"):
         engines["zcode"] = zcode_section(home, at_ms)
     collab = collab_section(home, at_ms)
-    report = build_report(engines, machine, scan, at_ms, collab=collab)
+    ledger = ledger_section(home, at_ms)
+    report = build_report(engines, machine, scan, at_ms, collab=collab, ledger=ledger)
     sys.stdout.write(json.dumps(report, separators=(",", ":"), ensure_ascii=False))
     return 0
 

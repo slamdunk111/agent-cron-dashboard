@@ -18,7 +18,8 @@
  *   event body or the row is dropped.
  */
 import type { ChangeEvent } from '../../../../contracts/events.ts'
-import type { AgentCollabRecord, AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
+import type { CampaignRow, CampaignStageRow } from './data.ts'
+import type { AgentCollabRecord, AgentLedgerRecord, AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
 import { maskSecrets } from '../fleet/secret-mask.ts'
 import { decodeEventKey } from '../fleet/event-key.ts'
 
@@ -49,6 +50,8 @@ export interface DomainTables {
   readonly agentSessions?: Table<AgentSessionRecord>
   /** Collab graph table (absent when no agent-status source is configured). */
   readonly agentCollab?: Table<AgentCollabRecord>
+  /** Campaign ledgers (作战全景图), absent when no ledger was ever read. */
+  readonly agentLedger?: Table<AgentLedgerRecord>
 }
 
 /** The domain name → table name spelling every P4/P5/P6 mount already uses. */
@@ -61,6 +64,7 @@ export const DOMAIN_NAMES = {
   health: { domain: 'workbench_fleet_health', table: 'health' },
   agentSessions: { domain: 'workbench_fleet_agent_sessions', table: 'sessions' },
   agentCollab: { domain: 'workbench_agent_collab', table: 'collab' },
+  agentLedger: { domain: 'workbench_agent_ledger', table: 'ledger' },
 } as const
 
 /** One pull/merge request row (contract fields only). */
@@ -171,6 +175,8 @@ export interface UiSnapshot {
   readonly agents?: readonly AgentRow[]
   /** Collab graph segment (lead -> worker edges); optional like `agents`. */
   readonly collab?: readonly CollabRow[]
+  /** 作战全景图: the OMO 主控台账, one row per batch, newest first. */
+  readonly campaign?: readonly CampaignRow[]
   readonly events: readonly EventRow[]
   readonly missing: readonly string[]
   readonly truncated: boolean
@@ -269,6 +275,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
   if (healthRows === null) missing.push('workbench_fleet_health')
   const agentRows = rowsOf(tables.agentSessions)
   if (agentRows === null) missing.push('workbench_fleet_agent_sessions')
+  const ledgerRows = rowsOf(tables.agentLedger)
   const collabRows = rowsOf(tables.agentCollab)
   if (collabRows === null) missing.push('workbench_agent_collab')
 
@@ -326,6 +333,34 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     consecutiveFailures: row.consecutiveFailures,
     message: row.message === null ? null : maskSecrets(row.message),
   })).sort((left, right) => left.sourceId.localeCompare(right.sourceId))
+
+  const campaign: CampaignRow[] = (ledgerRows ?? []).map((row) => ({
+    sourceId: row.sourceId,
+    machine: row.machine,
+    batch: row.batch,
+    file: row.file,
+    current: row.current,
+    updatedAt: row.updatedAt,
+    ageHours: row.ageHours ?? null,
+    rows: row.rows,
+    stages: row.stages.map((stage) => ({
+      id: stage.id,
+      label: stage.label,
+      status: stage.status,
+      rows: stage.rows,
+      p0: stage.p0,
+      p1: stage.p1,
+      p2: stage.p2,
+      p3: stage.p3,
+      executors: stage.executors,
+      at: stage.at,
+      spentSec: stage.spentSec,
+      evidence: stage.evidence === null ? null : maskSecrets(stage.evidence),
+      ownerGo: stage.ownerGo,
+    })),
+    revise: row.revise.map((entry) => ({ at: entry.at, text: maskSecrets(entry.text), status: entry.status })),
+    prs: row.prs.map((entry) => ({ number: entry.number, url: entry.url })),
+  })).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
 
   const collab: CollabRow[] = (collabRows ?? []).map((row) => ({
     sourceId: row.sourceId,
@@ -414,6 +449,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     ledger: ledger.slice(0, SEGMENT_CAPS.ledger),
     agents: agents.slice(0, SEGMENT_CAPS.agents),
     collab: collab.slice(0, SEGMENT_CAPS.collabLeads),
+    campaign: campaign.slice(0, 12),
     events: kept,
     missing,
     // The event list is a window (newest first) and never makes the header say
@@ -431,9 +467,23 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
   }
   let eventCount = kept.length
   if (byteLength(sized) > SNAPSHOT_MAX_BYTES) {
+    // One measurement of the event-free body, then a proportional cut. The
+    // events can be hundreds of kilobytes each, so a per-event walk (or a
+    // binary search) would serialize the whole body dozens of times.
+    const base = byteLength({ ...sized, events: [] })
+    const total = byteLength(sized)
+    const room = SNAPSHOT_MAX_BYTES - base
+    const share = total - base
+    const guess = share <= 0 || room <= 0 ? 0 : Math.floor((kept.length * room) / share)
+    eventCount = Math.max(0, Math.min(kept.length, guess) - 1)
+    sized = { ...sized, events: kept.slice(0, eventCount), truncated: true }
     while (eventCount > 0 && byteLength(sized) > SNAPSHOT_MAX_BYTES) {
-      eventCount -= 1
+      eventCount = Math.floor(eventCount * 0.9)
       sized = { ...sized, events: kept.slice(0, eventCount), truncated: true }
+    }
+    // A body that cannot fit even with no events sheds the campaign tail too.
+    while (eventCount === 0 && byteLength(sized) > SNAPSHOT_MAX_BYTES && (sized.campaign?.length ?? 0) > 0) {
+      sized = { ...sized, campaign: (sized.campaign ?? []).slice(0, (sized.campaign?.length ?? 0) - 1) }
     }
   }
   return sized

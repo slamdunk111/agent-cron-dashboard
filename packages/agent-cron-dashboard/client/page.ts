@@ -27,6 +27,7 @@ import {
   type JobRow,
   type UiSnapshot,
 } from '../src/ui/data.ts'
+import type { CampaignRow, CampaignStageRow } from '../src/ui/data.ts'
 import { analysisKey, badgeTone, ciKey, formatAgo, formatClock, formatTime, platformLabel, prStateKey, repoLabel, rowUrl, scheduleText, stateKey, summarizeList } from '../src/ui/formats.ts'
 
 /** The dictionary lookup the page uses (missing key falls back to English, then the key). */
@@ -34,7 +35,7 @@ export type Tr = (key: string) => string
 /** `React.createElement` by another name. */
 type H = (tag: string, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown
 /** The four boards: PR list, issue list, the inspect room and the job detail. */
-export type Tab = 'community-pr' | 'community-issue' | 'fleet' | 'jobs'
+export type Tab = 'campaign' | 'community-pr' | 'community-issue' | 'fleet' | 'jobs'
 /** The client-side view state the user drives. */
 export interface ViewState {
   tab: Tab
@@ -188,6 +189,7 @@ function bannerOf(h: H, input: PageInput, tr: Tr): unknown {
 
 /** The four boards, in reading order (each owns its own filter bar). */
 const TABS: ReadonlyArray<{ id: Tab; key: string }> = [
+  { id: 'campaign', key: 'tab.campaign' },
   { id: 'community-pr', key: 'tab.communityPr' },
   { id: 'community-issue', key: 'tab.communityIssue' },
   { id: 'fleet', key: 'tab.fleet' },
@@ -322,6 +324,105 @@ function communityPiesOf(
   return h('div', { className: 'pie-row', style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 } },
     pieOf(h, titleRepo, repo, (index) => PIE_PALETTE[index % PIE_PALETTE.length] ?? '#5b6472', (label) => label === '__other__' ? tr('pie.other') : label, tr),
     pieOf(h, titleState, stateSlices, stateColor, (label) => tr(stateLabelOf === undefined ? stateKey(label) : stateLabelOf(label)), tr))
+}
+
+/** Theme-safe text colours for the campaign board (light and dark both read). */
+const C_TEXT = 'inherit'
+const C_SOFT = 'inherit'
+const C_FAINT = 'inherit'
+const C_LINE = 'rgba(128, 128, 128, 0.35)'
+const C_FILL = 'var(--dsw-alias-bg-secondary, transparent)'
+
+/** The colour of one discipline stage (its own verdict, not a guess). */
+function stageTone(status: string): { color: string; background: string } {
+  if (status === 'done') return { color: '#1e8e3e', background: 'rgba(30,142,62,0.12)' }
+  if (status === 'running') return { color: '#247bbf', background: 'rgba(36,123,191,0.14)' }
+  if (status === 'rejected') return { color: '#b06000', background: 'rgba(214,140,0,0.14)' }
+  if (status === 'stopped') return { color: '#c5221f', background: 'rgba(197,34,31,0.12)' }
+  if (status === 'unknown') return { color: C_SOFT, background: 'rgba(91,100,114,0.12)' }
+  return { color: C_FAINT, background: 'rgba(138,145,156,0.10)' }
+}
+
+/** 作战全景图: the owner's execution discipline, one stage at a time, from 主控台账. */
+function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
+  const batches = snapshot.campaign ?? []
+  const head = h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('tab.campaign')),
+    txt(h, 'p', STYLES.hint, tr('campaign.hint')))
+  if (batches.length === 0) {
+    return h('div', null, head, txt(h, 'p', STYLES.muted, tr('campaign.empty')))
+  }
+  const batch = batches[0] as CampaignRow
+  const stageOf = (id: string): CampaignStageRow | undefined => batch.stages.find((stage) => stage.id === id)
+  const current = stageOf(batch.current)
+  const done = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'rejected').length
+
+  const banner = h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '12px 14px', marginBottom: 14, background: C_FILL } },
+    h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' } },
+      h('strong', { style: { fontSize: 15 } }, batch.batch),
+      h('span', { style: { color: C_SOFT } }, tr('campaign.machine').replace('{machine}', batch.machine)),
+      h('span', { style: { color: C_SOFT } }, `${tr('campaign.progress')} ${String(done)}/${String(batch.stages.length)}`)),
+    h('div', { style: { marginTop: 6, color: C_TEXT } },
+      `${tr('campaign.now')}：${current === undefined ? batch.current : current.label}`,
+      current === undefined ? null : h('span', { style: { ...stageTone(current.status), marginLeft: 8, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${current.status}`))),
+    h('div', { style: { marginTop: 4, color: C_SOFT, fontSize: 12 } },
+      `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`))
+
+  const stageCard = (stage: CampaignStageRow, index: number): unknown => {
+    const tone = stageTone(stage.status)
+    const issues = [
+      stage.p0 > 0 ? `P0 ${String(stage.p0)}` : null,
+      stage.p1 > 0 ? `P1 ${String(stage.p1)}` : null,
+      stage.p2 > 0 ? `P2 ${String(stage.p2)}` : null,
+      stage.p3 > 0 ? `P3 ${String(stage.p3)}` : null,
+    ].filter((text): text is string => text !== null)
+    const total = stage.p0 + stage.p1 + stage.p2 + stage.p3
+    const detail = [
+      h('div', { style: { marginTop: 3, color: C_TEXT, fontSize: 13 } },
+        `${tr('campaign.executor')}：${stage.executors.length === 0 ? tr('campaign.unrecorded') : stage.executors.join('、')}`),
+      h('div', { style: { marginTop: 2, color: C_TEXT, fontSize: 13 } },
+        `${tr('campaign.issues')}：${total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`}`),
+      h('div', { style: { marginTop: 2, color: C_SOFT, fontSize: 12 } },
+        `${tr('campaign.rows')} ${String(stage.rows)} 条${stage.at === null ? '' : ` · ${tr('campaign.firstAt')} ${stage.at}`}${stage.spentSec === null ? '' : ` · ${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`}`
+        + (stage.id === 'review' && stage.status === 'done' ? ` · ${stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')}` : '')),
+      stage.evidence === null ? null : h('div', { style: { marginTop: 4, color: C_FAINT, fontSize: 12, lineHeight: 1.5 } }, `${tr('campaign.evidence')}：${stage.evidence}`),
+    ]
+    return h('div', { key: stage.id, style: { display: 'flex', gap: 10, alignItems: 'stretch' } },
+      h('div', { style: { width: 2, background: index === batch.stages.length - 1 ? 'transparent' : C_LINE, marginLeft: 13 } }),
+      h('div', { style: { flex: 1, border: `1px solid ${C_LINE}`, borderRadius: 8, padding: '9px 12px', marginBottom: 8, borderLeft: `3px solid ${tone.color}` } },
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+          h('span', { style: { ...tone, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${stage.status}`)),
+          h('strong', { style: { fontSize: 13 } }, `${String(index + 1)}. ${stage.label}`)),
+        ...detail))
+  }
+
+  const prune = batch.revise.length === 0 ? null : h('div', { style: { marginTop: 4, marginBottom: 10, fontSize: 12, color: C_SOFT } },
+    `${tr('campaign.revise')}（${String(batch.revise.length)}）：` + batch.revise.slice(0, 3).map((entry) => `${entry.at !== null && !entry.text.startsWith(entry.at) ? `${entry.at} ` : ''}${entry.text.slice(0, 70)}`).join('；'))
+
+  const prs = batch.prs.length === 0
+    ? txt(h, 'p', STYLES.muted, tr('campaign.prNone'))
+    : h('div', { style: { marginTop: 8, display: 'flex', gap: 10, flexWrap: 'wrap' } },
+      ...batch.prs.map((entry) => {
+        const matches = (snapshot.community.pr ?? []).filter((row) => row.number === entry.number)
+        const hit = matches.length === 1 ? matches[0] : undefined
+        const label = `#${String(entry.number)}`
+        const link = entry.url ?? hit?.key ?? null
+        const state = hit === undefined ? null : `${tr(prStateKey(hit.state, hit.draft))} · ${tr(stateKey(hit.mergeability))}`
+        return h('div', { key: label, style: { border: `1px solid ${C_LINE}`, borderRadius: 8, padding: '6px 10px', fontSize: 12 } },
+          link === null ? h('span', null, label) : h('a', { href: link, target: '_blank', rel: 'noreferrer' }, label),
+          state === null ? h('span', { style: { color: C_FAINT, marginLeft: 6 } }, tr('campaign.prUnlinked')) : h('span', { style: { marginLeft: 6, color: C_TEXT } }, state))
+      }))
+
+  return h('div', null,
+    head,
+    banner,
+    prune,
+    h('div', { style: { marginTop: 4 } }, ...batch.stages.map((stage, index) => stageCard(stage, index))),
+    h('div', { style: { marginTop: 10 } },
+      h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 4 } }, tr('campaign.prTitle')),
+      prs),
+    batches.length <= 1 ? null : h('div', { style: { marginTop: 14, fontSize: 12, color: C_SOFT } },
+      `${tr('campaign.other')}：` + batches.slice(1).map((row) => `${row.batch}（${(row.stages.find((stage) => stage.id === row.current) ?? { label: row.current }).label}，${formatAgo(row.updatedAt)}）`).join('；')))
 }
 
 /** Community · PR: its own filters, defaulting to what still waits on me. */
@@ -719,7 +820,9 @@ export function buildPage(h: H, input: PageInput, tr: Tr, actions: Actions): unk
   const { snapshot, view } = input
   const body = snapshot === null
     ? txt(h, 'p', STYLES.muted, tr('loading'))
-    : view.tab === 'community-pr'
+    : view.tab === 'campaign'
+      ? campaignOf(h, snapshot, tr)
+      : view.tab === 'community-pr'
       ? communityPrOf(h, snapshot, view, tr, actions)
       : view.tab === 'community-issue'
         ? communityIssueOf(h, snapshot, view, tr, actions)

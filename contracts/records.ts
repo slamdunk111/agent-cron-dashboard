@@ -281,3 +281,45 @@ export interface AgentCollabRecord {
   /** The probe hit a cap this round (named truncation, B2 carry-over). */
   readonly truncated: boolean
 }
+
+/** One step of the owner's execution discipline, as the 主控台账 spells it. */
+export interface AgentLedgerStageRecord {
+  /** `plan` | `dual` | `review` | `implement` | `report` | `pr`. */
+  readonly id: string
+  readonly label: string
+  /** The verdict of the stage's **last** ledger row (the ledger is chronological). */
+  readonly status: 'done' | 'running' | 'rejected' | 'stopped' | 'unknown' | 'pending'
+  /** Ledger rows that land in this stage. */
+  readonly rows: number
+  /** Issue counters the ledger spelled out for this stage (0 when it named none). */
+  readonly p0: number
+  readonly p1: number
+  readonly p2: number
+  readonly p3: number
+  /** Who ran it (`doubao CLI`, `claude CLI`, `看门狗`, …); empty when unnamed. */
+  readonly executors: readonly string[]
+  /** The first timestamp cell of the stage, verbatim from the ledger. */
+  readonly at: string | null
+  readonly spentSec: number | null
+  /** The last row's text, clipped: the evidence, never a rewrite of it. */
+  readonly evidence: string | null
+  /** A GO that came with the owner's word attached (a self-cut GO reads false). */
+  readonly ownerGo: boolean
+  readonly urls: readonly string[]
+}
+
+/** One batch of the OMO 主控台账: the campaign view (作战全景图, 2026-12-09). */
+export interface AgentLedgerRecord {
+  readonly sourceId: string
+  readonly machine: string
+  readonly batch: string
+  readonly file: string
+  /** The step the batch is on now, projected from the ledger's own rows. */
+  readonly current: string
+  readonly updatedAt: string
+  readonly ageHours: number | null
+  readonly rows: number
+  readonly stages: readonly AgentLedgerStageRecord[]
+  readonly revise: readonly { readonly at: string | null; readonly text: string; readonly status: string }[]
+  readonly prs: readonly { readonly number: number; readonly url: string | null }[]
+}

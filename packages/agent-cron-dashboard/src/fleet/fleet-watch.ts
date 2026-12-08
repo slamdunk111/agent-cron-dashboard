@@ -10,7 +10,7 @@
 import { CHANGE_LEVELS, type ChangeEvent } from '../../../../contracts/events.ts'
 import type { ErrorEntry, FleetJob, FleetRun, FleetRunStatus, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { FleetSource } from '../../../../contracts/fleet-source.ts'
-import type { AgentCollabRecord, AgentSessionRecord, CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
+import type { AgentCollabRecord, AgentLedgerRecord, AgentSessionRecord, CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
 import { eventKeyOf as encodeEventKey } from './event-key.ts'
 import { gradeHealth, gradeRun, type FleetGraded } from './grade-fleet.ts'
 
@@ -52,6 +52,16 @@ export interface FleetWatchTables {
   readonly agentCollab?: {
     get(key: string): AgentCollabRecord | undefined
     put(key: string, value: AgentCollabRecord): Promise<void>
+    keys(): readonly string[]
+    delete(key: string): Promise<boolean>
+  }
+  /**
+   * Campaign ledgers (`workbench_agent_ledger`, 作战全景图). Absent means the
+   * profile has no agent-status source; every other table keeps its behaviour.
+   */
+  readonly agentLedger?: {
+    get(key: string): AgentLedgerRecord | undefined
+    put(key: string, value: AgentLedgerRecord): Promise<void>
     keys(): readonly string[]
     delete(key: string): Promise<boolean>
   }
@@ -216,6 +226,7 @@ export class FleetWatchService {
     await this.persistRuns(source.id, runPull.runs, jobs)
     await this.persistSessions(source)
     await this.persistCollab(source)
+    await this.persistLedger(source)
     await this.persistCursor(source.id, 'runs', runPull.cursor)
     await this.persistCursor(source.id, 'errors', errorPull.cursor)
     const healthBefore = this.lastHealth.get(source.id) ?? this.tables.health.get(source.id)?.state ?? null
@@ -372,6 +383,39 @@ export class FleetWatchService {
       if (record === undefined) continue
       const updated = Date.parse(record.leadLastActivityAt ?? '')
       if (!Number.isFinite(updated) || nowMs - updated > 48 * 60 * 60 * 1000) await table.delete(key)
+    }
+  }
+
+  /**
+   * Campaign ledgers (作战全景图): one row per batch, keyed `<sourceId>:<batch>`.
+   * A batch that vanished from the newest ledger files is dropped, so the
+   * board never shows a stale campaign as if it were running.
+   */
+  private async persistLedger(source: FleetSource): Promise<void> {
+    const table = this.tables.agentLedger
+    if (table === undefined) {
+      this.log(`fleet ${source.id}: ledger table absent (named; workbench_agent_ledger not open when the watch started)`)
+      return
+    }
+    const fetchLedger = (source as FleetSource & { fetchLedger?: (signal?: AbortSignal) => Promise<AgentLedgerRecord[]> }).fetchLedger
+    if (typeof fetchLedger !== 'function') return
+    let records: AgentLedgerRecord[]
+    try {
+      records = await fetchLedger.call(source)
+    } catch (error: unknown) {
+      this.log(`fleet ${source.id}: ledger pull failed (${error instanceof Error ? error.message : String(error)})`)
+      return
+    }
+    const seen = new Set<string>()
+    for (const record of records) {
+      const key = `${record.sourceId}:${record.batch}`
+      seen.add(key)
+      await table.put(key, record)
+    }
+    for (const key of table.keys()) {
+      if (!key.startsWith(`${source.id}:`) || seen.has(key)) continue
+      if (records.length === 0) continue
+      await table.delete(key)
     }
   }
 
