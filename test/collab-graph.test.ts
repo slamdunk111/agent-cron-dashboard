@@ -219,7 +219,7 @@ describe('collab board tree', () => {
     const style = children?.props.style as Record<string, unknown>
     // Vertical column, with the trunk drawn as the left rail of the column.
     expect(style.flexDirection).toBe('column')
-    expect(String(style.borderLeft)).toContain('2px solid')
+    expect(String(style.borderLeft)).toContain('1px solid')
     const rows = nodes.filter((node) => node.props.className === 'collab-worker-row')
     expect(rows).toHaveLength(2)
     // Elbows ├/└ hang each child off the trunk instead of crossing lanes.
