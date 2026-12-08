@@ -203,7 +203,9 @@ describe('seeding: page rules and author filter match the fixtures', () => {
         },
       },
     })
-    expect(calls).toHaveLength(1)
+    // One open-list call (the short page stops paging) plus one closed-count call.
+    expect(calls.filter((url) => url.includes('state=open'))).toHaveLength(1)
+    expect(calls.filter((url) => url.includes('state=closed'))).toHaveLength(1)
     expect(outcome.seeded.length).toBeLessThanOrEqual(3)
   })
 

@@ -197,6 +197,99 @@ function searchOf(h: H, label: string, view: ViewState, tr: Tr, actions: Actions
     }))
 }
 
+/** Slice palette: a fixed order so the same repo keeps the same colour. */
+const PIE_PALETTE = ['#247bbf', '#1e8e3e', '#c0392b', '#8e6b00', '#6b4fbb', '#0f8b8d', '#b25a00', '#5b6472', '#a0527b']
+
+/** Group rows into slices by a key, biggest first, anything past `keep` folded into 其他. */
+function slicesOf<T extends { readonly key: string }>(
+  rows: readonly T[],
+  keyOf: (row: T) => string,
+  keep = 8,
+): { label: string; value: number }[] {
+  const counts = new Map<string, number>()
+  for (const row of rows) counts.set(keyOf(row), (counts.get(keyOf(row)) ?? 0) + 1)
+  const sorted = [...counts].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+  const head = sorted.slice(0, keep).map(([label, value]) => ({ label, value }))
+  const tail = sorted.slice(keep)
+  if (tail.length > 0) head.push({ label: '__other__', value: tail.reduce((sum, entry) => sum + entry[1], 0) })
+  return head
+}
+
+/**
+ * One donut plus its legend: every slice is named with its count and share, so
+ * the picture never has to be guessed ("哪个颜色是啥" is written down).
+ */
+const PIE_CARD: Record<string, unknown> = {
+  border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)',
+  borderRadius: 10,
+  padding: '8px 10px',
+}
+
+function pieOf(
+  h: H,
+  title: string,
+  slices: readonly { label: string; value: number }[],
+  colorOf: (index: number) => string,
+  labelOf: (label: string) => string,
+  tr: Tr,
+): unknown {
+  const total = slices.reduce((sum, slice) => sum + slice.value, 0)
+  if (total === 0) {
+    return h('div', { style: { ...PIE_CARD, minWidth: 240 } },
+      txt(h, 'div', { style: { fontWeight: 600, marginBottom: 4 } }, title),
+      txt(h, 'div', STYLES.muted, tr('pie.empty')))
+  }
+  const arcs: unknown[] = []
+  let offset = 0
+  slices.forEach((slice, index) => {
+    if (slice.value <= 0) return
+    const pct = (slice.value / total) * 100
+    arcs.push(h('circle', {
+      cx: 21, cy: 21, r: 15.9155, fill: 'none',
+      stroke: colorOf(index), 'stroke-width': 8, pathLength: 100,
+      'stroke-dasharray': `${pct} ${100 - pct}`, 'stroke-dashoffset': -offset,
+      transform: 'rotate(-90 21 21)',
+    }))
+    offset += pct
+  })
+  return h('div', { className: 'pie', style: { ...PIE_CARD, minWidth: 260 } },
+    txt(h, 'div', { style: { fontWeight: 600, marginBottom: 6 } }, title),
+    h('div', { style: { display: 'flex', gap: 12, alignItems: 'center' } },
+      h('svg', { width: 110, height: 110, viewBox: '0 0 42 42', role: 'img', 'aria-label': title },
+        h('circle', { cx: 21, cy: 21, r: 15.9155, fill: 'none', stroke: '#e6e8ec', 'stroke-width': 8 }),
+        ...arcs,
+        h('text', { x: 21, y: 22.4, 'text-anchor': 'middle', 'font-size': 6, fill: '#1f2329' }, String(total))),
+      h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12 } },
+        ...slices.map((slice, index) => h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+          h('span', { style: { width: 9, height: 9, borderRadius: 2, background: colorOf(index), display: 'inline-block', flexShrink: 0 } }),
+          txt(h, 'span', null, `${labelOf(slice.label)} · ${String(slice.value)}（${String(Math.round((slice.value / total) * 1000) / 10)}%）`))))),
+  )
+}
+
+/** The two pies a community board shows: where the rows live, and open vs closed. */
+function communityPiesOf(
+  h: H,
+  rows: readonly { readonly key: string; readonly platform: string; readonly repo: string; readonly state: string }[],
+  titleRepo: string,
+  titleState: string,
+  tr: Tr,
+): unknown {
+  const repo = slicesOf(rows, (row) => `${row.platform === 'gitcode' ? 'GC' : 'GH'} ${row.repo}`)
+  const stateOrder = ['open', 'merged', 'closed']
+  const stateSlices = stateOrder
+    .map((state) => ({ label: state, value: rows.filter((row) => row.state === state).length }))
+    .filter((slice) => slice.value > 0)
+  const stateColor = (index: number): string => {
+    const state = stateSlices[index]?.label
+    if (state === 'open') return 'var(--dsw-alias-state-success-primary, #1e8e3e)'
+    if (state === 'merged') return 'var(--dsw-alias-state-business-primary, #247bbf)'
+    return 'var(--dsw-alias-font-secondary, #5b6472)'
+  }
+  return h('div', { className: 'pie-row', style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 } },
+    pieOf(h, titleRepo, repo, (index) => PIE_PALETTE[index % PIE_PALETTE.length] ?? '#5b6472', (label) => label === '__other__' ? tr('pie.other') : label, tr),
+    pieOf(h, titleState, stateSlices, stateColor, (label) => tr(stateKey(label)), tr))
+}
+
 /** Community · PR: only this board's own state filter, defaulting to 待修. */
 function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const pr = filterPr(snapshot.community.pr, view as Filters)
@@ -222,6 +315,8 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
     h('div', { style: STYLES.controls },
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
       filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions)),
+    txt(h, 'p', STYLES.hint, tr('pr.pieHint')),
+    communityPiesOf(h, snapshot.community.pr, tr('pr.pieRepo'), tr('pr.pieState'), tr),
     capMark(h, snapshot.community.pr.length, PAGE_CAPS.pr, tr),
     pr.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.pr'))
@@ -251,6 +346,8 @@ function communityIssueOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, a
     h('div', { style: STYLES.controls },
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
       filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions)),
+    txt(h, 'p', STYLES.hint, tr('issue.pieHint')),
+    communityPiesOf(h, snapshot.community.issue, tr('issue.pieRepo'), tr('issue.pieState'), tr),
     capMark(h, snapshot.community.issue.length, PAGE_CAPS.issue, tr),
     issue.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.issue'))
@@ -267,8 +364,7 @@ function watchOf(h: H, tr: Tr): unknown {
       h('button', { type: 'button', disabled: true }, tr('watch.title')),
       txt(h, 'span', STYLES.muted, tr('watch.toolAbsent'))))
 }
-
-/** Worker status -> edge/box colour (the four buckets plus gray). */
+/** Worker / session status -> the one colour the legend spells out. */
 export function collabColor(status: string | null): string {
   if (status === 'running') return 'var(--dsw-alias-state-success-primary, #1e8e3e)'
   if (status === 'completed') return 'var(--dsw-alias-state-business-primary, #247bbf)'
@@ -276,20 +372,109 @@ export function collabColor(status: string | null): string {
   return 'var(--dsw-alias-font-secondary, #5b6472)'
 }
 
-/** Layout constants of the collab SVG (one lane per machine, lead column + worker column). */
-const COLLAB = { laneWidth: 620, leadWidth: 260, leadHeight: 70, workerWidth: 200, workerHeight: 26, gapY: 6, padX: 12, padTop: 30, padBottom: 12 } as const
+/** Box style of one lead card (the border carries the state colour). */
+function collabCardStyle(status: string | null): Record<string, unknown> {
+  return {
+    borderLeft: `3px solid ${collabColor(status)}`,
+    border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)',
+    borderLeftWidth: 3,
+    borderLeftColor: collabColor(status),
+    borderRadius: 8,
+    padding: '6px 10px',
+    marginBottom: 8,
+  }
+}
+
+/** One worker chip: name + its state word + terminal time (that is the "why red"). */
+function collabWorkerChip(h: H, worker: CollabRow['workers'][number], tr: Tr): unknown {
+  const color = collabColor(worker.status)
+  const tail = worker.terminalAt === null || worker.terminalAt === undefined ? '' : ` · ${tr('collab.endedAt')} ${formatTime(worker.terminalAt)}`
+  return h('span', {
+    className: `collab-worker collab-worker-${worker.status ?? 'other'}`,
+    'data-task': worker.taskId ?? '',
+    title: `${worker.taskId ?? ''} ${worker.model ?? ''}`.trim(),
+    style: { border: `1px solid ${color}`, color, borderRadius: 6, padding: '1px 6px', fontSize: 11, whiteSpace: 'nowrap' },
+  }, `${worker.name ?? worker.taskId ?? '?'} · ${tr(stateKey(worker.status ?? 'unknown'))}${tail}`)
+}
+
+/** Who opened the session: the probe's `inputSource`, spelled out in words. */
+function collabOriginLabel(origin: string | null, tr: Tr): string {
+  if (origin === 'interactive') return tr('collab.originInteractive')
+  if (origin === 'task') return tr('collab.originTask')
+  if (origin === null || origin === '') return tr('collab.unknown')
+  return `${tr('collab.originOther')}（${origin}）`
+}
+
+/** One lead card: title, state/model, where+when, session id, then its workers. */
+function collabLeadCard(h: H, lead: CollabRow, tr: Tr): unknown {
+  const children = lead.workers.length
+  const running = lead.workers.filter((worker) => worker.status === 'running').length
+  const completed = lead.workers.filter((worker) => worker.status === 'completed').length
+  const failed = lead.workers.filter((worker) => worker.status === 'error' || worker.status === 'failed').length
+  const tally = `${String(children)} ${tr('collab.workersUnit')}（${tr('state.running')} ${String(running)} / ${tr('state.completed')} ${String(completed)} / ${tr('state.error')} ${String(failed)}）`
+  return h('div', {
+    className: `collab-lead collab-lead-${lead.leadState}`,
+    'data-lead': lead.leadId,
+    'data-children': String(children),
+    style: collabCardStyle(lead.leadState),
+  },
+  h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' } },
+    h('strong', { className: 'collab-lead-title', style: { fontSize: 13 } }, lead.leadTitle ?? lead.leadId),
+    h('span', { style: { ...STYLES.badge, color: collabColor(lead.leadState) } }, tr(stateKey(lead.leadState))),
+    lead.leadModel === null ? null : h('span', { style: STYLES.badge }, lead.leadModel),
+  ),
+  txt(h, 'div', STYLES.muted, `${tr('collab.dir')} ${lead.leadCwd ?? '—'} · ${tr('collab.started')} ${formatTime(lead.leadStartedAt)} · ${tr('collab.recent')} ${formatTime(lead.leadLastActivityAt)} · ${tr('collab.session')} ${lead.leadId}`),
+  txt(h, 'div', { className: 'collab-lead-origin', style: { ...STYLES.muted, marginTop: 2 } }, `${tr('collab.origin')} ${collabOriginLabel(lead.leadOrigin, tr)} · ${tr('collab.prompt')} ${lead.leadFirstPrompt ?? '—'}`),
+  children === 0
+    ? txt(h, 'div', STYLES.muted, `${tr('collab.childless')}（${tr('collab.noEdge')}）`)
+    : h('div', { className: 'collab-branch', style: { marginTop: 4 } },
+      txt(h, 'div', STYLES.muted, `${tally} · ${tr('collab.tree')}`),
+      // Top-down tree, one child per row: the trunk is this left rail and each
+      // child hangs off it with an elbow, so lines never cross no matter how
+      // many child tasks a session owns.
+      h('div', {
+        className: 'collab-children',
+        style: {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 3,
+          marginLeft: 6,
+          paddingLeft: 12,
+          borderLeft: `2px solid ${collabColor(lead.leadState)}`,
+        },
+      },
+      ...lead.workers.map((worker, index) => h('div', {
+        className: 'collab-worker-row',
+        style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+      },
+      h('span', { className: 'collab-elbow', style: { color: collabColor(worker.status), fontSize: 12, lineHeight: 1 } }, index === children - 1 ? '└' : '├'),
+      collabWorkerChip(h, worker, tr)))),
+    ),
+  )
+}
+
+/** The colour legend: four dots, each with the sentence that explains it. */
+function collabLegendOf(h: H, tr: Tr): unknown {
+  const item = (status: string | null, key: string): unknown => h('div', { style: { display: 'flex', gap: 6, alignItems: 'flex-start' } },
+    h('span', { style: { width: 10, height: 10, marginTop: 4, borderRadius: 2, border: `2px solid ${collabColor(status)}`, display: 'inline-block', flexShrink: 0 } }),
+    txt(h, 'span', STYLES.muted, tr(key)))
+  return h('div', { className: 'collab-legend', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 6, marginBottom: 10 } },
+    item('running', 'collab.color.running'),
+    item('completed', 'collab.color.completed'),
+    item('error', 'collab.color.error'),
+    item(null, 'collab.color.idle'))
+}
 
 /**
- * The collab graph: one SVG lane per machine; lead nodes left, worker nodes
- * right, a bezier edge per lead->worker pair, edge/box coloured by status.
- * Pure SVG (no chart dependency); every node/edge carries a class a test can
- * assert on (`collab-lane`, `collab-lead`, `collab-worker`, `collab-edge`).
+ * The collaboration board: **one mechanical row per machine**, stacked top to
+ * bottom (three machines no longer squeeze into one line; ten would still read).
+ * Inside a machine row every lead is a card with its workers as chips, so the
+ * colour, the child tasks and the failure终点 are all spelled out in text.
  */
 export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
   const lanes = new Map<string, CollabRow[]>()
   // Leads that actually have workers first (most children first), then the
-  // freshest activity: the unconnected majority sinks to the bottom instead of
-  // burying the few edges the graph exists for.
+  // freshest activity: a machine row reads as "what is running" at the top.
   const ordered = [...rows].sort((left, right) =>
     right.workers.length - left.workers.length
     || String(right.leadLastActivityAt ?? '').localeCompare(String(left.leadLastActivityAt ?? '')))
@@ -299,57 +484,46 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown
     lanes.set(row.machine, lane)
   }
   if (lanes.size === 0) return txt(h, 'p', STYLES.muted, tr('empty.collab'))
-  const laneNodes: unknown[] = []
-  let offsetX = 0
-  let maxBottom = 0
-  for (const [machine, leads] of lanes) {
-    let y = COLLAB.padTop
-    const nodes: unknown[] = []
-    const edges: unknown[] = []
-    const leadX = COLLAB.padX
-    const workerX = COLLAB.padX + COLLAB.leadWidth + 60
-    for (const lead of leads) {
-      const color = collabColor(lead.leadState)
-      const leadTop = y
-      const children = lead.workers.length
-      // Line 2 = what the box is (session state · the model the session itself
-      // recorded · how many child tasks), line 3 = where it runs and when it last
-      // moved, so an old October session can never read as "now".
-      const detail = `${tr(stateKey(lead.leadState))}${lead.leadModel === null ? '' : ` · ${lead.leadModel}`}`
-      const work = `${children === 0 ? tr('collab.childless') : `${String(children)} ${tr('collab.children')}`} · ${tr('collab.recent')} ${formatTime(lead.leadLastActivityAt)}`
-      const where = `${tr('collab.dir')} ${cwdTail(lead.leadCwd) || '—'}`
-      nodes.push(h('g', { className: 'collab-lead', 'data-lead': lead.leadId, 'data-children': String(children) },
-        h('rect', { x: leadX, y: leadTop, width: COLLAB.leadWidth, height: COLLAB.leadHeight, rx: 8, fill: 'none', stroke: color, strokeWidth: 1.5 }),
-        h('text', { x: leadX + 8, y: leadTop + 16, fontSize: 11, fill: 'currentColor' }, (lead.leadTitle ?? lead.leadId).slice(0, 32)),
-        h('text', { x: leadX + 8, y: leadTop + 32, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, detail.slice(0, 46)),
-        h('text', { x: leadX + 8, y: leadTop + 46, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, work.slice(0, 46)),
-        h('text', { x: leadX + 8, y: leadTop + 60, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, where.slice(0, 46)),
-      ))
-      let workerTop = leadTop + COLLAB.leadHeight + COLLAB.gapY
-      for (const worker of lead.workers) {
-        const workerColor = collabColor(worker.status)
-        const cx1 = leadX + COLLAB.leadWidth
-        const cx2 = workerX
-        const cy = workerTop + COLLAB.workerHeight / 2
-        edges.push(h('path', { className: `collab-edge collab-edge-${worker.status ?? 'other'}`, d: `M ${cx1} ${leadTop + COLLAB.leadHeight / 2} C ${cx1 + 30} ${leadTop + COLLAB.leadHeight / 2}, ${cx2 - 30} ${cy}, ${cx2} ${cy}`, fill: 'none', stroke: workerColor, strokeWidth: 1.5 }))
-        nodes.push(h('g', { className: `collab-worker collab-worker-${worker.status ?? 'other'}`, 'data-task': worker.taskId ?? '' },
-          h('rect', { x: workerX, y: workerTop, width: COLLAB.workerWidth, height: COLLAB.workerHeight, rx: 6, fill: 'none', stroke: workerColor, strokeWidth: 1 }),
-          h('text', { x: workerX + 6, y: workerTop + 17, fontSize: 10, fill: 'currentColor' }, (worker.name ?? worker.taskId ?? '?').slice(0, 28)),
-        ))
-        workerTop += COLLAB.workerHeight + COLLAB.gapY
-      }
-      y = Math.max(workerTop, leadTop + COLLAB.leadHeight) + 14
-    }
-    const laneHeight = y - 14 + COLLAB.padBottom
-    maxBottom = Math.max(maxBottom, laneHeight)
-    laneNodes.push(h('g', { className: 'collab-lane', 'data-machine': machine, transform: `translate(${offsetX}, 0)` },
-      h('text', { x: COLLAB.padX, y: 16, fontSize: 12, fontWeight: 600, fill: 'currentColor' }, machine),
-      ...edges,
-      ...nodes,
-    ))
-    offsetX += COLLAB.laneWidth
-  }
-  return h('svg', { className: 'collab-graph', width: offsetX, height: maxBottom, viewBox: `0 0 ${String(offsetX)} ${String(maxBottom)}`, role: 'img', 'aria-label': tr('collab.title'), style: { maxWidth: '100%', height: 'auto' } }, ...laneNodes)
+  return h('div', { className: 'collab-board', style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+    ...([...lanes] as Array<[string, CollabRow[]]>).map(([machine, leads]) => h('section', {
+      className: 'collab-lane',
+      'data-machine': machine,
+      style: { border: '1px solid var(--dsw-alias-border-l3, #d8dbe0)', borderRadius: 10, padding: '8px 10px' },
+    },
+    h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', marginBottom: 8, flexWrap: 'wrap' } },
+      h('strong', { className: 'collab-machine', style: { fontSize: 14 } }, `${tr('collab.machine')} ${machine}`),
+      txt(h, 'span', STYLES.muted, `${String(leads.length)} ${tr('collab.leadsUnit')} · ${String(leads.reduce((sum, lead) => sum + lead.workers.length, 0))} ${tr('collab.workersUnit')}`)),
+    ...leads.map((lead) => collabLeadCard(h, lead, tr))))
+  )
+}
+
+
+/**
+ * The same sessions as a table: one row per session, every field the card shows
+ * plus the worker tally, so "this box is which session, started when, from which
+ * directory" has a copyable answer (the graph is for shape, the table for facts).
+ */
+function collabDetailOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
+  const tableRows = rows.map((lead) => [
+    lead.machine,
+    lead.leadTitle ?? '—',
+    lead.leadId,
+    tr(stateKey(lead.leadState)),
+    lead.leadModel ?? '—',
+    lead.leadCwd ?? '—',
+    collabOriginLabel(lead.leadOrigin, tr),
+    lead.leadFirstPrompt === null ? '—' : `${lead.leadFirstPrompt.slice(0, 56)}${lead.leadFirstPrompt.length > 56 ? '…' : ''}`,
+    formatTime(lead.leadStartedAt),
+    formatTime(lead.leadLastActivityAt),
+  ])
+  return h('div', { style: STYLES.section },
+    h('h3', { style: STYLES.sectionTitle }, tr('collab.detailTitle')),
+    txt(h, 'p', STYLES.hint, tr('collab.detailHint')),
+    tableOf(h, [
+      tr('collab.machine'), tr('collab.title2'), tr('collab.session'), tr('collab.state2'), tr('collab.model2'),
+      tr('collab.dir2'), tr('collab.origin'), tr('collab.prompt2'), tr('collab.started'), tr('collab.recent'),
+    ], tableRows, tr, [70, 108, 150, 58, 118, 128, 88, 178, 88, 78]),
+  )
 }
 
 /**
@@ -369,6 +543,7 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
     snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr, [210, 80, 100, 140, 90]),
     h('h3', { style: STYLES.sectionTitle }, tr('collab.title')),
     txt(h, 'p', STYLES.hint, tr('collab.legend')),
+    collabLegendOf(h, tr),
     h('div', { style: STYLES.controls },
       ...(['active', 'all'] as const).map((scope) => h('button', {
         type: 'button',
@@ -381,6 +556,13 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
       ? txt(h, 'p', STYLES.muted, tr('empty.collabActive'))
       : collabGraphOf(h, collabScope.rows, tr),
     capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
+    // The detail table keeps the idle sessions too (进行中 first): "which
+    // session is this, who started it" must stay answerable for the sessions
+    // the board itself hides — that is exactly the /tmp question.
+    collabDetailOf(h, [...collabScoped(snapshot.collab ?? [], 'all').rows]
+      .sort((left, right) => Number(collabIsActive(right)) - Number(collabIsActive(left))
+        || String(right.leadLastActivityAt ?? '').localeCompare(String(left.leadLastActivityAt ?? '')))
+      .slice(0, 60), tr),
     h('h3', { style: STYLES.sectionTitle }, tr('ledger.record')),
     capMark(h, snapshot.ledger.length, PAGE_CAPS.ledger, tr),
     snapshot.ledger.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.ledger')) : ledgerList(h, snapshot, tr, actions, STYLES),

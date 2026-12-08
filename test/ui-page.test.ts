@@ -219,6 +219,10 @@ describe('buildPage layout branches', () => {
     expect(findByText(tree, 'nas', 'td')).toBeDefined()
     expect(findByText(tree, en['health.legend'], 'p')).toBeDefined()
     expect(findByText(tree, en['empty.collabActive'], 'p')).toBeDefined()
+    // Every colour is explained in words, not left to the reader.
+    for (const key of ['collab.color.running', 'collab.color.completed', 'collab.color.error', 'collab.color.idle']) {
+      expect(findByText(tree, en[key], 'span')).toBeDefined()
+    }
     expect(findByText(tree, en['filters.level'], 'p')).toBeDefined()
     findByText(tree, '● rec-1').props.onClick?.()
     expect(actions.calls).toContain('open:rec-1')

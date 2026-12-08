@@ -176,6 +176,12 @@ export interface CollabRow {
   readonly leadState: string
   /** Lead working directory (what the box in the graph actually is). */
   readonly leadCwd: string | null
+  /** ISO 8601 of the session's first record, or null. */
+  readonly leadStartedAt: string | null
+  /** How the session was opened (`interactive` = a human typed it), or null. */
+  readonly leadOrigin: string | null
+  /** Clipped first human prompt of the session (who started it and why), or null. */
+  readonly leadFirstPrompt: string | null
   readonly leadLastActivityAt: string | null
   readonly waitingChildren: number | null
   readonly waitingBackground: number | null
@@ -314,6 +320,9 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     leadModel: row.leadModel === null ? null : maskSecrets(row.leadModel),
     leadState: row.leadState,
     leadCwd: row.leadCwd === null || row.leadCwd === undefined ? null : maskSecrets(row.leadCwd),
+    leadStartedAt: row.leadStartedAt ?? null,
+    leadOrigin: row.leadOrigin ?? null,
+    leadFirstPrompt: row.leadFirstPrompt === null || row.leadFirstPrompt === undefined ? null : maskSecrets(row.leadFirstPrompt),
     leadLastActivityAt: row.leadLastActivityAt,
     waitingChildren: row.waitingChildren,
     waitingBackground: row.waitingBackground,

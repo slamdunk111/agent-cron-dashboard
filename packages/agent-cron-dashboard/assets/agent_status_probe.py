@@ -50,7 +50,7 @@ COLLAB_LEAD_CAP = 400
 COLLAB_WORKERS_PER_LEAD = 64
 COLLAB_WORKER_CAP = 400
 COLLAB_ORPHAN_WINDOW_MS = 7 * 24 * 3600 * 1000
-COLLAB_HEAD_BYTES = 8 * 1024
+COLLAB_HEAD_BYTES = 64 * 1024  # one long first prompt must still fit (8KB cut it mid-line)
 COLLAB_TAIL_BYTES = 64 * 1024
 
 # Engine -> exe basename match table (详设 S6.4; G2 three-machine readings pinned).
@@ -194,7 +194,11 @@ def read_head_and_tail(path, head_bytes=COLLAB_HEAD_BYTES, tail_bytes=COLLAB_TAI
             handle.readline()  # drop the partial line the seek landed in
             tail = handle.read()
         else:
-            tail = head  # small file: the head IS the whole file
+            # Small file: the whole file is both windows. Reusing the truncated
+            # head here would hide the closing lifecycle record (a finished
+            # session would keep reporting "running").
+            head = handle.seek(0) or handle.read()  # noqa: E701 - whole file, both windows
+            tail = head
     return head.decode("utf-8", errors="replace"), tail.decode("utf-8", errors="replace")
 
 
@@ -224,19 +228,52 @@ def lifecycle_of(records):
     return found
 
 
+def first_user_prompt(records):
+    """(origin, firstPrompt) of a lead session: inputSource of the first human
+    message plus a clipped copy of it, so the board can say who opened the
+    session (interactive human / task / hook) instead of just showing a title."""
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else None
+        if body is None or body.get("role") != "user":
+            continue
+        origin = record.get("inputSource") if isinstance(record.get("inputSource"), str) else None
+        text = ""
+        content = body.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+            text = " ".join(parts)
+        text = " ".join(text.split())
+        return origin, clip(text, 160) if text != "" else None
+    return None, None
+
+
 def collab_lead_detail(path):
-    """(header, lifecycle, model, lastActivityAt) from one session jsonl, head+tail only."""
-    header = {}
-    lifecycle = None
-    model = None
-    last_activity = None
+    """Detail of one session jsonl from its head+tail windows.
+
+    Returns a dict: header, lifecycle, model, lastActivityAt, origin, firstPrompt.
+    """
+    detail = {
+        "header": {},
+        "lifecycle": None,
+        "model": None,
+        "lastActivityAt": None,
+        "origin": None,
+        "firstPrompt": None,
+    }
     try:
         head, tail = read_head_and_tail(path)
     except OSError:
-        return header, None, None, None
+        return detail
     head_record = first_json_object(head)
     if isinstance(head_record, dict):
-        header = head_record
+        detail["header"] = head_record
     tail_records = []
     for line in tail.splitlines():
         line = line.strip()
@@ -258,6 +295,8 @@ def collab_lead_detail(path):
     # Lifecycle events span the whole file (886 across 9MB observed), so the
     # tail window usually wins; the head window backstops a quiet session.
     lifecycle = lifecycle_of(tail_records) or lifecycle_of(head_records)
+    model = None
+    last_activity = None
     for record in tail_records:
         if not isinstance(record, dict):
             continue
@@ -271,7 +310,13 @@ def collab_lead_detail(path):
                 last_activity = iso
         elif isinstance(stamp, str):
             last_activity = iso_of_text(stamp) or last_activity
-    return header, lifecycle, clip(model, 80), last_activity
+    origin, first_prompt = first_user_prompt(head_records)
+    detail["lifecycle"] = lifecycle
+    detail["model"] = clip(model, 80)
+    detail["lastActivityAt"] = last_activity
+    detail["origin"] = origin
+    detail["firstPrompt"] = first_prompt
+    return detail
 
 
 def collab_section(home, at_ms):
@@ -336,7 +381,18 @@ def collab_section(home, at_ms):
     midnight = local_midnight_ms(at_ms)
     for session_id in lead_ids:
         path = session_paths.get(session_id)
-        header, lifecycle, model, last_activity = (collab_lead_detail(path) if path else ({}, None, None, None))
+        detail = collab_lead_detail(path) if path else {
+            "header": {},
+            "lifecycle": None,
+            "model": None,
+            "lastActivityAt": None,
+            "origin": None,
+            "firstPrompt": None,
+        }
+        header = detail["header"]
+        lifecycle = detail["lifecycle"]
+        model = detail["model"]
+        last_activity = detail["lastActivityAt"]
         state = None
         waiting_on = {"children": 0, "background": 0, "human": 0}
         if isinstance(lifecycle, dict):
@@ -371,6 +427,8 @@ def collab_section(home, at_ms):
                 "cwd": clip(header.get("cwd"), 160) if isinstance(header, dict) else None,
                 "startedAt": iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None,
                 "lastActivityAt": last_activity or (iso_of_ms(mtime_ms) if mtime_ms is not None else None),
+                "origin": detail["origin"],
+                "firstPrompt": detail["firstPrompt"],
                 "waitingOn": waiting_on,
                 "workers": [],
             }
@@ -419,6 +477,8 @@ def collab_section(home, at_ms):
                 "cwd": None,
                 "startedAt": None,
                 "lastActivityAt": None,
+                "origin": None,
+                "firstPrompt": None,
                 "waitingOn": {"children": 0, "background": 0, "human": 0},
                 "workers": orphan_workers,
             }
@@ -780,11 +840,13 @@ def selftest(argv):
         before = (os.path.getmtime(auth), os.path.getsize(auth), os.path.getsize(rollout))
 
         os.makedirs(os.path.join(home, OMO_SESSIONS, "slug"), exist_ok=True)
-        omo = os.path.join(home, OMO_SESSIONS, "slug", "2026-12-02T10-00-00Z_selftest.jsonl")
+        omo = os.path.join(home, OMO_SESSIONS, "slug", "2026-12-02T10-00-00Z_omo-selftest.jsonl")
         with open(omo, "w", encoding="utf-8") as handle:
             handle.write(json.dumps({"type": "session", "version": 3, "id": "omo-selftest", "timestamp": "2026-12-02T10:00:00.000Z", "cwd": "/tmp"}) + "\n")
-            handle.write(json.dumps({"type": "message", "message": {"role": "user", "content": "secret prompt " + prompt_text, "timestamp": at - 5000}}) + "\n")
+            handle.write(json.dumps({"type": "message", "inputSource": "interactive", "message": {"role": "user", "content": [{"type": "text", "text": "secret prompt " + prompt_text}], "timestamp": at - 5000}}) + "\n")
             handle.write(json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "error", "model": "selftest", "timestamp": at - 4000}}) + "\n")
+            handle.write(json.dumps({"type": "custom", "customType": "session-lifecycle", "data": {"state": "running"}}) + "\n")
+            handle.write(json.dumps({"type": "custom", "customType": "session-lifecycle", "data": {"state": "done"}}) + "\n")
 
         os.makedirs(os.path.join(home, OMO_PROJECTS, "proj-a", "senpi-task", "tasks"), exist_ok=True)
         task = os.path.join(home, OMO_PROJECTS, "proj-a", "senpi-task", "tasks", "st_selftest.json")
@@ -808,6 +870,11 @@ def selftest(argv):
         collab_leads = report["collab"]["leads"]
         collab_lead = next((row for row in collab_leads if row["sessionId"] == "omo-selftest"), None)
         checks.append(("collab-worker-edge", collab_lead is not None and [w["taskId"] for w in collab_lead["workers"]] == ["st_selftest"]))
+        checks.append(("collab-lead-started", collab_lead is not None and collab_lead["startedAt"] == "2026-12-02T10:00:00.000Z"))
+        # A small session file must be read whole: the closing lifecycle record
+        # ("done") sits in the last line and a truncated head window loses it.
+        checks.append(("collab-lead-final-state", collab_lead is not None and collab_lead["state"] == "done"))
+        checks.append(("collab-lead-origin", collab_lead is not None and collab_lead["origin"] == "interactive" and (collab_lead["firstPrompt"] or "").startswith("secret prompt")))
         checks.append(("collab-caps-shape", isinstance(report["collab"]["truncated"], bool) and len(collab_leads) <= COLLAB_LEAD_CAP))
         absent = collab_section(os.path.join(home, "no", "such", "home"), at)
         checks.append(("collab-absent-named", absent == {"present": False, "truncated": False, "leads": []}))

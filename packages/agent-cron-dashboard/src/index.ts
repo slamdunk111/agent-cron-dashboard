@@ -41,7 +41,7 @@ import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } fr
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
 import { fetchGithubRunner, GithubProvider, spawnGhApi } from './community/github.ts'
 import { fetchGitcodeRunner, GitcodeProvider } from './community/gitcode.ts'
-import { makePrWatchService, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
+import { makePrWatchService, watchKey, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
 import { startIssueWatch, type IssueWatchHandle } from './community/community-row.ts'
 import { resolveIdentities, tokenOf } from './community/identity.ts'
 import { seedPullRequests } from './community/seeding.ts'
@@ -161,6 +161,12 @@ const agentCollabRecord = z.object({
   leadModel: z.string().nullable(),
   leadState: z.string().min(1),
   leadCwd: z.string().nullable(),
+  // Nullish, not nullable: rows written before these fields existed must still
+  // load, or the whole collab domain refuses to open (named, then the board
+  // silently loses the graph).
+  leadStartedAt: iso.nullish(),
+  leadOrigin: z.string().nullish(),
+  leadFirstPrompt: z.string().nullish(),
   leadLastActivityAt: iso.nullable(),
   waitingChildren: z.number().int().nullable(),
   waitingBackground: z.number().int().nullable(),
@@ -873,7 +879,33 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
       const outcome = await seedPullRequests({ repos: config.watch.repos, identities, identitiesConfig: config.identities, env: process.env, now: () => new Date(), githubHeaders, log })
       const refs: WatchRef[] = outcome.seeded.map((pr) => ({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number }))
       const applied = watch?.applyWatchSet(refs)
-      log(`p2 round: seeded ${String(refs.length)} pr(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)
+      // Closed/merged requests: stored as rows so the state pie has its
+      // denominator, but never handed to the watch set (no polling spend).
+      const nowIso = new Date().toISOString()
+      let stored = 0
+      for (const pr of outcome.closed) {
+        const key = watchKey({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number })
+        if (tables.pr.get(key) !== undefined) continue
+        await tables.pr.put(key, {
+          platform: pr.platform,
+          owner: pr.owner,
+          repo: pr.repo,
+          number: pr.number,
+          title: pr.title ?? '',
+          state: pr.state,
+          draft: false,
+          mergeability: 'unknown',
+          reviewDecision: 'none',
+          checksRollup: 'none',
+          headSha: '',
+          updatedAt: pr.updatedAt === '' ? nowIso : pr.updatedAt,
+          firstSeenAt: nowIso,
+          lastSeenAt: nowIso,
+          events: [],
+        })
+        stored += 1
+      }
+      log(`p2 round: seeded ${String(refs.length)} pr(s), stored ${String(stored)} closed row(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)
     }
     await reseed()
     if (stopped) return

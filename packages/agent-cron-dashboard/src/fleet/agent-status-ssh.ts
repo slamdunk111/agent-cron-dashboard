@@ -81,6 +81,8 @@ export interface ProbeCollabLead {
   readonly cwd?: string | null
   readonly startedAt?: string | null
   readonly lastActivityAt?: string | null
+  readonly origin?: string | null
+  readonly firstPrompt?: string | null
   readonly waitingOn?: { readonly children?: number; readonly background?: number; readonly human?: number }
   readonly workers?: readonly ProbeCollabWorker[]
 }
@@ -493,6 +495,9 @@ export class AgentStatusSshAdapter implements FleetSource {
         leadModel: lead.model === null || lead.model === undefined ? null : this.mask(lead.model),
         leadState: typeof lead.state === 'string' && lead.state !== '' ? lead.state : 'unknown',
         leadCwd: lead.cwd === null || lead.cwd === undefined ? null : this.mask(lead.cwd),
+        leadStartedAt: lead.startedAt ?? null,
+        leadOrigin: lead.origin ?? null,
+        leadFirstPrompt: lead.firstPrompt === null || lead.firstPrompt === undefined ? null : this.mask(lead.firstPrompt),
         leadLastActivityAt: lead.lastActivityAt ?? null,
         waitingChildren: lead.waitingOn?.children ?? null,
         waitingBackground: lead.waitingOn?.background ?? null,

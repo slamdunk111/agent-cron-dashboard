@@ -251,6 +251,12 @@ export interface AgentCollabRecord {
   readonly leadState: string
   /** Lead cwd, or null. */
   readonly leadCwd: string | null
+  /** ISO 8601 of the session's first record (when it was started), or null. */
+  readonly leadStartedAt?: string | null
+  /** How the session was opened (`interactive`, `task`, `hook`, …), or null. */
+  readonly leadOrigin?: string | null
+  /** Clipped copy of the session's first human prompt (who started it, why), or null. */
+  readonly leadFirstPrompt?: string | null
   /** ISO 8601 of the lead's last observed activity, or null. */
   readonly leadLastActivityAt: string | null
   /** Waiting-on counts from the latest lifecycle, or null when unknown. */
