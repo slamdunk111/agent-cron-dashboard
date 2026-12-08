@@ -9,6 +9,8 @@
   "missingDomains": "Missing domains",
   "tab.community": "Community",
   "tab.fleet": "Fleet",
+  "collab.title": "Collab graph (leads → workers)",
+  "empty.collab": "No active collaboration sessions",
   "filters.platform": "Platform",
   "filters.all": "All",
   "filters.state": "State",

@@ -10,7 +10,7 @@
 import { CHANGE_LEVELS, type ChangeEvent } from '../../../../contracts/events.ts'
 import type { ErrorEntry, FleetJob, FleetRun, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { FleetSource } from '../../../../contracts/fleet-source.ts'
-import type { AgentSessionRecord, CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
+import type { AgentCollabRecord, AgentSessionRecord, CursorRecord, FleetJobRecord, SourceHealth } from '../../../../contracts/records.ts'
 import { eventKeyOf as encodeEventKey } from './event-key.ts'
 import { gradeHealth, gradeRun, type FleetGraded } from './grade-fleet.ts'
 
@@ -28,6 +28,16 @@ export interface FleetWatchTables {
   readonly agentSessions?: {
     get(key: string): AgentSessionRecord | undefined
     put(key: string, value: AgentSessionRecord): Promise<void>
+    keys(): readonly string[]
+    delete(key: string): Promise<boolean>
+  }
+  /**
+   * Collab graph (`workbench_agent_collab`). Absent means the profile has no
+   * agent-status source; every other table behaves byte-for-byte as before.
+   */
+  readonly agentCollab?: {
+    get(key: string): AgentCollabRecord | undefined
+    put(key: string, value: AgentCollabRecord): Promise<void>
     keys(): readonly string[]
     delete(key: string): Promise<boolean>
   }
@@ -191,6 +201,7 @@ export class FleetWatchService {
     await this.persistJobs(source.id, jobs)
     await this.persistRuns(source.id, runPull.runs, jobs)
     await this.persistSessions(source)
+    await this.persistCollab(source)
     await this.persistCursor(source.id, 'runs', runPull.cursor)
     await this.persistCursor(source.id, 'errors', errorPull.cursor)
     const healthBefore = this.lastHealth.get(source.id) ?? this.tables.health.get(source.id)?.state ?? null
@@ -297,6 +308,43 @@ export class FleetWatchService {
       if (record === undefined) continue
       const updated = Date.parse(record.lastActivityAt)
       if (Number.isFinite(updated) && nowMs - updated > 48 * 60 * 60 * 1000) await table.delete(key)
+    }
+  }
+
+  /**
+   * Persist the optional collab rows of a source that implements `fetchCollab()`,
+   * then drop stale rows the round did not see (48h, same window as sessions).
+   * The type guard mirrors `persistSessions`: `fetchCollab` is additive, not
+   * part of the frozen `FleetSource` surface.
+   */
+  private async persistCollab(source: FleetSource): Promise<void> {
+    const table = this.tables.agentCollab
+    if (table === undefined) {
+      this.log(`fleet ${source.id}: collab table absent (named; workbench_agent_collab not open when the watch started)`)
+      return
+    }
+    const fetchCollab = (source as FleetSource & { fetchCollab?: (signal?: AbortSignal) => Promise<AgentCollabRecord[]> }).fetchCollab
+    if (typeof fetchCollab !== 'function') return
+    let records: AgentCollabRecord[]
+    try {
+      records = await fetchCollab.call(source)
+    } catch (error: unknown) {
+      this.log(`fleet ${source.id}: collab pull failed (${error instanceof Error ? error.message : String(error)})`)
+      return
+    }
+    const seen = new Set<string>()
+    for (const record of records) {
+      const key = `${record.sourceId}:${record.leadId}`
+      seen.add(key)
+      await table.put(key, record)
+    }
+    const nowMs = this.now().getTime()
+    for (const key of table.keys()) {
+      if (!key.startsWith(`${source.id}:`) || seen.has(key)) continue
+      const record = table.get(key)
+      if (record === undefined) continue
+      const updated = Date.parse(record.leadLastActivityAt ?? '')
+      if (!Number.isFinite(updated) || nowMs - updated > 48 * 60 * 60 * 1000) await table.delete(key)
     }
   }
 

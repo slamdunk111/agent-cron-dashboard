@@ -22,7 +22,7 @@
  */
 import { maskSecrets } from './secret-mask.ts'
 import { redact } from '../community/identity.ts'
-import type { AgentSessionRecord } from '../../../../contracts/records.ts'
+import type { AgentCollabRecord, AgentCollabWorkerRecord, AgentSessionRecord } from '../../../../contracts/records.ts'
 import type { ErrorEntry, ErrorSeverity, FleetJob, FleetRun, FleetRunStatus, FleetSource, FleetSourceConfig, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { SourceHealth } from '../../../../contracts/records.ts'
 import type { RunRemote } from './ssh-exec.ts'
@@ -59,12 +59,46 @@ export interface ProbeEngine {
   readonly runningSince?: number
 }
 
+/** One worker entry inside the probe's collab section. */
+export interface ProbeCollabWorker {
+  readonly taskId?: string | null
+  readonly name?: string | null
+  readonly category?: string | null
+  readonly model?: string | null
+  readonly status?: string | null
+  readonly depth?: number | null
+  readonly startedAt?: string | null
+  readonly terminalAt?: string | null
+  readonly lastActivityAt?: string | null
+}
+
+/** One lead entry inside the probe's collab section. */
+export interface ProbeCollabLead {
+  readonly sessionId: string
+  readonly title?: string | null
+  readonly model?: string | null
+  readonly state?: string
+  readonly cwd?: string | null
+  readonly startedAt?: string | null
+  readonly lastActivityAt?: string | null
+  readonly waitingOn?: { readonly children?: number; readonly background?: number; readonly human?: number }
+  readonly workers?: readonly ProbeCollabWorker[]
+}
+
+/** The optional `collab` section of the probe report. */
+export interface ProbeCollab {
+  readonly present?: boolean
+  readonly truncated?: boolean
+  readonly leads?: readonly ProbeCollabLead[]
+}
+
 /** The single JSON object the probe prints. */
 export interface ProbeReport {
   readonly schema?: number
   readonly machine?: string
   readonly generatedAt?: string
   readonly engines?: Record<string, ProbeEngine | undefined>
+  readonly collab?: ProbeCollab
   readonly processScan?: readonly { readonly pid: number; readonly exe: string }[]
   readonly truncated?: boolean
 }
@@ -419,6 +453,53 @@ export class AgentStatusSshAdapter implements FleetSource {
           waitingOn: session.waitingOn ?? null,
         })
       }
+    }
+    return records
+  }
+
+  /**
+   * Collab graph rows the watch persists into `workbench_agent_collab` (one row
+   * per lead; a lead without workers still emits one row; a collab-less probe
+   * emits zero rows, never a thrown round).
+   */
+  async fetchCollab(signal?: AbortSignal): Promise<AgentCollabRecord[]> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) return []
+    const report = probe.report
+    const collab = report.collab
+    if (collab === undefined || collab.present !== true) return []
+    const machine = report.machine ?? this.machine
+    const truncated = collab.truncated === true
+    const records: AgentCollabRecord[] = []
+    for (const lead of collab.leads ?? []) {
+      if (typeof lead.sessionId !== 'string' || lead.sessionId === '') continue
+      const leadId = lead.sessionId.replace(/[^a-zA-Z0-9_.:-]/g, '_')
+      const workers: AgentCollabWorkerRecord[] = (lead.workers ?? []).map((worker) => ({
+        taskId: worker.taskId ?? null,
+        name: worker.name === null || worker.name === undefined ? null : this.mask(worker.name),
+        category: worker.category ?? null,
+        model: worker.model === null || worker.model === undefined ? null : this.mask(worker.model),
+        status: worker.status ?? null,
+        depth: typeof worker.depth === 'number' ? worker.depth : null,
+        startedAt: worker.startedAt ?? null,
+        terminalAt: worker.terminalAt ?? null,
+        lastActivityAt: worker.lastActivityAt ?? null,
+      }))
+      records.push({
+        sourceId: this.id,
+        machine,
+        leadId,
+        leadTitle: lead.title === null || lead.title === undefined ? null : this.mask(lead.title),
+        leadModel: lead.model === null || lead.model === undefined ? null : this.mask(lead.model),
+        leadState: typeof lead.state === 'string' && lead.state !== '' ? lead.state : 'unknown',
+        leadCwd: lead.cwd === null || lead.cwd === undefined ? null : this.mask(lead.cwd),
+        leadLastActivityAt: lead.lastActivityAt ?? null,
+        waitingChildren: lead.waitingOn?.children ?? null,
+        waitingBackground: lead.waitingOn?.background ?? null,
+        waitingHuman: lead.waitingOn?.human ?? null,
+        workers,
+        truncated,
+      })
     }
     return records
   }

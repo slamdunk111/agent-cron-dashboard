@@ -9,6 +9,8 @@
   "missingDomains": "未落域",
   "tab.community": "社区",
   "tab.fleet": "巡检",
+  "collab.title": "协同连线图（主控 → Worker）",
+  "empty.collab": "暂无活跃协同会话",
   "filters.platform": "平台",
   "filters.all": "全部",
   "filters.state": "状态",

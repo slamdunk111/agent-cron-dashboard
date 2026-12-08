@@ -18,7 +18,7 @@
  *   event body or the row is dropped.
  */
 import type { ChangeEvent } from '../../../../contracts/events.ts'
-import type { AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
+import type { AgentCollabRecord, AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
 import { maskSecrets } from '../fleet/secret-mask.ts'
 import { decodeEventKey } from '../fleet/event-key.ts'
 
@@ -29,7 +29,7 @@ export const EVENT_LIMIT = 200
 /** Upper bound of the serialized snapshot; a bigger body sets `truncated`. */
 export const SNAPSHOT_MAX_BYTES = 1_048_576
 /** Per-segment row caps (the whole body has no hard ceiling; each segment is bounded). */
-export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72 } as const
+export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 40, collabWorkers: 200 } as const
 
 /** One table as the storage domain hands it over. */
 interface Table<T> {
@@ -47,6 +47,8 @@ export interface DomainTables {
   readonly health: Table<SourceHealth>
   /** P9: optional agent-session table (absent when no agent-status source is configured). */
   readonly agentSessions?: Table<AgentSessionRecord>
+  /** Collab graph table (absent when no agent-status source is configured). */
+  readonly agentCollab?: Table<AgentCollabRecord>
 }
 
 /** The domain name → table name spelling every P4/P5/P6 mount already uses. */
@@ -58,6 +60,7 @@ export const DOMAIN_NAMES = {
   events: { domain: 'workbench_events', table: 'events' },
   health: { domain: 'workbench_fleet_health', table: 'health' },
   agentSessions: { domain: 'workbench_fleet_agent_sessions', table: 'sessions' },
+  agentCollab: { domain: 'workbench_agent_collab', table: 'collab' },
 } as const
 
 /** One pull/merge request row (contract fields only). */
@@ -156,9 +159,37 @@ export interface UiSnapshot {
   readonly ledger: readonly LedgerRow[]
   /** P9: the agent-status segment; optional so every P7 snapshot literal stays valid. */
   readonly agents?: readonly AgentRow[]
+  /** Collab graph segment (lead -> worker edges); optional like `agents`. */
+  readonly collab?: readonly CollabRow[]
   readonly events: readonly EventRow[]
   readonly missing: readonly string[]
   readonly truncated: boolean
+}
+
+/** One collab-graph lead row with its worker list. */
+export interface CollabRow {
+  readonly sourceId: string
+  readonly machine: string
+  readonly leadId: string
+  readonly leadTitle: string | null
+  readonly leadModel: string | null
+  readonly leadState: string
+  readonly leadLastActivityAt: string | null
+  readonly waitingChildren: number | null
+  readonly waitingBackground: number | null
+  readonly waitingHuman: number | null
+  readonly truncated: boolean
+  readonly workers: readonly {
+    readonly taskId: string | null
+    readonly name: string | null
+    readonly category: string | null
+    readonly model: string | null
+    readonly status: string | null
+    readonly depth: number | null
+    readonly startedAt: string | null
+    readonly terminalAt: string | null
+    readonly lastActivityAt: string | null
+  }[]
 }
 
 /** Codes the `${}</>` of a snapshot body carries, so tests can prove the shape. */
@@ -218,6 +249,8 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
   if (healthRows === null) missing.push('workbench_fleet_health')
   const agentRows = rowsOf(tables.agentSessions)
   if (agentRows === null) missing.push('workbench_fleet_agent_sessions')
+  const collabRows = rowsOf(tables.agentCollab)
+  if (collabRows === null) missing.push('workbench_agent_collab')
 
   const pr: PrRow[] = (prRows ?? []).map((row) => ({
     key: keyOf(row),
@@ -271,6 +304,33 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     message: row.message === null ? null : maskSecrets(row.message),
   })).sort((left, right) => left.sourceId.localeCompare(right.sourceId))
 
+  const collab: CollabRow[] = (collabRows ?? []).map((row) => ({
+    sourceId: row.sourceId,
+    machine: row.machine,
+    leadId: row.leadId,
+    leadTitle: row.leadTitle === null ? null : maskSecrets(row.leadTitle),
+    leadModel: row.leadModel === null ? null : maskSecrets(row.leadModel),
+    leadState: row.leadState,
+    leadLastActivityAt: row.leadLastActivityAt,
+    waitingChildren: row.waitingChildren,
+    waitingBackground: row.waitingBackground,
+    waitingHuman: row.waitingHuman,
+    truncated: row.truncated,
+    workers: row.workers.map((worker) => ({
+      taskId: worker.taskId,
+      name: worker.name === null ? null : maskSecrets(worker.name),
+      category: worker.category,
+      model: worker.model === null ? null : maskSecrets(worker.model),
+      status: worker.status,
+      depth: worker.depth,
+      startedAt: worker.startedAt,
+      terminalAt: worker.terminalAt,
+      lastActivityAt: worker.lastActivityAt,
+    })),
+  })).sort((left, right) =>
+    `${left.sourceId}/${left.leadId}`.localeCompare(`${right.sourceId}/${right.leadId}`) ||
+    (right.leadLastActivityAt ?? '').localeCompare(left.leadLastActivityAt ?? ''))
+
   const agents: AgentRow[] = (agentRows ?? []).map((row) => ({
     sourceId: row.sourceId,
     machine: row.machine,
@@ -323,6 +383,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     fleet: { health: health.slice(0, SEGMENT_CAPS.health), jobs: jobs.slice(0, SEGMENT_CAPS.jobs) },
     ledger: ledger.slice(0, SEGMENT_CAPS.ledger),
     agents: agents.slice(0, SEGMENT_CAPS.agents),
+    collab: collab.slice(0, SEGMENT_CAPS.collabLeads),
     events: kept,
     missing,
     truncated:
@@ -332,7 +393,9 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
       ledger.length > SEGMENT_CAPS.ledger ||
       jobs.length > SEGMENT_CAPS.jobs ||
       health.length > SEGMENT_CAPS.health ||
-      agents.length > SEGMENT_CAPS.agents,
+      agents.length > SEGMENT_CAPS.agents ||
+      collab.length > SEGMENT_CAPS.collabLeads ||
+      collab.reduce((sum, row) => sum + row.workers.length, 0) > SEGMENT_CAPS.collabWorkers,
   }
   let eventCount = kept.length
   if (byteLength(sized) > SNAPSHOT_MAX_BYTES) {
@@ -431,8 +494,9 @@ export function emptySnapshot(now = new Date()): UiSnapshot {
     fleet: { health: [], jobs: [] },
     ledger: [],
     agents: [],
+    collab: [],
     events: [],
-    missing: ['workbench_snapshot_pr', 'workbench_snapshot_issue', 'workbench_fleet_jobs', 'workbench_fleet_errors', 'workbench_events', 'workbench_fleet_health', 'workbench_fleet_agent_sessions'],
+    missing: ['workbench_snapshot_pr', 'workbench_snapshot_issue', 'workbench_fleet_jobs', 'workbench_fleet_errors', 'workbench_events', 'workbench_fleet_health', 'workbench_fleet_agent_sessions', 'workbench_agent_collab'],
     truncated: false,
   }
 }

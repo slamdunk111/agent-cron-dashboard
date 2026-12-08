@@ -17,6 +17,7 @@ import {
   resolveCallText,
   segmentTruncated,
   timelineOf,
+  type CollabRow,
   type Filters,
   type UiSnapshot,
 } from '../src/ui/data.ts'
@@ -197,7 +198,76 @@ function watchOf(h: H, tr: Tr): unknown {
       txt(h, 'span', STYLES.muted, tr('watch.toolAbsent'))))
 }
 
-/** Fleet board: source health, jobs, and the error ledger (unresolved first). */
+/** Worker status -> edge/box colour (the four buckets plus gray). */
+export function collabColor(status: string | null): string {
+  if (status === 'running') return 'var(--dsw-alias-state-success-primary, #1e8e3e)'
+  if (status === 'completed') return 'var(--dsw-alias-state-business-primary, #247bbf)'
+  if (status === 'error' || status === 'failed') return 'var(--dsw-alias-state-error-primary, #c0392b)'
+  return 'var(--dsw-alias-font-secondary, #5b6472)'
+}
+
+/** Layout constants of the collab SVG (one lane per machine, lead column + worker column). */
+const COLLAB = { laneWidth: 460, leadWidth: 190, leadHeight: 44, workerWidth: 170, workerHeight: 26, gapY: 6, padX: 12, padTop: 30, padBottom: 12 } as const
+
+/**
+ * The collab graph: one SVG lane per machine; lead nodes left, worker nodes
+ * right, a bezier edge per lead->worker pair, edge/box coloured by status.
+ * Pure SVG (no chart dependency); every node/edge carries a class a test can
+ * assert on (`collab-lane`, `collab-lead`, `collab-worker`, `collab-edge`).
+ */
+export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
+  const lanes = new Map<string, CollabRow[]>()
+  for (const row of rows) {
+    const lane = lanes.get(row.machine) ?? []
+    lane.push(row)
+    lanes.set(row.machine, lane)
+  }
+  if (lanes.size === 0) return txt(h, 'p', STYLES.muted, tr('empty.collab'))
+  const laneNodes: unknown[] = []
+  let offsetX = 0
+  let maxBottom = 0
+  for (const [machine, leads] of lanes) {
+    let y = COLLAB.padTop
+    const nodes: unknown[] = []
+    const edges: unknown[] = []
+    const leadX = COLLAB.padX
+    const workerX = COLLAB.padX + COLLAB.leadWidth + 60
+    for (const lead of leads) {
+      const color = collabColor(lead.leadState === 'running' ? 'running' : null)
+      const leadTop = y
+      nodes.push(h('g', { className: 'collab-lead', 'data-lead': lead.leadId },
+        h('rect', { x: leadX, y: leadTop, width: COLLAB.leadWidth, height: COLLAB.leadHeight, rx: 8, fill: 'none', stroke: color, strokeWidth: 1.5 }),
+        h('text', { x: leadX + 8, y: leadTop + 17, fontSize: 11, fill: 'currentColor' }, (lead.leadTitle ?? lead.leadId).slice(0, 26)),
+        h('text', { x: leadX + 8, y: leadTop + 33, fontSize: 10, fill: 'var(--dsw-alias-font-secondary, #5b6472)' }, `${lead.leadState}${lead.leadModel === null ? '' : ` · ${lead.leadModel}`}`),
+      ))
+      let workerTop = leadTop + COLLAB.leadHeight + COLLAB.gapY
+      for (const worker of lead.workers) {
+        const workerColor = collabColor(worker.status)
+        const cx1 = leadX + COLLAB.leadWidth
+        const cx2 = workerX
+        const cy = workerTop + COLLAB.workerHeight / 2
+        edges.push(h('path', { className: `collab-edge collab-edge-${worker.status ?? 'other'}`, d: `M ${cx1} ${leadTop + COLLAB.leadHeight / 2} C ${cx1 + 30} ${leadTop + COLLAB.leadHeight / 2}, ${cx2 - 30} ${cy}, ${cx2} ${cy}`, fill: 'none', stroke: workerColor, strokeWidth: 1.5 }))
+        nodes.push(h('g', { className: `collab-worker collab-worker-${worker.status ?? 'other'}`, 'data-task': worker.taskId ?? '' },
+          h('rect', { x: workerX, y: workerTop, width: COLLAB.workerWidth, height: COLLAB.workerHeight, rx: 6, fill: 'none', stroke: workerColor, strokeWidth: 1 }),
+          h('text', { x: workerX + 6, y: workerTop + 17, fontSize: 10, fill: 'currentColor' }, `${worker.name ?? worker.taskId ?? '?'} · ${worker.status ?? '?'}`.slice(0, 30)),
+        ))
+        workerTop += COLLAB.workerHeight + COLLAB.gapY
+      }
+      y = Math.max(workerTop, leadTop + COLLAB.leadHeight) + 14
+    }
+    const laneHeight = y - 14 + COLLAB.padBottom
+    maxBottom = Math.max(maxBottom, laneHeight)
+    laneNodes.push(h('g', { className: 'collab-lane', 'data-machine': machine, transform: `translate(${offsetX}, 0)` },
+      h('text', { x: COLLAB.padX, y: 16, fontSize: 12, fontWeight: 600, fill: 'currentColor' }, machine),
+      ...edges,
+      ...nodes,
+    ))
+    offsetX += COLLAB.laneWidth
+  }
+  return h('svg', { className: 'collab-graph', width: offsetX, height: maxBottom, role: 'img', 'aria-label': tr('collab.title'), style: { maxWidth: '100%', height: 'auto' } }, ...laneNodes)
+}
+
+/** Fleet board: source health, jobs, the collab graph, and the error ledger. */
 function fleetOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: Actions): unknown {
   const healthRows = snapshot.fleet.health.map((row) => [
     row.sourceId, tr(stateKey(row.state)), row.latencyMs === null ? '—' : `${String(row.latencyMs)} ms`, formatTime(row.checkedAt), String(row.consecutiveFailures),
@@ -209,6 +279,9 @@ function fleetOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: A
     h('h3', { style: STYLES.sectionTitle }, `${tr('tab.fleet')} · ${tr('health.state')}`),
     capMark(h, snapshot.fleet.health.length, PAGE_CAPS.health, tr),
     snapshot.fleet.health.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.health')) : tableOf(h, [tr('health.source'), tr('health.state'), tr('health.latency'), tr('health.checkedAt'), tr('health.failures')], healthRows, tr),
+    h('h3', { style: STYLES.sectionTitle }, tr('collab.title')),
+    capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
+    collabGraphOf(h, snapshot.collab ?? [], tr),
     h('h3', { style: STYLES.sectionTitle }, `${tr('tab.fleet')} · ${tr('jobs.name')}`),
     capMark(h, snapshot.fleet.jobs.length, PAGE_CAPS.jobs, tr),
     snapshot.fleet.jobs.length === 0 ? txt(h, 'p', STYLES.muted, tr('empty.jobs')) : tableOf(h, [tr('jobs.name'), tr('jobs.schedule'), tr('jobs.lastStatus'), tr('jobs.streak'), tr('jobs.lastRunAt')], jobRows, tr),
