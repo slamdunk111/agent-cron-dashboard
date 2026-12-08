@@ -20,6 +20,12 @@ export interface FleetSshConfig {
   readonly dbPath?: string
   /** Remote error-log path, when the source exposes one. */
   readonly errorsLog?: string
+  /** hermes-ssh: override of the remote `cron/jobs.json` path (fix plan B, R5). */
+  readonly jobsJson?: string
+  /** hermes-ssh: layout of the remote hermes install; `executions` reads `cron/executions.db`. */
+  readonly layout?: 'nas' | 'executions'
+  /** hermes-ssh (executions layout): override of the built-in runs SELECT (`{since}` placeholder). */
+  readonly runsQuery?: string
   /** Extra ssh options appended to the fixed command template (validated by the adapter). */
   readonly sshOptions?: readonly string[]
 }

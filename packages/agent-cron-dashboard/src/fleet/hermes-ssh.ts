@@ -36,6 +36,67 @@ export interface HermesRunRow {
   readonly occurred_at: string
 }
 
+/** One `executions` row of the thunder layout (fix plan B: id is a 32-char hex, times are ISO). */
+export interface ExecutionRow {
+  readonly id: string
+  readonly job_id: string
+  readonly status: string | null
+  readonly detail: string | null
+  readonly occurred_at: string
+}
+
+/** Rows pulled by one executions-window query (bounded; the JS side filters by instant). */
+export const EXECUTIONS_WINDOW_ROWS = 500
+
+/**
+ * The window SELECT the executions layout issues (design: fix plan B.3).
+ *
+ * The comparison happens in JavaScript (`Date.parse` on both sides), never in
+ * SQL: the stored instants mix offset forms (`+08:00` vs `Z`), so a lexicographic
+ * `>` against the cursor would mis-order equal instants by 8 hours. The window
+ * is bounded instead: at the 120 s poll the newest 500 executions span weeks.
+ */
+export function executionsRunsSql(): string {
+  return `SELECT id, job_id, status, error AS detail, COALESCE(finished_at, started_at, claimed_at, scheduled_instant) AS occurred_at FROM executions ORDER BY occurred_at DESC LIMIT ${String(EXECUTIONS_WINDOW_ROWS)}`
+}
+
+/** The failed-rows SELECT the executions layout issues for the error stream. */
+export function executionsErrorsSql(): string {
+  return `SELECT id, job_id, status, error AS detail, COALESCE(finished_at, started_at, claimed_at, scheduled_instant) AS occurred_at FROM executions WHERE status = 'failed' ORDER BY occurred_at DESC LIMIT ${String(EXECUTIONS_WINDOW_ROWS)}`
+}
+
+/** Map one executions status word to the contract vocabulary (fix plan B.3). */
+export function executionStatusOf(word: string | null): FleetRunStatus {
+  if (word === 'completed') return 'ok'
+  if (word === 'failed') return 'failed'
+  if (word === 'running') return 'running'
+  return 'timeout'
+}
+
+/** Parse an executions instant; `NaN` when the stored string is not a date. */
+function executionInstantOf(value: string): number {
+  return Date.parse(value)
+}
+
+/**
+ * Filter one executions window down to the rows strictly after `sinceMs` and
+ * re-order ascending (the query answers newest-first for the LIMIT cut).
+ * @throws when a kept row is missing `job_id` or a parseable instant (fix plan
+ * risk 5: a schema drift must fail loud, never silently report nothing).
+ */
+export function executionsAfter(rows: readonly ExecutionRow[], sinceMs: number): ExecutionRow[] {
+  const kept = rows.filter((row) => {
+    if (typeof row.occurred_at !== 'string' || Number.isNaN(executionInstantOf(row.occurred_at))) {
+      throw new Error(`executions layout: row ${String(row.id)} has no parseable occurred_at (expected COALESCE(finished_at, started_at, claimed_at, scheduled_instant)); the hermes schema drifted`)
+    }
+    if (typeof row.job_id !== 'string' || row.job_id === '') {
+      throw new Error(`executions layout: row ${String(row.id)} has no job_id; the hermes schema drifted`)
+    }
+    return executionInstantOf(row.occurred_at) > sinceMs
+  })
+  return kept.reverse()
+}
+
 /** One `cron/jobs.json` entry (only the fields the adapter reads). */
 interface HermesJobJson {
   readonly id?: unknown
@@ -60,8 +121,11 @@ export interface HermesOptions {
 
 /** Values stored between calls for one stream. */
 interface HermesCursors {
-  readonly runs?: number
+  /** nas layout: numeric `cron_run_events` id; executions layout: UTC ISO watermark. */
+  readonly runs?: number | string
   readonly log?: FileMark
+  /** executions layout: UTC ISO watermark of the failed-row stream. */
+  readonly err?: string
 }
 
 /**
@@ -149,6 +213,8 @@ export class HermesSshAdapter implements FleetSource {
   private readonly dbPath: string
   private readonly jobsJson: string
   private readonly errorsLog: string
+  private readonly layout: 'nas' | 'executions'
+  private readonly runsQuery: string | undefined
 
   constructor(options: HermesOptions) {
     this.options = options
@@ -157,8 +223,10 @@ export class HermesSshAdapter implements FleetSource {
     if (ssh === undefined) throw new Error(`hermes-ssh source ${options.config.id} has no ssh block`)
     this.target = { host: ssh.host, sshOptions: ssh.sshOptions, connectTimeoutSec: 10 }
     this.dbPath = ssh.dbPath ?? HERMES_DEFAULTS.dbPath
-    this.jobsJson = HERMES_DEFAULTS.jobsJson
+    this.jobsJson = ssh.jobsJson ?? HERMES_DEFAULTS.jobsJson
     this.errorsLog = ssh.errorsLog ?? HERMES_DEFAULTS.errorsLog
+    this.layout = ssh.layout ?? 'nas'
+    this.runsQuery = ssh.runsQuery
   }
 
   private log(line: string): void {
@@ -176,18 +244,11 @@ export class HermesSshAdapter implements FleetSource {
     return entries.map((entry, index) => jobOf(entry, typeof entry.id === 'string' ? entry.id : `job-${String(index)}`))
   }
 
-  /** Incremental run ledger (`id > lastId`). */
+  /** Incremental run ledger: nas reads `cron_run_events` (id > lastId), executions reads the windowed `executions` table. */
   async fetchRuns(cursor: SinceCursor | null, signal?: AbortSignal): Promise<{ runs: FleetRun[]; cursor: SinceCursor }> {
-    const decode = (): HermesCursors => {
-      if (cursor === null) return {}
-      try {
-        return JSON.parse(cursor.token) as HermesCursors
-      } catch {
-        return {}
-      }
-    }
-    const state = decode()
-    const lastId = state.runs ?? 0
+    const state = decodeCursor(cursor)
+    if (this.layout === 'executions') return this.fetchRunsExecutions(state)
+    const lastId = typeof state.runs === 'number' ? state.runs : 0
     const result = await this.options.run({ kind: 'sqlite-json', dbPath: this.dbPath, sql: runsSql(lastId) }, signal)
     if (result.code !== 0) throw new Error(`cron_run_events read failed rc=${String(result.code)}`)
     const rows = parseJsonRows<HermesRunRow>(result.stdout)
@@ -197,12 +258,53 @@ export class HermesSshAdapter implements FleetSource {
     return { runs, cursor: { token: JSON.stringify(next) } }
   }
 
-  /** Incremental error stream from `errors.log` (offset + rotation aware). */
+  /** Executions branch of {@link fetchRuns}: windowed pull, instant-filtered, ISO watermark. */
+  private async fetchRunsExecutions(state: HermesCursors): Promise<{ runs: FleetRun[]; cursor: SinceCursor }> {
+    const sinceMs = typeof state.runs === 'string' ? executionInstantOf(state.runs) : 0
+    const sql = this.runsQuery === undefined ? executionsRunsSql() : this.runsQuery.replace(/\{since\}/g, new Date(sinceMs).toISOString())
+    const result = await this.options.run({ kind: 'sqlite-json', dbPath: this.dbPath, sql }, undefined)
+    if (result.code !== 0) throw new Error(`executions read failed rc=${String(result.code)}`)
+    const rows = executionsAfter(parseJsonRows<ExecutionRow>(result.stdout), sinceMs)
+    const runs: FleetRun[] = rows.map((row) => {
+      const status = executionStatusOf(row.status)
+      const at = new Date(executionInstantOf(row.occurred_at)).toISOString()
+      const run: FleetRun = { jobId: row.job_id, startedAt: at, status }
+      if (status === 'running') return run
+      const finishedAt = at
+      if (status === 'failed') return { ...run, finishedAt, exitDetail: row.detail ?? 'failed' }
+      return { ...run, finishedAt }
+    })
+    const watermark = rows.reduce((max, row) => Math.max(max, executionInstantOf(row.occurred_at)), sinceMs)
+    const next: HermesCursors = { ...state, runs: new Date(watermark).toISOString() }
+    return { runs, cursor: { token: JSON.stringify(next) } }
+  }
+
+  /** Incremental error stream: executions layout adds the failed-run rows; `errors.log` tail reading is unchanged. */
   async fetchErrorEntries(cursor: SinceCursor | null, signal?: AbortSignal): Promise<{ entries: ErrorEntry[]; cursor: SinceCursor }> {
-    const state = cursor === null ? {} : safeParse<HermesCursors>(cursor.token)
+    const state = decodeCursor(cursor)
+    const entries: ErrorEntry[] = []
+    let next: HermesCursors = { ...state }
+    if (this.layout === 'executions') {
+      const sinceMs = typeof state.err === 'string' ? executionInstantOf(state.err) : 0
+      const result = await this.options.run({ kind: 'sqlite-json', dbPath: this.dbPath, sql: executionsErrorsSql() }, signal)
+      if (result.code !== 0) throw new Error(`executions failed-rows read failed rc=${String(result.code)}`)
+      const failed = executionsAfter(parseJsonRows<ExecutionRow>(result.stdout), sinceMs)
+      for (const row of failed) {
+        if (row.detail === null || row.detail === '') continue
+        entries.push({
+          sourceId: this.id,
+          jobId: row.job_id,
+          occurredAt: new Date(executionInstantOf(row.occurred_at)).toISOString(),
+          severity: 'error',
+          message: redact(row.detail, this.options.secrets ?? this.defaultSecrets()),
+          raw: `${this.id}:executions:${row.id}`,
+        })
+      }
+      const watermark = failed.reduce((max, row) => Math.max(max, executionInstantOf(row.occurred_at)), sinceMs)
+      next = { ...next, err: new Date(watermark).toISOString() }
+    }
     const mark = state.log ?? null
     const read = await this.readLog(mark, signal)
-    const entries: ErrorEntry[] = []
     if (read.text !== '') {
       const lines = parseLogLines('hermes-errors', read.text.split('\n'))
       for (const line of lines) {
@@ -211,8 +313,7 @@ export class HermesSshAdapter implements FleetSource {
         entries.push({ sourceId: this.id, occurredAt: line.occurredAt, severity: severityOf(line.level.toUpperCase()), message, raw: `${this.errorsLog}@${String(read.offset)}` })
       }
     }
-    const next: HermesCursors = { ...state, log: read.next }
-    return { entries, cursor: { token: JSON.stringify(next) } }
+    return { entries, cursor: { token: JSON.stringify({ ...next, log: read.next }) } }
   }
 
   /** Connectivity probe: `stat` on the database with a wall-clock round trip. */
@@ -263,4 +364,10 @@ function safeParse<T>(token: string): T {
   } catch {
     return {} as T
   }
+}
+
+/** Decode a stream cursor; a null or unparsable token means "from the beginning". */
+function decodeCursor(cursor: SinceCursor | null): HermesCursors {
+  if (cursor === null) return {}
+  return safeParse<HermesCursors>(cursor.token)
 }

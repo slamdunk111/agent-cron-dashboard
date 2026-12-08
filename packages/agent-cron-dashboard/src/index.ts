@@ -39,6 +39,12 @@ import { ErrorAnalyzer, type AnalysisChunk, type AnalysisPort, type AnalysisRequ
 import { ErrorResolver } from './fleet/resolver.ts'
 import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } from './fleet/tools-errors.ts'
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
+import { fetchGithubRunner, GithubProvider, spawnGhApi } from './community/github.ts'
+import { makePrWatchService, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
+import { startIssueWatch, type IssueWatchHandle } from './community/community-row.ts'
+import { resolveIdentities, tokenOf } from './community/identity.ts'
+import { seedPullRequests } from './community/seeding.ts'
+import type { IssueTable } from './community/issue-watch.ts'
 
 
 /** ISO 8601 timestamp string; stored verbatim, validated on read. */
@@ -374,6 +380,10 @@ export class WorkbenchService extends Service {
   fleetWatch: FleetWatchService | null = null
   /** P5 adapters in configured order (empty while the fleet is not mounted). */
   fleetSources: readonly FleetSource[] = []
+  /** P2 PR watch; null until the row mounted it (identities + watch.repos configured). */
+  prWatch: PrWatchService | null = null
+  /** P3 issue watch; null until the row mounted it. */
+  issueWatch: IssueWatchHandle | null = null
   /** P6 error pipeline (ledger, analyser, verification); null until `mountP6`. */
   errorPipeline: ErrorPipeline | null = null
   /** Open in progress; retries join it instead of opening the same domains again. */
@@ -579,6 +589,10 @@ export function apply(ctx: Context, raw: Config = {}): void {
   ctx.effect(() => mountP5(ctx, raw as RowOptions), 'workbench:p5')
   // P6: the error pipeline rides on the same row (needs P5's watch and P4's event domain).
   ctx.effect(() => mountP6(ctx, raw as RowOptions), 'workbench:p6')
+  // P3: the issue watch (fix plan A; mounts only with identities + watch.repos, named idle otherwise).
+  ctx.effect(() => mountP3(ctx, raw as RowOptions), 'workbench:p3')
+  // P2: the PR watch (fix plan A; same named-idle rule, token runner over gh fallback).
+  ctx.effect(() => mountP2(ctx, raw as RowOptions), 'workbench:p2')
   // P7: the read-only snapshot route (owner ruling A). The provider waits for
   // the row to open the six domains, then answers from the opened tables; a
   // profile without `webServer` simply gets no route (named in the log).
@@ -661,6 +675,155 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
     events: events.table('events'),
     health: health.table('health'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
+  }
+}
+
+/**
+ * Community mounts (P2 PR watch, P3 issue watch) — fix plan A (2026-12-08).
+ *
+ * Both mounts are no-ops (named in the log) until the row carries `identities`
+ * and `watch.repos`; when configured they wait (bounded) for the storage
+ * domains, resolve the identities once, and ride on the same `log`/disposer
+ * conventions as mountP4–P6. The PR watch's runner comes from
+ * `fetchGithubRunner(token)` when the github identity names a token env var
+ * (fix plan R3: hosts without the `gh` CLI), else it falls back to `gh api`.
+ */
+
+/** The three community tables the P2/P3 mounts read out of the opened domains. */
+interface CommunityTables {
+  readonly pr: PrTable
+  readonly issue: IssueTable
+  readonly cursors: PrCursorTable
+}
+
+/** Read the community tables out of the opened domains (undefined until the row opened them). */
+function communityTablesOf(service: WorkbenchService): CommunityTables | undefined {
+  const domains = service.domains as Record<string, unknown>
+  const pr = domains.workbench_snapshot_pr as { table(name: string): PrTable } | undefined
+  const issue = domains.workbench_snapshot_issue as { table(name: string): IssueTable } | undefined
+  const cursors = domains.workbench_cursors as { table(name: string): PrCursorTable } | undefined
+  if (pr === undefined || issue === undefined || cursors === undefined) return undefined
+  return { pr: pr.table('snapshots'), issue: issue.table('snapshots'), cursors: cursors.table('cursors') }
+}
+
+/** Wait (bounded) for the row to open its domains, then hand the community tables back. */
+async function waitForCommunityTables(service: WorkbenchService, waitedMs = 0): Promise<CommunityTables | undefined> {
+  const tables = communityTablesOf(service)
+  if (tables !== undefined) return tables
+  if (waitedMs >= 10_000) return undefined
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  return waitForCommunityTables(service, waitedMs + 500)
+}
+
+/**
+ * P3 mount: the issue poller over the row's identities and repos.
+ * @param ctx - row context.
+ * @param options - row options (unused today; kept for mount symmetry).
+ * @returns the uninstaller for the effect.
+ */
+function mountP3(ctx: Context, options: RowOptions): () => void {
+  const log = (line: string) => {
+    ctx.logger?.('workbench')?.info?.(line)
+    console.log(line)
+  }
+  let handle: IssueWatchHandle | undefined
+  let mounted: WorkbenchService | undefined
+  let stopped = false
+  void Promise.resolve().then(async () => {
+    // Same ordering fact mountP5 documents: the row service is published one
+    // microtask after `apply` registers this effect — wait, then decide.
+    const service = await waitForRowService()
+    if (stopped) return
+    if (service === undefined) {
+      log('p3 skipped: the workbench row service never published; the issue watch stays unmounted')
+      return
+    }
+    mounted = service
+    const config = service.config
+    if (config.identities.length === 0 || config.watch.repos.length === 0) {
+      log('p3 idle: identities[] or watch.repos[] is empty; the issue watch stays unmounted (named)')
+      return
+    }
+    const tables = await waitForCommunityTables(service)
+    if (tables === undefined) {
+      log('p3 skipped: storage domains did not open; the issue watch stays unmounted')
+      return
+    }
+    if (stopped) return
+    const identities = await resolveIdentities({ identities: config.identities, env: process.env, now: () => new Date(), log })
+    const token = tokenOf(process.env, config.identities.find((entry) => entry.platform === 'github')?.tokenEnv)
+    const githubHeaders: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` }
+    handle = startIssueWatch({ config, env: process.env, identities, tables: { issueTable: tables.issue, cursors: tables.cursors }, githubHeaders, log, autostart: true })
+    service.issueWatch = handle
+    log(`p3 ready: ${String(config.watch.repos.length)} repo(s), interval ${String(handle.intervalMs)}ms`)
+  })
+  return () => {
+    stopped = true
+    void handle?.dispose()
+    if (mounted !== undefined) mounted.issueWatch = null
+  }
+}
+
+/**
+ * P2 mount: the PR watch (seeding → watch set → per-change-request loops).
+ * @param ctx - row context.
+ * @param options - row options (unused today; kept for mount symmetry).
+ * @returns the uninstaller for the effect.
+ */
+function mountP2(ctx: Context, options: RowOptions): () => void {
+  const log = (line: string) => {
+    ctx.logger?.('workbench')?.info?.(line)
+    console.log(line)
+  }
+  let watch: PrWatchService | undefined
+  let mounted: WorkbenchService | undefined
+  let stopped = false
+  const timers: Array<ReturnType<typeof setInterval>> = []
+  void Promise.resolve().then(async () => {
+    const service = await waitForRowService()
+    if (stopped) return
+    if (service === undefined) {
+      log('p2 skipped: the workbench row service never published; the PR watch stays unmounted')
+      return
+    }
+    mounted = service
+    const config = service.config
+    if (config.identities.length === 0 || config.watch.repos.length === 0) {
+      log('p2 idle: identities[] or watch.repos[] is empty; the PR watch stays unmounted (named)')
+      return
+    }
+    const tables = await waitForCommunityTables(service)
+    if (tables === undefined) {
+      log('p2 skipped: storage domains did not open; the PR watch stays unmounted')
+      return
+    }
+    if (stopped) return
+    const identities = await resolveIdentities({ identities: config.identities, env: process.env, now: () => new Date(), log })
+    const token = tokenOf(process.env, config.identities.find((entry) => entry.platform === 'github')?.tokenEnv)
+    const provider = new GithubProvider({
+      runner: token === undefined ? spawnGhApi : fetchGithubRunner(token),
+      intervalMs: config.watch.prPollIntervalMs,
+      log,
+    })
+    watch = makePrWatchService({ prTable: tables.pr, cursors: tables.cursors, sources: { github: provider }, log })
+    service.prWatch = watch
+    const githubHeaders: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` }
+    const reseed = async (): Promise<void> => {
+      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, env: process.env, now: () => new Date(), githubHeaders, log })
+      const refs: WatchRef[] = outcome.seeded.map((pr) => ({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number }))
+      const applied = watch?.applyWatchSet(refs)
+      log(`p2 round: seeded ${String(refs.length)} pr(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)
+    }
+    await reseed()
+    if (stopped) return
+    timers.push(setInterval(() => void reseed(), config.watch.seedIntervalMs))
+    log(`p2 ready: ${String(watch.size)} pr watch(es), poll ${String(config.watch.prPollIntervalMs)}ms`)
+  })
+  return () => {
+    stopped = true
+    for (const timer of timers) clearInterval(timer)
+    watch?.dispose()
+    if (mounted !== undefined) mounted.prWatch = null
   }
 }
 
@@ -1106,6 +1269,14 @@ function makeRunEventBridge(service: WorkbenchService, pipeline: ErrorPipeline, 
     log('p6: no hermes-ssh source with ssh.dbPath is configured; the cron_run_events bridge stays off (named)')
     return undefined
   }
+  if (source.ssh.layout === 'executions') {
+    // The thunder hermes keeps no `cron_run_events` table at all; its failed
+    // runs already reach the pipeline through the P5 executions error stream
+    // (fix plan B: hermes-ssh fetchErrorEntries). A second bridge would read
+    // a table that does not exist — stay off by name.
+    log(`p6: ${source.id} runs the executions layout (failed runs flow through the P5 error stream); the cron_run_events bridge stays off (named)`)
+    return undefined
+  }
   const dbPath = source.ssh.dbPath
   const target = { host: source.ssh.host, sshOptions: source.ssh.sshOptions }
   const run = makeRunRemote(target, { spawn: spawnProcess })
@@ -1427,7 +1598,7 @@ export {
   type SeedOutcome,
   type SeedHealth,
 } from './community/seeding.ts'
-export { GithubProvider, fetchGithub, snapshotOf, rollupOf, mergeabilityOf, reviewDecisionOf, githubKey } from './community/github.ts'
+export { GithubProvider, fetchGithub, fetchGithubRunner, spawnGhApi, snapshotOf, rollupOf, mergeabilityOf, reviewDecisionOf, githubKey } from './community/github.ts'
 export { forgeWatchSource, makeGitCodeWatchSource } from './community/gitcode-watch.ts'
 export {
   PrWatchService,

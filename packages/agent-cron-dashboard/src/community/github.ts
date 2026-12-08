@@ -243,6 +243,28 @@ export function spawnGhApi(path: string): Promise<string> {
   })
 }
 
+/**
+ * Runner over plain HTTPS: one `fetch` per call with the bearer token (fix plan
+ * A/R3 — hosts without the `gh` CLI keep the full PR watch). The path contract
+ * matches {@link spawnGhApi} (`repos/...` under `https://api.github.com`), and
+ * failures throw `HTTP <status> ...` so `failureOf` maps them without change.
+ */
+export function fetchGithubRunner(token: string): GhApiRunner {
+  return async (path: string): Promise<string> => {
+    const response = await globalThis.fetch(`https://api.github.com/${path.replace(/^\//, '')}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'agent-cron-dashboard',
+      },
+    })
+    const text = await response.text()
+    if (!response.ok) throw new Error(`HTTP ${String(response.status)}: ${text.slice(0, 200)}`)
+    return text.trim()
+  }
+}
+
 /** Map a thrown runner error (its message starts with `HTTP <status>`) to a forge failure. */
 function failureOf(error: unknown): ForgeFailure {
   const message = error instanceof Error ? error.message : String(error)

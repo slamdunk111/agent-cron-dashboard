@@ -2,11 +2,30 @@
  * SSH executor with the P5 read-only whitelist (plan §2/§3.1).
  *
  * Every remote command the fleet adapters issue goes through {@link assertReadOnly}:
- * five shapes only — `sqlite3 -json 'file:...?mode=ro' '<select>'`, `tail -c <n> '<path>'`,
+ * five shapes only — the sqlite read (`sqlite3 -json`, or the shipped stdlib
+ * python3 bridge when the remote host lacks the CLI), `tail -c <n> '<path>'`,
  * `wc -c '<path>'`, `stat -c '<fmt>' '<path>'` and the P9 one-shot `python3 - --key=value`
  * probe (script on stdin). Anything else throws before an ssh process is spawned, so a
  * configuration mistake can never turn into a remote write.
  */
+
+/**
+ * The stdlib read-only bridge the sqlite-json shape ships to remote hosts.
+ * Single-quote-free so one shell level of quoting suffices; an exported
+ * constant so the command audit can require the exact string.
+ */
+export const SQLITE_BRIDGE_SCRIPT = [
+  'import sqlite3,json,sys',
+  'con=sqlite3.connect(sys.argv[1],uri=True)',
+  'con.row_factory=sqlite3.Row',
+  'try:',
+  '    rows=[dict(r) for r in con.execute(sys.argv[2])]',
+  '    print(json.dumps(rows))',
+  'except Exception as e:',
+  '    print("readonly bridge error: "+str(e),file=sys.stderr)',
+  '    raise SystemExit(1)',
+].join('\n')
+
 
 /** Connection settings of one SSH target (mirrors `FleetSshConfig`). */
 export interface SshTarget {
@@ -72,8 +91,12 @@ function sq(text: string): string {
 export function buildRemoteCommand(read: RemoteReadonly): string {
   switch (read.kind) {
     case 'sqlite-json': {
+      // Remote hosts without the sqlite3 CLI (measured: thunder, 2026-12-08)
+      // run the stdlib python3 bridge instead: same file:...?mode=ro read-only
+      // URI, same JSON-array stdout, write statements rejected by the ro
+      // connection and the audit below.
       const uri = `file:${read.dbPath}?mode=ro`
-      return `sqlite3 -json ${shQuote(uri)} ${sq(read.sql)}`
+      return `python3 -c ${sq(SQLITE_BRIDGE_SCRIPT)} ${shQuote(uri)} ${sq(read.sql)}`
     }
     case 'tail-bytes':
       return `tail -c ${String(Math.trunc(read.bytes))} ${shQuote(read.path)}`
@@ -149,6 +172,22 @@ export function assertReadOnly(command: string): void {
     if (COUNT_STATEMENTS(sql) !== 1) fail('sqlite3 query holds a second statement')
     if (SQL_WRITE_RE.test(sql)) fail('sqlite3 query is a write statement')
     if (!/^\s*select\b/i.test(sql)) fail('sqlite3 query must be a SELECT')
+    return
+  }
+  if (program === 'python3' && rest[0] === '-c') {
+    // The stdlib bridge is accepted only in its exact shipped form — no
+    // arbitrary python passes this audit.
+    const script = rest[1]
+    const uri = rest[2]
+    const sql = rest[3]
+    if (script !== SQLITE_BRIDGE_SCRIPT) fail('python3 bridge script must be the shipped read-only bridge')
+    if (uri === undefined || !uri.startsWith('file:')) fail('bridge needs a file: URI')
+    if (!uri.endsWith('?mode=ro')) fail('bridge URI must end with ?mode=ro')
+    if (sql === undefined) fail('bridge needs one SELECT')
+    if (rest.length > 4) fail('bridge takes uri and query only')
+    if (COUNT_STATEMENTS(sql) !== 1) fail('bridge query holds a second statement')
+    if (SQL_WRITE_RE.test(sql)) fail('bridge query is a write statement')
+    if (!/^\s*select\b/i.test(sql)) fail('bridge query must be a SELECT')
     return
   }
   if (program === 'tail') {

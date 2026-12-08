@@ -225,7 +225,7 @@ describe('github reader: ETag 304, conditional detail and the last comment page'
     const page = await reader.listPage(1)
     expect(page.ok).toBe(true)
     if (!page.ok) return
-    expect(page.value.items.map((item) => issueKey(item))).toEqual(['github/MemTensor/MemOS/2538'])
+    expect(page.value.items.map((item) => issueKey(item))).toEqual(['issue-github-MemTensor-MemOS-2538'])
     expect(page.value.totalCount).toBe(2)
     expect(page.value.lastPage).toBe(1)
     expect(reader.searchQuotaRemaining).toBe(28)
@@ -314,7 +314,7 @@ describe('issue watch: first observation, diff table and queue arms', () => {
     const { tables, pairs, service } = serviceFor(source)
     const outcome = await service.pollOnce('gitcode')
     expect(outcome.ok).toBe(true)
-    const key = 'gitcode/openJiuwen/jiuwenswarm/6232'
+    const key = 'issue-gitcode-openJiuwen-jiuwenswarm-6232'
     expect(tables.issues.get(key)?.events).toEqual([])
     expect(tables.issues.get(key)?.lastCommentBy).toBe('openJiuwen-bot')
     const queue = JSON.parse(tables.cursorsMap.get(`${key}:issuequeue`)?.token ?? '{}')
@@ -347,12 +347,12 @@ describe('issue watch: first observation, diff table and queue arms', () => {
       onPair: (pair) => pairs.push(pair),
     })
     await service.pollOnce('github')
-    const before = tables.issues.get('github/o/r/1')
+    const before = tables.issues.get('issue-github-o-r-1')
     const writesAfterFirst = writes.length
     await service.pollOnce('github')
     expect(detailCalls[1]?.etag).toBe('E1')
     expect(writes).toHaveLength(writesAfterFirst)
-    expect(tables.issues.get('github/o/r/1')).toEqual(before)
+    expect(tables.issues.get('issue-github-o-r-1')).toEqual(before)
     expect(pairs).toHaveLength(1)
   })
 
@@ -382,7 +382,7 @@ describe('issue watch: first observation, diff table and queue arms', () => {
       await service.pollOnce('github')
     }
     expect(pairs).toHaveLength(1 + steps.length)
-    const stored = tables.issues.get('github/o/r/7')
+    const stored = tables.issues.get('issue-github-o-r-7')
     expect(stored?.state).toBe('closed')
     expect(stored?.labels).toEqual(['bug', 'triaged'])
     expect(stored?.assignees).toEqual(['maint'])
@@ -393,7 +393,7 @@ describe('issue watch: first observation, diff table and queue arms', () => {
 
   it('does not repeat a pair the last round already queued (crash window)', async () => {
     const tables = createIssueMemoryTables()
-    const key = 'github/o/r/9'
+    const key = 'issue-github-o-r-9'
     const stored: IssueSnapshot = { platform: 'github', owner: 'o', repo: 'r', number: 9, title: 't', state: 'closed', labels: ['bug'], assignees: [], comments: 0, updatedAt: '2026-11-08T10:00:00Z', lastCommentBy: null, lastCommentAt: null, firstSeenAt: '2026-11-08T09:00:00Z', lastSeenAt: '2026-11-08T09:00:00Z', events: [] }
     const beforeSnap: IssueSnapshot = { ...stored, state: 'open' }
     // The change pair landed in the queue and in the snapshot table; the next
@@ -422,7 +422,7 @@ describe('issue watch: first observation, diff table and queue arms', () => {
 
   it('keeps the first-observation pair while evicting change pairs from a full queue', async () => {
     const tables = createIssueMemoryTables()
-    const key = 'gitcode/o/r/3'
+    const key = 'issue-gitcode-o-r-3'
     const snapshotAt = (extra: Partial<IssueSnapshot> = {}): IssueSnapshot => ({
       platform: 'gitcode',
       owner: 'o',
@@ -461,7 +461,7 @@ describe('issue watch: first observation, diff table and queue arms', () => {
 
   it('counts a dropped change when the queue holds only first-observation pairs', async () => {
     const tables = createIssueMemoryTables()
-    const key = 'gitcode/o/r/4'
+    const key = 'issue-gitcode-o-r-4'
     const stored: IssueSnapshot = { platform: 'gitcode', owner: 'o', repo: 'r', number: 4, title: 't', state: 'open', labels: [], assignees: [], comments: 0, updatedAt: '2026-11-08T10:00:00Z', lastCommentBy: null, lastCommentAt: null, firstSeenAt: 'x', lastSeenAt: 'x', events: [] }
     tables.issues.set(key, stored)
     tables.cursorsMap.set(`${key}:issuequeue`, { token: JSON.stringify({ pairs: Array.from({ length: QUEUE_CAPACITY }, () => ({ key, before: null, after: stored, at: 'x' })), dropped: 0, applied: QUEUE_CAPACITY, nextSeq: QUEUE_CAPACITY + 1, pending: null, lastApplied: null }), updatedAt: 'x' })
@@ -485,11 +485,11 @@ describe('issue watch: first observation, diff table and queue arms', () => {
     })
     const { tables, service } = serviceFor(source)
     await service.pollOnce('gitcode')
-    const drained = await service.drainQueue('gitcode/o/r/5')
+    const drained = await service.drainQueue('issue-gitcode-o-r-5')
     expect(drained).toHaveLength(1)
     expect(drained[0].before).toBeNull()
-    expect(tables.cursorsMap.get('gitcode/o/r/5:issuequeue') !== undefined && JSON.parse(tables.cursorsMap.get('gitcode/o/r/5:issuequeue')?.token ?? '{}').pairs).toHaveLength(0)
-    expect(tables.issues.get('gitcode/o/r/5')).toBeDefined()
+    expect(tables.cursorsMap.get('issue-gitcode-o-r-5:issuequeue') !== undefined && JSON.parse(tables.cursorsMap.get('issue-gitcode-o-r-5:issuequeue')?.token ?? '{}').pairs).toHaveLength(0)
+    expect(tables.issues.get('issue-gitcode-o-r-5')).toBeDefined()
   })
 })
 
@@ -533,11 +533,11 @@ describe('foreign reply judgement (设计方案 §4.4 "新回复（非本人）"
     })
     const { tables, lines, service } = createRun(source, [identity({ platform: 'github', login: 'me', tokenEnv: undefined })])
     await service.pollOnce('github')
-    expect(tables.issues.get('github/o/r/1')?.lastCommentBy).toBe('openJiuwen-bot')
+    expect(tables.issues.get('issue-github-o-r-1')?.lastCommentBy).toBe('openJiuwen-bot')
     commentFails = true
     detail = { ...detail, comments: 2, updatedAt: '2026-11-08T10:20:00Z' }
     await service.pollOnce('github')
-    expect(tables.issues.get('github/o/r/1')?.lastCommentBy).toBe('openJiuwen-bot')
+    expect(tables.issues.get('issue-github-o-r-1')?.lastCommentBy).toBe('openJiuwen-bot')
     expect(lines.join('\n')).toContain('comments unavailable: HTTP 500')
   })
 })
@@ -643,8 +643,8 @@ describe('issue sources: quota cache and token gating', () => {
     const keys = listed.value.items.map((item) => issueKey(item))
     // The repository page carries issues the subject did not author (e.g. 2923),
     // and the authored list still wins the duplicate filter.
-    expect(keys).toContain('gitcode/openJiuwen/jiuwenswarm/2923')
-    expect(keys).toContain('gitcode/openJiuwen/jiuwenswarm/6232')
+    expect(keys).toContain('issue-gitcode-openJiuwen-jiuwenswarm-2923')
+    expect(keys).toContain('issue-gitcode-openJiuwen-jiuwenswarm-6232')
     expect(new Set(keys).size).toBe(keys.length)
   })
 
@@ -690,7 +690,7 @@ describe('named degradation (plan constraint 3)', () => {
     expect(outcome.ok).toBe(false)
     expect(outcome.changed).toBe(1)
     expect(lines.join('\n')).toContain('gitcode:o/r/1 state=degraded message="detail not-found: HTTP 404"')
-    expect(tables.issues.get('gitcode/o/r/2')).toBeDefined()
+    expect(tables.issues.get('issue-gitcode-o-r-2')).toBeDefined()
   })
 })
 
@@ -932,11 +932,11 @@ describe('service-level failure arms', () => {
 
   it('holds a first observation when the queue is full of first observations', async () => {
     const tables = createIssueMemoryTables()
-    const key = 'gitcode/o/r/8'
+    const key = 'issue-gitcode-o-r-8'
     const empty = { pairs: Array.from({ length: QUEUE_CAPACITY }, () => ({ key, before: null, after: { title: 'x' }, at: 'x' })), dropped: 0, applied: QUEUE_CAPACITY, nextSeq: QUEUE_CAPACITY + 1, pending: null, lastApplied: null }
     tables.cursorsMap.set(`${key}:issuequeue`, { token: JSON.stringify(empty), updatedAt: 'x' })
     // A corrupt queue record falls back to an empty one instead of throwing.
-    tables.cursorsMap.set('gitcode/o/r/9:issuequeue', { token: '{not json', updatedAt: 'x' })
+    tables.cursorsMap.set('issue-gitcode-o-r-9:issuequeue', { token: '{not json', updatedAt: 'x' })
     const lines: string[] = []
     const service = new IssueWatchService({
       issueTable: tables.issueTable,
@@ -957,7 +957,7 @@ describe('service-level failure arms', () => {
 
   it('writes only through the queue when nothing but lastSeenAt moved', async () => {
     const tables = createIssueMemoryTables()
-    const key = 'gitcode/o/r/2'
+    const key = 'issue-gitcode-o-r-2'
     let detail = detailOf({ updatedAt: '2026-11-08T10:00:00Z' })
     const writes: number[] = []
     const service = new IssueWatchService({
@@ -1011,7 +1011,7 @@ describe('service-level failure arms', () => {
     // (the crash window: queue written, snapshot write lost). The change arm
     // must not queue a second copy; the snapshot table receives it once.
     const tables = createIssueMemoryTables()
-    const key = 'github/o/r/3'
+    const key = 'issue-github-o-r-3'
     const signature: IssueSnapshot = { platform: 'github', owner: 'o', repo: 'r', number: 3, title: 't', state: 'open', labels: ['bug'], assignees: [], comments: 0, updatedAt: '2026-11-08T10:00:00Z', lastCommentBy: null, lastCommentAt: null, firstSeenAt: '2026-11-08T09:00:00Z', lastSeenAt: '2026-11-08T09:00:00Z', events: [] }
     // The snapshot table still holds the PREVIOUS answer, so the change arm runs.
     tables.issues.set(key, { ...signature, state: 'closed', labels: ['old'] })

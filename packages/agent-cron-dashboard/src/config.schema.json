@@ -112,6 +112,18 @@
           "minimum": 60000,
           "maximum": 86400000,
           "default": 300000
+        },
+        "prPollIntervalMs": {
+          "type": "integer",
+          "minimum": 60000,
+          "maximum": 86400000,
+          "default": 300000
+        },
+        "seedIntervalMs": {
+          "type": "integer",
+          "minimum": 60000,
+          "maximum": 86400000,
+          "default": 900000
         }
       }
     },
@@ -289,6 +301,17 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "jobsJson": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "layout": {
+          "enum": ["nas", "executions"]
+        },
+        "runsQuery": {
+          "$ref": "#/$defs/readOnlyQuery"
         },
         "sshOptions": {
           "type": "array",
