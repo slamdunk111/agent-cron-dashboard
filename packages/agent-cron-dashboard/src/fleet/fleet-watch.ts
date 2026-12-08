@@ -319,7 +319,10 @@ export class FleetWatchService {
    */
   private async persistCollab(source: FleetSource): Promise<void> {
     const table = this.tables.agentCollab
-    if (table === undefined) return
+    if (table === undefined) {
+      this.log(`fleet ${source.id}: collab table absent (named; workbench_agent_collab not open when the watch started)`)
+      return
+    }
     const fetchCollab = (source as FleetSource & { fetchCollab?: (signal?: AbortSignal) => Promise<AgentCollabRecord[]> }).fetchCollab
     if (typeof fetchCollab !== 'function') return
     let records: AgentCollabRecord[]
