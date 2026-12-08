@@ -67,8 +67,13 @@ const COLLAB_DORMANT = new Set(['idle', 'done', 'completed', 'unknown'])
  * own words say 派单/主控/OMO, or any lead that was started by hand.
  */
 export function collabIsMainControl(row: CollabRow): boolean {
+  const title = (row.leadTitle ?? '').trim()
+  // 探针、玩具、外审派发单都不是主控：它们只是某个主控派出去的一次调用。
+  if (/^(test|models|你好|在吗|只回复.*|回复.*|回答.*|执行纪律问答.*)$/.test(title)) return false
+  if (/PROBE_OK|Reply with exactly/i.test(title)) return false
   if (row.leadOrigin === 'interactive') return true
-  return /主控|派单|OMO|Heavy/.test(`${row.leadTitle ?? ''} ${row.leadFirstPrompt ?? ''}`)
+  if (/外审|派发|Round \d/.test(title)) return false
+  return /主控|派单|OMO|Heavy/.test(`${title} ${row.leadFirstPrompt ?? ''}`)
 }
 
 /**

@@ -433,7 +433,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
     const boxH = 40 + lines.length * 21
     const height = 8 + 84 + GAP + boxH + 14
     shapes.push(
-      h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 42, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE, 'stroke-width': 1.6 }),
+      h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE, 'stroke-width': 1.6 }),
       h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.machine}`),
       h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.noLedger')} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 12.5)),
       h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.file, textRoom - 120, 11.5)),
@@ -458,7 +458,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
   }
 
   shapes.push(
-    h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 42, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
+    h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
     h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.batch}`),
     h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.startNode')} · ${tr('campaign.machine').replace('{machine}', batch.machine)} · ${tr('campaign.progress')} ${String(doneCount)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${current === undefined ? batch.current : current.label}`, textRoom - 120, 12.5)),
     h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(`${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`, textRoom - 120, 11.5)),
@@ -481,6 +481,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
   }
 
   batch.stages.forEach((stage, index) => {
+    // 没开始的格子只放一行，别拿空盒子撑高度；PR 那格要放链接，比别的格子高一点。
+    const stageH = stage.status === 'pending' ? 56 : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(stage.status)
     const isCurrent = stage.id === batch.current
     const issues: string[] = []
@@ -493,7 +495,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
     const findings = total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`
     const meta = [
       stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)}` : null,
-      `${tr('campaign.rows')} ${String(stage.rows)} 条`,
+      stage.rows > 0 ? `${tr('campaign.rows')} ${String(stage.rows)} 条` : null,
       stage.spentSec === null ? null : `${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`,
       stage.at === null ? null : `${tr('campaign.firstAt')} ${stage.at}`,
       stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
@@ -501,17 +503,17 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
 
     shapes.push(
       h('rect', {
-        x: NODE_X, y, width: NODE_W, height: STAGE_H, rx: 10,
+        x: NODE_X, y, width: NODE_W, height: stageH, rx: 10,
         fill: tone.background, stroke: tone.color, 'stroke-width': isCurrent ? 2.6 : 1.2,
       },
       h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
-      h('rect', { x: NODE_X, y, width: 4, height: STAGE_H, rx: 2, fill: tone.color }),
-      h('text', { x: NODE_X + 16, y: y + 27, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
-      isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, `▶ ${tr('campaign.current')}`) : null,
-      h('text', { x: NODE_X + NODE_W - 14, y: y + 27, 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, tr(`campaign.status.${stage.status}`)),
-      h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.executor')}：${executor}`, textRoom, 12.5)),
-      h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
-      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11.5, fill: plain }, clipPx(meta, textRoom, 11.5)),
+      h('text', { x: NODE_X + 16, y: y + (stage.status === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
+      isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, tr('campaign.current')) : null,
+      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, tr(`campaign.status.${stage.status}`)),
+      // 没开始的段只留状态，不铺三行「台账未记」。
+      stage.status === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.executor')}：${executor}`, textRoom, 12.5)),
+      stage.status === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
+      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(meta, NODE_W - 36, 11)),
     )
 
     // The PR links ride on the last state, with their state and conflict.
@@ -524,8 +526,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
         const width = textPx(text, 12)
         if (x + width > NODE_X + NODE_W - 16) break
         shapes.push(entry.url === null
-          ? h('text', { x, y: y + 100 - 3, 'font-size': 12, fill: curColor }, text)
-          : h('a', { href: entry.url, target: '_blank', rel: 'noreferrer' }, h('text', { x, y: y + 100 - 3, 'font-size': 12, fill: curColor, 'text-decoration': 'underline' }, text)))
+          ? h('text', { x, y: y + stageH - 8, 'font-size': 12, fill: curColor }, text)
+          : h('a', { href: entry.url, target: '_blank', rel: 'noreferrer' }, h('text', { x, y: y + stageH - 8, 'font-size': 12, fill: curColor, 'text-decoration': 'underline' }, text)))
         x += width + 16
       }
     }
@@ -542,7 +544,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
       const diaHalfW = 68
       const diaHalfH = 30
       const diaCx = SPINE
-      const diaY = y + STAGE_H + 20 + diaHalfH
+      const diaY = y + stageH + 20 + diaHalfH
       shapes.push(
         h('polygon', {
           points: `${String(diaCx)},${String(diaY - diaHalfH)} ${String(diaCx + diaHalfW)},${String(diaY)} ${String(diaCx)},${String(diaY + diaHalfH)} ${String(diaCx - diaHalfW)},${String(diaY)}`,
@@ -552,7 +554,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
         }),
         h('text', { x: diaCx, y: diaY + 4, 'text-anchor': 'middle', 'font-size': 11.5, fill: rejected ? warnColor : passed ? okColor : plain }, decision.question),
       )
-      arrow(SPINE, y + STAGE_H + 2, SPINE, diaY - diaHalfH - 2, downColor)
+      arrow(SPINE, y + stageH + 2, SPINE, diaY - diaHalfH - 2, downColor)
       // 菱形 → 下一状态（走「是」）: the next stage draws this arrow itself,
       // from the diamond's bottom vertex, so the run of arrows never doubles up.
       const nextY = diaY + diaHalfH + 34
@@ -579,10 +581,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
       return
     }
 
-    lastBottom = y + STAGE_H
+    lastBottom = y + stageH
     lastColor = passed ? okColor : reached ? downColor : plain
     lastSolid = reached
-    y += STAGE_H + GAP
+    y += stageH + GAP
   })
 
   // 终态
@@ -591,7 +593,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
   const endTone = delivered ? { color: okColor, background: 'rgba(30,142,62,0.14)' } : { color: plain, background: 'rgba(138,145,156,0.10)' }
   arrow(SPINE, lastSolid ? lastBottom + 2 : lastBottom, SPINE, endY - 4, delivered ? okColor : lastColor, !lastSolid)
   shapes.push(
-    h('rect', { x: NODE_X, y: endY, width: NODE_W, height: 52, rx: 26, fill: endTone.background, stroke: endTone.color, 'stroke-width': 1.6 }),
+    h('rect', { x: NODE_X, y: endY, width: NODE_W, height: 52, rx: 8, fill: endTone.background, stroke: endTone.color, 'stroke-width': 1.6 }),
     h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : tr('campaign.endOpen')),
     h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : tr('campaign.endOpenNote'), textRoom, 11.5)),
   )
@@ -624,14 +626,13 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   const blockOf = (row: CampaignRow): unknown => {
     const rowCurrent = row.stages.find((stage) => stage.id === row.current)
     const rowDone = row.stages.filter((stage) => stage.status === 'done').length
-    const banner = h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '12px 14px', marginBottom: 12, background: C_FILL } },
+    // 没台账的机器，SVG 里已经有主控和文件清单，别再套一层同样的抬头。
+    const banner = row.inferred === true ? null : h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '12px 14px', marginBottom: 12, background: C_FILL } },
       h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' } },
         h('strong', { style: { fontSize: 15 } }, row.batch),
         h('span', { style: { color: C_SOFT } }, tr('campaign.machine').replace('{machine}', row.machine)),
         h('span', { style: { color: C_SOFT } }, `${tr('campaign.progress')} ${String(rowDone)}/${String(row.stages.length)}`)),
-      row.inferred === true
-        ? h('div', { style: { marginTop: 6, color: STAGE_STUCK } }, tr('campaign.noLedger'))
-        : h('div', { style: { marginTop: 6, color: C_TEXT } },
+      h('div', { style: { marginTop: 6, color: C_TEXT } },
           `${tr('campaign.now')}：${rowCurrent === undefined ? row.current : rowCurrent.label}`,
           rowCurrent === undefined ? null : h('span', { style: { ...stageTone(rowCurrent.status), marginLeft: 8, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${rowCurrent.status}`))),
       h('div', { style: { marginTop: 4, color: C_SOFT, fontSize: 12 } },
@@ -665,12 +666,20 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       row.machine.trim().toLowerCase() === machine.trim().toLowerCase() && collabIsMainControl(row))
     if (rows.length === 0) return null
     const sorted = [...rows].sort((left, right) => String(right.leadLastActivityAt ?? '').localeCompare(String(left.leadLastActivityAt ?? '')))
-    // 在跑的排在最前，一个都不省略；已收口的收进折叠行，免得把在跑的埋了。
-    const running = sorted.filter((row) => collabIsActive(row))
-    const closed = sorted.filter((row) => !collabIsActive(row))
+    // 在跑的排前面，今天动过的跟着，更早的收进折叠行。
+    const today = (row: CollabRow): boolean => {
+      const at = row.leadLastActivityAt
+      return at !== null && Date.now() - Date.parse(at) < 24 * 3600 * 1000
+    }
+    // 没走完纪律就是一个没做完的批：在跑、停住、被卡，都算还在场上。
+    const open = sorted.filter((row) => !/^(done|completed)$/i.test(row.leadState) && row.leadState !== 'failed')
+    const running = open.filter((row) => collabIsActive(row))
+    const stopped = open.filter((row) => !collabIsActive(row) && today(row))
+    const closed = sorted.filter((row) => !open.includes(row) || (!collabIsActive(row) && !today(row)))
     const lineOf = (row: CollabRow): unknown => {
+      const isLive = collabIsActive(row)
       const done = /^(done|completed)$/i.test(row.leadState)
-      const tone = collabIsActive(row)
+      const tone = isLive
         ? { color: STAGE_RUN, background: STAGE_RUN_BG, label: tr('campaign.sessionRunning') }
         : done
           ? { color: STAGE_DONE, background: STAGE_DONE_BG, label: tr('campaign.sessionDone') }
@@ -685,10 +694,13 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         h('span', { style: { fontSize: 11.5, color: C_SOFT, whiteSpace: 'nowrap', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' } }, dir),
         h('span', { style: { fontSize: 11.5, color: C_SOFT, whiteSpace: 'nowrap' } }, last))
     }
+    const head = `${tr('campaign.sessions')}：${String(sorted.length)} ${tr('campaign.sessionUnit')} · ${String(running.length)} ${tr('campaign.sessionRunning')}`
     return h('div', { style: { marginTop: 10, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
-      h('div', { style: { fontSize: 12, color: C_SOFT, marginBottom: 2 } },
-        `${tr('campaign.sessions')}：${String(running.length)} ${tr('campaign.sessionRunning')} / ${String(closed.length)} ${tr('campaign.sessionClosed')}`),
+      h('div', { style: { fontSize: 12, color: C_SOFT, marginBottom: 2 } }, head),
       ...running.map(lineOf),
+      stopped.length === 0 ? null : h('details', { open: true, style: { marginTop: 6 } },
+        h('summary', { style: { cursor: 'pointer', fontSize: 11.5, color: C_SOFT } }, `${tr('campaign.sessionStalled')} · ${String(stopped.length)} ${tr('campaign.sessionUnit')}`),
+        ...stopped.map(lineOf)),
       closed.length === 0 ? null : h('details', { style: { marginTop: 6 } },
         h('summary', { style: { cursor: 'pointer', fontSize: 11.5, color: C_SOFT } }, `${tr('campaign.sessionClosedTitle')} ${String(closed.length)} ${tr('campaign.sessionUnit')}`),
         ...closed.map(lineOf)))
