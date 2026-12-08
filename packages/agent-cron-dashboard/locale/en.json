@@ -47,6 +47,7 @@
   "collab.scope.active": "Active only",
   "collab.scope.all": "All (with idle)",
   "collab.activeNow": "Active",
+  "collab.openRecent": "open in the last 4h",
   "collab.idleHidden": "idle hidden",
   "collab.dupMerged": "duplicates merged",
   "collab.dir": "dir",

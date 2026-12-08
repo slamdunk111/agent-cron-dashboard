@@ -607,8 +607,22 @@ function collabLegendOf(h: H, tr: Tr): unknown {
  * Inside a machine row every lead is a card with its workers as chips, so the
  * colour, the child tasks and the failure终点 are all spelled out in text.
  */
-export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr, machineOrder?: readonly string[]): unknown {
+export function collabGraphOf(
+  h: H,
+  rows: readonly CollabRow[],
+  tr: Tr,
+  machineOrder?: readonly string[],
+  allRows?: readonly CollabRow[],
+): unknown {
   const lanes = new Map<string, CollabRow[]>()
+  // Every session of the host, drawn or not: the machine header counts the open
+  // ones separately from the running ones.
+  const openedByMachine = new Map<string, CollabRow[]>()
+  for (const row of allRows ?? rows) {
+    const list = openedByMachine.get(row.machine) ?? []
+    list.push(row)
+    openedByMachine.set(row.machine, list)
+  }
   // Leads that actually have workers first (most children first), then the
   // freshest activity: a machine row reads as "what is running" at the top.
   const ordered = [...rows].sort((left, right) =>
@@ -637,7 +651,11 @@ export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr, machineO
     },
     h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', marginBottom: 8, flexWrap: 'wrap' } },
       h('strong', { className: 'collab-machine', style: { fontSize: 14 } }, `${tr('collab.machine')} ${machine}`),
-      txt(h, 'span', STYLES.muted, `${String(leads.length)} ${tr('collab.leadsUnit')} · ${String(leads.reduce((sum, lead) => sum + lead.workers.length, 0))} ${tr('collab.workersUnit')}`)),
+      // Two numbers on purpose: how many are working this minute, and how many
+      // sessions are still open on the host. Four open terminals with one agent
+      // running used to read as "1 个活跃会话", which is what made the numbers
+      // look wrong.
+      txt(h, 'span', STYLES.muted, `${String(leads.length)} ${tr('collab.leadsUnit')} · ${tr('collab.openRecent')} ${String(recentOpenOf(openedByMachine.get(machine) ?? []))} · ${String(leads.reduce((sum, lead) => sum + lead.workers.length, 0))} ${tr('collab.workersUnit')}`)),
     ...leads.map((lead) => collabLeadCard(h, lead, tr))))
   )
 }
@@ -701,10 +719,10 @@ function inspectOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions:
         'aria-pressed': view.collabScope === scope,
         onClick: () => actions.setFilter('collabScope', scope),
       }, tr(`collab.scope.${scope}`))),
-      txt(h, 'span', STYLES.muted, `${tr('collab.activeNow')}: ${String(collabScoped(snapshot.collab ?? [], 'active').rows.length)} · ${tr('collab.idleHidden')}: ${String(collabScope.hidden)} · ${tr('collab.dupMerged')}: ${String(collabScope.merged)}`)),
+      txt(h, 'span', STYLES.muted, `${tr('collab.activeNow')}: ${String(collabScoped(snapshot.collab ?? [], 'active').rows.length)} · ${tr('collab.openRecent')}: ${String(recentOpenOf(snapshot.collab ?? []))} · ${tr('collab.idleHidden')}: ${String(collabScope.hidden)} · ${tr('collab.dupMerged')}: ${String(collabScope.merged)}`)),
     collabScope.rows.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.collabActive'))
-      : collabGraphOf(h, collabScope.rows, tr, snapshot.fleet.health.map((row) => hostLabel(row.sourceId).replace(/（.*）$/, ''))),
+      : collabGraphOf(h, collabScope.rows, tr, snapshot.fleet.health.map((row) => hostLabel(row.sourceId).replace(/（.*）$/, '')), snapshot.collab ?? []),
     capMark(h, (snapshot.collab ?? []).length, PAGE_CAPS.collabLeads, tr),
     // The detail table keeps the idle sessions too (进行中 first): "which
     // session is this, who started it" must stay answerable for the sessions
@@ -818,6 +836,31 @@ function drawerOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, actions: 
  * @param tr - dictionary lookup.
  * @param actions - control callbacks.
  */
+/**
+ * How many sessions are still "open": written to inside the window, whether or
+ * not the agent is working right now. The 45-minute rule above answers "who is
+ * running this minute"; a session that finished half an hour ago and sits in a
+ * terminal is still open, and counting only the first made a host with four open
+ * sessions read as one.
+ */
+const OPEN_WINDOW_MS = 4 * 60 * 60 * 1000
+
+/** Count the sessions written to inside `OPEN_WINDOW_MS`. */
+function recentOpenOf(rows: readonly CollabRow[]): number {
+  const now = Date.now()
+  const seen = new Set<string>()
+  let count = 0
+  for (const row of rows) {
+    const at = row.leadLastActivityAt === null || row.leadLastActivityAt === undefined ? Number.NaN : Date.parse(row.leadLastActivityAt)
+    if (Number.isNaN(at) || now - at > OPEN_WINDOW_MS || now - at < -OPEN_WINDOW_MS) continue
+    const key = row.leadId === '' ? `cwd:${row.leadCwd}` : row.leadId
+    if (seen.has(key)) continue
+    seen.add(key)
+    count += 1
+  }
+  return count
+}
+
 export function buildPage(h: H, input: PageInput, tr: Tr, actions: Actions): unknown {
   const { snapshot, view } = input
   const body = snapshot === null
