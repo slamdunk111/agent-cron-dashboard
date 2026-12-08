@@ -278,7 +278,13 @@ const COLLAB = { laneWidth: 460, leadWidth: 190, leadHeight: 44, workerWidth: 17
  */
 export function collabGraphOf(h: H, rows: readonly CollabRow[], tr: Tr): unknown {
   const lanes = new Map<string, CollabRow[]>()
-  for (const row of rows) {
+  // Leads that actually have workers first (most children first), then the
+  // freshest activity: the unconnected majority sinks to the bottom instead of
+  // burying the few edges the graph exists for.
+  const ordered = [...rows].sort((left, right) =>
+    right.workers.length - left.workers.length
+    || String(right.leadLastActivityAt ?? '').localeCompare(String(left.leadLastActivityAt ?? '')))
+  for (const row of ordered) {
     const lane = lanes.get(row.machine) ?? []
     lane.push(row)
     lanes.set(row.machine, lane)
