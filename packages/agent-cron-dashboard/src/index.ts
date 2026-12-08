@@ -41,6 +41,7 @@ import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } fr
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
 import { fetchGithubRunner, GithubProvider, spawnGhApi } from './community/github.ts'
 import { fetchGitcodeRunner, GitcodeProvider } from './community/gitcode.ts'
+import { makeCiRunner, withCommandCi } from './community/ci.ts'
 import { makePrWatchService, watchKey, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
 import { startIssueWatch, type IssueWatchHandle } from './community/community-row.ts'
 import { resolveIdentities, tokenOf } from './community/identity.ts'
@@ -186,6 +187,7 @@ const agentLedgerStageRecord = z.object({
   label: z.string(),
   status: z.enum(['done', 'running', 'rejected', 'stopped', 'unknown', 'pending']),
   rows: z.number().int().nonnegative(),
+  rounds: z.number().int().nonnegative().default(0),
   p0: z.number().int().nonnegative(),
   p1: z.number().int().nonnegative(),
   p2: z.number().int().nonnegative(),
@@ -705,7 +707,10 @@ export function apply(ctx: Context, raw: Config = {}): void {
         if (tables !== undefined) {
           // The route reads the provider through a module-level holder, so the
           // mount works on any context (ctx.set needs a declared service key).
-          uiSnapshotProvider = () => snapshotOf(tables)
+          // The CI mode of a PR row comes from the profile (`watch.ci`), not
+          // from the record: the record only carries the rollup value.
+          const ciPlan = service?.config.watch.ci
+          uiSnapshotProvider = () => snapshotOf(tables, new Date(), ciPlan)
           resolve(tables)
           return
         }
@@ -915,10 +920,17 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
     if (gitcodeProvider === undefined) {
       log('health community:gitcode state=down message="no usable GitCode token (identity missing or tokenEnv unset); GitCode PRs stay unread"')
     }
+    // Command CIs run at the source, before the snapshot reaches the queue: the
+    // stored row then carries a real rollup instead of `none`.
+    const ciRunner = makeCiRunner({ log })
+    const ciPlan = config.watch.ci
     watch = makePrWatchService({
       prTable: tables.pr,
       cursors: tables.cursors,
-      sources: gitcodeProvider === undefined ? { github: provider } : { github: provider, gitcode: gitcodeProvider },
+      sources:
+        gitcodeProvider === undefined
+          ? { github: withCommandCi(provider, ciPlan, ciRunner) }
+          : { github: withCommandCi(provider, ciPlan, ciRunner), gitcode: withCommandCi(gitcodeProvider, ciPlan, ciRunner) },
       log,
     })
     service.prWatch = watch

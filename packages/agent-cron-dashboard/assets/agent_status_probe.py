@@ -1029,12 +1029,27 @@ def parse(path):
         if mine:
             status = mine[-1]["status"]
         seconds = [entry["durationSec"] for entry in mine if entry["durationSec"]]
+        # The ledger names its rounds "R1"/"R2"/…; the highest number it spelled
+        # out for this stage is the round count. A stage with rows but no R token
+        # reads 1 (it happened, the ledger just did not number it).
+        rounds = 0
+        for entry in mine:
+            for hit in re.findall(r"(?<![A-Za-z0-9])R(\d{1,2})(?![0-9])", entry["text"]):
+                rounds = max(rounds, int(hit))
+        for verdict in verdicts:
+            if verdict["stage"] != name:
+                continue
+            for hit in re.findall(r"(?<![A-Za-z0-9])R(\d{1,2})(?![0-9])", verdict.get("text") or ""):
+                rounds = max(rounds, int(hit))
+        if rounds == 0 and mine:
+            rounds = 1
         stages.append(
             {
                 "id": name,
                 "label": label,
                 "status": status,
                 "rows": len(mine),
+                "rounds": rounds,
                 "findings": findings,
                 "executors": sorted({entry["executor"] for entry in mine if entry["executor"]})[:3],
                 "at": next((entry["at"] for entry in mine if entry["at"]), None),

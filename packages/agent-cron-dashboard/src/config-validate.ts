@@ -139,7 +139,14 @@ export interface WorkbenchConfig {
   /** P9 addendum 0: the production switch the smoke used to inject through RowOptions. */
   withFleet: boolean
   identities: IdentityConfig[]
-  watch: { repos: string[]; issuePollIntervalMs: number; prPollIntervalMs: number; seedIntervalMs: number }
+  watch: {
+    repos: string[]
+    /** Per-repo CI declaration, keyed `owner/repo` or `platform/owner/repo`. */
+    ci: Record<string, { kind: 'platform' | 'command'; command?: string; host?: string; cwd?: string; timeoutMs: number }>
+    issuePollIntervalMs: number
+    prPollIntervalMs: number
+    seedIntervalMs: number
+  }
   fleet: FleetSourceConfigResolved[]
   poll: { fleetIntervalMs: number; backoffMaxMs: number }
   analysis: { llm: { enabled: boolean }; greenRunsToVerify: number; retentionDays: number }
@@ -274,7 +281,31 @@ export function validateWorkbenchConfig(value: unknown): WorkbenchConfig {
 
   const rawWatch = value.watch
   if (rawWatch !== undefined && !isRecord(rawWatch)) throw new ConfigValidationError('$.watch', 'expected object')
-  if (rawWatch !== undefined) rejectUnknownKeys('$.watch', rawWatch, ['repos', 'issuePollIntervalMs', 'prPollIntervalMs', 'seedIntervalMs'])
+  if (rawWatch !== undefined) rejectUnknownKeys('$.watch', rawWatch, ['repos', 'ci', 'issuePollIntervalMs', 'prPollIntervalMs', 'seedIntervalMs'])
+  const ci: WorkbenchConfig['watch']['ci'] = {}
+  if (rawWatch?.ci !== undefined) {
+    if (!isRecord(rawWatch.ci)) throw new ConfigValidationError('$.watch.ci', 'expected object')
+    for (const [key, spec] of Object.entries(rawWatch.ci)) {
+      const path = `$.watch.ci[${key}]`
+      if (!/^((github|gitcode)\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(key)) {
+        throw new ConfigValidationError(path, 'expected "owner/repo" or "platform/owner/repo"')
+      }
+      if (!isRecord(spec)) throw new ConfigValidationError(path, 'expected object')
+      rejectUnknownKeys(path, spec, ['kind', 'command', 'host', 'cwd', 'timeoutMs'])
+      const kind = spec.kind === undefined ? 'platform' : spec.kind
+      if (kind !== 'platform' && kind !== 'command') throw new ConfigValidationError(`${path}.kind`, 'expected platform|command')
+      if (kind === 'command' && spec.command === undefined) {
+        throw new ConfigValidationError(`${path}.command`, 'a command CI needs its command')
+      }
+      ci[key] = {
+        kind,
+        ...(spec.command === undefined ? {} : { command: strAt(`${path}.command`, spec.command, 1, 4096) }),
+        ...(spec.host === undefined ? {} : { host: strAt(`${path}.host`, spec.host, 1, 200) }),
+        ...(spec.cwd === undefined ? {} : { cwd: strAt(`${path}.cwd`, spec.cwd, 1, 1024) }),
+        timeoutMs: intIn(`${path}.timeoutMs`, spec.timeoutMs, 1000, 3600000, 120000),
+      }
+    }
+  }
   const repos: string[] = []
   if (rawWatch?.repos !== undefined) {
     if (!Array.isArray(rawWatch.repos)) throw new ConfigValidationError('$.watch.repos', 'expected array')
@@ -323,6 +354,7 @@ export function validateWorkbenchConfig(value: unknown): WorkbenchConfig {
     identities,
     watch: {
       repos,
+      ci,
       issuePollIntervalMs: intIn('$.watch.issuePollIntervalMs', rawWatch?.issuePollIntervalMs, 60000, 86400000, 300000),
       prPollIntervalMs: intIn('$.watch.prPollIntervalMs', rawWatch?.prPollIntervalMs, 60000, 86400000, 300000),
       seedIntervalMs: intIn('$.watch.seedIntervalMs', rawWatch?.seedIntervalMs, 60000, 86400000, 900000),

@@ -102,6 +102,7 @@ export interface ProbeLedgerStage {
   readonly label?: string
   readonly status?: string
   readonly rows?: number
+  readonly rounds?: number
   readonly findings?: { readonly p0?: number; readonly p1?: number; readonly p2?: number; readonly p3?: number }
   readonly executors?: readonly string[]
   readonly at?: string | null
@@ -552,6 +553,7 @@ export class AgentStatusSshAdapter implements FleetSource {
         p2: stage.findings?.p2 ?? 0,
         p3: stage.findings?.p3 ?? 0,
         executors: (stage.executors ?? []).filter((name): name is string => typeof name === 'string'),
+        rounds: typeof stage.rounds === 'number' ? stage.rounds : 0,
         at: stage.at ?? null,
         spentSec: typeof stage.spentSec === 'number' ? stage.spentSec : null,
         evidence: stage.evidence === null || stage.evidence === undefined ? null : this.mask(stage.evidence),

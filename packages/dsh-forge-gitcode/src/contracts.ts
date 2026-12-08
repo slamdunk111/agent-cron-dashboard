@@ -69,6 +69,10 @@ export interface ChangeRequestSnapshot {
   readonly reviewDecision: ReviewDecision
   readonly checks: readonly ChangeRequestCheck[]
   readonly checksRollup: ChecksRollup
+  /** Reviewer logins the merge gate waits on (optional: not every host reports it). */
+  readonly reviewers?: readonly string[]
+  /** Comment count on the thread, when the host reports one. */
+  readonly commentCount?: number
   readonly checksTruncated: boolean
   readonly unresolvedThreads: number
   readonly updatedAt: string

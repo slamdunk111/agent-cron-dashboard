@@ -21,6 +21,7 @@ import type { ChangeEvent } from '../../../../contracts/events.ts'
 import type { CampaignRow, CampaignStageRow } from './data.ts'
 import type { AgentCollabRecord, AgentLedgerRecord, AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
 import { maskSecrets } from '../fleet/secret-mask.ts'
+import { ciModeOf, type CiMode, type CiSpec } from '../community/ci.ts'
 import { decodeEventKey } from '../fleet/event-key.ts'
 
 /** Route path the page (P7b) and the probe fetch the snapshot from. */
@@ -79,6 +80,11 @@ export interface PrRow {
   readonly mergeability: string
   readonly reviewDecision: string
   readonly checksRollup: string
+  /**
+   * Where the rollup comes from: the platform's own checks, a private command,
+   * nothing usable (`no-endpoint`), or nothing declared.
+   */
+  readonly ciMode?: CiMode
   /** Reviewers the merge gate waits on (real names, never "platform N/A"). */
   readonly reviewers?: readonly string[]
   /** Comments on the thread. */
@@ -258,7 +264,11 @@ function keyOf(row: { platform: string; owner: string; repo: string; number: num
  * @param tables - opened tables (`p7Tables(service)` hands them over).
  * @param now - generation instant (injected for tests).
  */
-export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiSnapshot {
+export function snapshotOf(
+  tables: Partial<DomainTables>,
+  now = new Date(),
+  ciPlan?: Readonly<Record<string, CiSpec>>,
+): UiSnapshot {
   const missing: string[] = []
 
   const prRows = rowsOf(tables.pr)
@@ -290,6 +300,9 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     mergeability: row.mergeability,
     reviewDecision: row.reviewDecision,
     checksRollup: row.checksRollup,
+    // A GitCode repo without a private CI command reads `no-endpoint`: its API
+    // really has no checks endpoint (measured), so "未配置" would blame the user.
+    ciMode: ciModeOf(ciPlan, { platform: row.platform, owner: row.owner, repo: row.repo }),
     reviewers: row.reviewers ?? [],
     commentCount: row.commentCount ?? 0,
     updatedAt: row.updatedAt,
@@ -348,6 +361,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
       label: stage.label,
       status: stage.status,
       rows: stage.rows,
+      rounds: stage.rounds ?? 0,
       p0: stage.p0,
       p1: stage.p1,
       p2: stage.p2,

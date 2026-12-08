@@ -203,9 +203,10 @@ describe('buildPage layout branches', () => {
     const snapshot: UiSnapshot = { ...FULL, community: { pr: [gitcodeOpen, PR_ROW], issue: [] } }
     const tree = buildPage(h, inputOf(snapshot), translate, recordingActions())
     expect(findByText(tree, 'GC o/r#7', 'td')).toBeDefined()
-    // GitCode has no CI endpoint of its own: the cell says "not configured",
-    // which is actionable, instead of shrugging with "platform N/A".
-    expect(findByText(tree, en['ci.unconfigured'], 'td')).toBeDefined()
+    // GitCode has no CI endpoint of its own (measured 404 on api/v5): the cell
+    // says so and points at the private CI command, instead of blaming the user
+    // with "not configured".
+    expect(findByText(tree, en['ci.noEndpoint'], 'td')).toBeDefined()
     // A submitted PR reads 待合入; a draft reads 草稿中 — never the old "待修".
     expect(findByText(tree, en['pr.statePendingMerge'], 'td')).toBeDefined()
     // A PR with no pending reviewer says so in words, with the comment count.

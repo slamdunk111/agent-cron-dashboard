@@ -195,6 +195,7 @@ export function prStateKey(state: string, draft: boolean): string {
  */
 export function ciKey(rollup: string, mode: string): string {
   if (mode === 'none') return 'ci.unconfigured'
+  if (mode === 'no-endpoint') return 'ci.noEndpoint'
   if (rollup === 'none') return 'ci.notRun'
   if (rollup === 'pending') return 'ci.pending'
   if (rollup === 'success') return 'ci.success'

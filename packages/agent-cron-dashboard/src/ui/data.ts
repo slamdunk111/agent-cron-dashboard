@@ -195,6 +195,7 @@ export interface CampaignStageRow {
   readonly label: string
   readonly status: string
   readonly rows: number
+  readonly rounds: number
   readonly p0: number
   readonly p1: number
   readonly p2: number

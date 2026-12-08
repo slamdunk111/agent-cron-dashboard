@@ -291,6 +291,8 @@ export interface AgentLedgerStageRecord {
   readonly status: 'done' | 'running' | 'rejected' | 'stopped' | 'unknown' | 'pending'
   /** Ledger rows that land in this stage. */
   readonly rows: number
+  /** Rounds the ledger spelled out for the stage (highest "R<n>", 1 when unnumbered). */
+  readonly rounds: number
   /** Issue counters the ledger spelled out for this stage (0 when it named none). */
   readonly p0: number
   readonly p1: number

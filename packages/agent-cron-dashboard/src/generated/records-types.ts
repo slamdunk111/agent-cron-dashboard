@@ -49,7 +49,12 @@ export interface PrSnapshot {
   readonly mergeability: 'mergeable' | 'conflicting' | 'unknown'
   readonly reviewDecision: 'approved' | 'changes-requested' | 'review-required' | 'none'
   readonly checksRollup: 'none' | 'pending' | 'success' | 'failure'
+  /**
+   * Reviewers the merge gate still waits on (GitCode `approval_reviewers`,
+   * GitHub review authors). Optional: rows collected before P10 lack it.
+   */
   readonly reviewers?: readonly string[]
+  /** Comments the host reports on the change request. */
   readonly commentCount?: number
   readonly headSha: string
   /** ISO 8601 of the host's last update. */
@@ -96,7 +101,9 @@ export interface FleetJobRecord {
   readonly lastStatus: FleetRunStatus | null
   /** Consecutive `ok` runs since the last non-ok run; drives the verify rule of P6. */
   readonly greenStreak: number
+  /** What the job does, in words (prompt head or script name). */
   readonly description?: string | null
+  /** Newest-first outcome of the last runs, at most 10 (newest first). */
   readonly recentRuns?: readonly { readonly at: string; readonly status: FleetRunStatus }[]
   /** ISO 8601 of the last collection. */
   readonly collectedAt: string
@@ -278,8 +285,16 @@ export interface AgentCollabRecord {
   readonly leadState: string
   /** Lead cwd, or null. */
   readonly leadCwd: string | null
+  /** ISO 8601 of the session's first record (when it was started), or null. */
+  readonly leadStartedAt?: string | null
+  /** How the session was opened (`interactive`, `task`, `hook`, …), or null. */
+  readonly leadOrigin?: string | null
+  /** Clipped copy of the session's first human prompt (who started it, why), or null. */
+  readonly leadFirstPrompt?: string | null
   /** ISO 8601 of the lead's last observed activity, or null. */
   readonly leadLastActivityAt: string | null
+  /** The session file was written inside the probe's active window (running now). */
+  readonly leadActive?: boolean | null
   /** Waiting-on counts from the latest lifecycle, or null when unknown. */
   readonly waitingChildren: number | null
   readonly waitingBackground: number | null
@@ -288,4 +303,46 @@ export interface AgentCollabRecord {
   readonly workers: readonly AgentCollabWorkerRecord[]
   /** The probe hit a cap this round (named truncation, B2 carry-over). */
   readonly truncated: boolean
+}
+
+/** One step of the owner's execution discipline, as the 主控台账 spells it. */
+export interface AgentLedgerStageRecord {
+  /** `plan` | `dual` | `review` | `implement` | `report` | `pr`. */
+  readonly id: string
+  readonly label: string
+  /** The verdict of the stage's **last** ledger row (the ledger is chronological). */
+  readonly status: 'done' | 'running' | 'rejected' | 'stopped' | 'unknown' | 'pending'
+  /** Ledger rows that land in this stage. */
+  readonly rows: number
+  /** Issue counters the ledger spelled out for this stage (0 when it named none). */
+  readonly p0: number
+  readonly p1: number
+  readonly p2: number
+  readonly p3: number
+  /** Who ran it (`doubao CLI`, `claude CLI`, `看门狗`, …); empty when unnamed. */
+  readonly executors: readonly string[]
+  /** The first timestamp cell of the stage, verbatim from the ledger. */
+  readonly at: string | null
+  readonly spentSec: number | null
+  /** The last row's text, clipped: the evidence, never a rewrite of it. */
+  readonly evidence: string | null
+  /** A GO that came with the owner's word attached (a self-cut GO reads false). */
+  readonly ownerGo: boolean
+  readonly urls: readonly string[]
+}
+
+/** One batch of the OMO 主控台账: the campaign view (作战全景图, 2026-12-09). */
+export interface AgentLedgerRecord {
+  readonly sourceId: string
+  readonly machine: string
+  readonly batch: string
+  readonly file: string
+  /** The step the batch is on now, projected from the ledger's own rows. */
+  readonly current: string
+  readonly updatedAt: string
+  readonly ageHours: number | null
+  readonly rows: number
+  readonly stages: readonly AgentLedgerStageRecord[]
+  readonly revise: readonly { readonly at: string | null; readonly text: string; readonly status: string }[]
+  readonly prs: readonly { readonly number: number; readonly url: string | null }[]
 }

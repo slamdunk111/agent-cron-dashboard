@@ -383,7 +383,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       h('div', { style: { marginTop: 2, color: C_TEXT, fontSize: 13 } },
         `${tr('campaign.issues')}：${total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`}`),
       h('div', { style: { marginTop: 2, color: C_SOFT, fontSize: 12 } },
-        `${tr('campaign.rows')} ${String(stage.rows)} 条${stage.at === null ? '' : ` · ${tr('campaign.firstAt')} ${stage.at}`}${stage.spentSec === null ? '' : ` · ${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`}`
+        `${stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)} 轮 · ` : ''}${tr('campaign.rows')} ${String(stage.rows)} 条${stage.at === null ? '' : ` · ${tr('campaign.firstAt')} ${stage.at}`}${stage.spentSec === null ? '' : ` · ${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`}`
         + (stage.id === 'review' && stage.status === 'done' ? ` · ${stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')}` : '')),
       stage.evidence === null ? null : h('div', { style: { marginTop: 4, color: C_FAINT, fontSize: 12, lineHeight: 1.5 } }, `${tr('campaign.evidence')}：${stage.evidence}`),
     ]
@@ -431,7 +431,9 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
   const rows = pr.map((row) => {
     // The render gate: GitCode has no check-run endpoint, so a repo gets a CI
     // reading only when one is configured (see the hint under the title).
-    const ciMode = row.platform === 'gitcode' ? 'none' : 'platform'
+    // The server already resolved the mode from `watch.ci` (platform checks,
+    // a private CI command, or a platform that has no checks endpoint at all).
+    const ciMode = row.ciMode ?? (row.platform === 'gitcode' ? 'no-endpoint' : 'platform')
     const reviewerNames = row.reviewers ?? []
     const reviewers = reviewerNames.length === 0
       ? tr('pr.reviewerNone')
@@ -451,7 +453,7 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
     h('h3', { style: STYLES.sectionTitle }, tr('tab.communityPr')),
     txt(h, 'p', STYLES.hint, tr('pr.hint')),
     h('div', { style: STYLES.controls },
-      filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
+      filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions, (option) => `platform.${option}`),
       filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions, (option) => prStateKey(option, false))),
     txt(h, 'p', STYLES.hint, tr('pr.pieHint')),
     communityPiesOf(h, snapshot.community.pr, tr('pr.pieRepo'), tr('pr.pieState'), tr, (state) => prStateKey(state, false)),
@@ -478,7 +480,7 @@ function communityIssueOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, a
     h('h3', { style: STYLES.sectionTitle }, tr('tab.communityIssue')),
     txt(h, 'p', STYLES.hint, tr('issue.hint')),
     h('div', { style: STYLES.controls },
-      filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions),
+      filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions, (option) => `platform.${option}`),
       filterOf(h, tr('filters.state'), 'issueState', ['all', 'open', 'closed'], view, tr, actions, (option) => (option === 'open' ? 'issue.stateOpen' : stateKey(option)))),
     txt(h, 'p', STYLES.hint, tr('issue.pieHint')),
     communityPiesOf(h, snapshot.community.issue, tr('issue.pieRepo'), tr('issue.pieState'), tr, (state) => (state === 'open' ? 'issue.stateOpen' : `state.${state}`)),

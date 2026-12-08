@@ -76,6 +76,20 @@ export const Config = z.object({
   watch: z
     .object({
       repos: z.array(z.string()).default([]),
+      // Per-repo CI declaration, keyed `owner/repo` or `platform/owner/repo`:
+      // `kind: platform` reads the forge's own checks, `kind: command` runs the
+      // owner's private CI and maps its exit code onto the reading.
+      ci: z
+        .dict(
+          z.object({
+            kind: z.union(['platform', 'command'] as const).default('platform'),
+            command: z.string(),
+            host: z.string(),
+            cwd: z.string(),
+            timeoutMs: z.natural().min(1000).default(120000),
+          }),
+        )
+        .default({}),
       issuePollIntervalMs: z.natural().min(60000).default(300000),
       prPollIntervalMs: z.natural().min(60000).default(300000),
       seedIntervalMs: z.natural().min(60000).default(900000),
