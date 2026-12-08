@@ -207,7 +207,7 @@ export function withCommandCi(source: WatchSource, plan: Readonly<Record<string,
         }
         void runner.read(spec, ref, { sha: snapshot.headSha, branch: snapshot.headBranch }).then(
           (run) => {
-            listener(run === null ? update : { ...update, snapshot: { ...snapshot, checksRollup: run.status } })
+            listener(run === null ? update : { ...update, snapshot: { ...snapshot, checksRollup: run.status, checksDetail: run.detail } })
           },
           () => listener(update),
         )

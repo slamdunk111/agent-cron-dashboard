@@ -85,6 +85,8 @@ export interface PrRow {
    * nothing usable (`no-endpoint`), or nothing declared.
    */
   readonly ciMode?: CiMode
+  /** What a private CI read, e.g. `forecast-model-migration-ut-fast #373 成功`. */
+  readonly ciDetail?: string
   /** Reviewers the merge gate waits on (real names, never "platform N/A"). */
   readonly reviewers?: readonly string[]
   /** Comments on the thread. */
@@ -303,6 +305,7 @@ export function snapshotOf(
     // A GitCode repo without a private CI command reads `no-endpoint`: its API
     // really has no checks endpoint (measured), so "未配置" would blame the user.
     ciMode: ciModeOf(ciPlan, { platform: row.platform, owner: row.owner, repo: row.repo }),
+    ciDetail: row.checksDetail,
     reviewers: row.reviewers ?? [],
     commentCount: row.commentCount ?? 0,
     updatedAt: row.updatedAt,
@@ -374,6 +377,7 @@ export function snapshotOf(
     })),
     revise: row.revise.map((entry) => ({ at: entry.at, text: maskSecrets(entry.text), status: entry.status })),
     prs: row.prs.map((entry) => ({ number: entry.number, url: entry.url })),
+    ...(row.inferred === true ? { inferred: true, evidence: row.evidence ?? [] } : {}),
   })).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
 
   const collab: CollabRow[] = (collabRows ?? []).map((row) => ({

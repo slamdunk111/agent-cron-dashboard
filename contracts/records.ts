@@ -26,6 +26,8 @@ export interface PrSnapshot {
   readonly mergeability: 'mergeable' | 'conflicting' | 'unknown'
   readonly reviewDecision: 'approved' | 'changes-requested' | 'review-required' | 'none'
   readonly checksRollup: 'none' | 'pending' | 'success' | 'failure'
+  /** What a private CI read (build no. and result), when one is configured. */
+  readonly checksDetail?: string
   /**
    * Reviewers the merge gate still waits on (GitCode `approval_reviewers`,
    * GitHub review authors). Optional: rows collected before P10 lack it.
@@ -324,4 +326,8 @@ export interface AgentLedgerRecord {
   readonly stages: readonly AgentLedgerStageRecord[]
   readonly revise: readonly { readonly at: string | null; readonly text: string; readonly status: string }[]
   readonly prs: readonly { readonly number: number; readonly url: string | null }[]
+  /** True when the machine kept no 主控台账 and this batch is read off its report files. */
+  readonly inferred?: boolean
+  /** The files that reading came from, `MM-DD HH:MM｜name`, newest first. */
+  readonly evidence?: readonly string[]
 }

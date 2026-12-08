@@ -336,12 +336,12 @@ const C_FILL = 'var(--dsw-alias-bg-secondary, transparent)'
 
 /** The colour of one discipline stage (its own verdict, not a guess). */
 function stageTone(status: string): { color: string; background: string } {
-  if (status === 'done') return { color: '#1e8e3e', background: 'rgba(30,142,62,0.12)' }
-  if (status === 'running') return { color: '#247bbf', background: 'rgba(36,123,191,0.14)' }
-  if (status === 'rejected') return { color: '#b06000', background: 'rgba(214,140,0,0.14)' }
-  if (status === 'stopped') return { color: '#c5221f', background: 'rgba(197,34,31,0.12)' }
-  if (status === 'unknown') return { color: C_SOFT, background: 'rgba(91,100,114,0.12)' }
-  return { color: C_FAINT, background: 'rgba(138,145,156,0.10)' }
+  // 四种状态色，一种状态一个颜色，全页通用：绿=完成，蓝=在跑，橙=被退回/卡住，
+  // 灰=没开始或看不出来。不要再给每种状态单独调一个色。
+  if (status === 'done') return { color: STAGE_DONE, background: STAGE_DONE_BG }
+  if (status === 'running') return { color: STAGE_RUN, background: STAGE_RUN_BG }
+  if (status === 'rejected' || status === 'stopped') return { color: STAGE_STUCK, background: STAGE_STUCK_BG }
+  return { color: STAGE_IDLE, background: STAGE_IDLE_BG }
 }
 
 
@@ -373,6 +373,15 @@ function clipPx(text: string, max: number, size: number): string {
  * 状态 → 三个判定菱形（P0 清零？/ GO？/ 批报告过？），判定不过就从左侧报批道
  * 退回写 plan，走过的边走实线，没走的边虚线，当前状态加一圈高亮。
  */
+const STAGE_DONE = '#1e8e3e'
+const STAGE_DONE_BG = 'rgba(30,142,62,0.12)'
+const STAGE_RUN = '#247bbf'
+const STAGE_RUN_BG = 'rgba(36,123,191,0.14)'
+const STAGE_STUCK = '#b06000'
+const STAGE_STUCK_BG = 'rgba(214,140,0,0.14)'
+const STAGE_IDLE = '#8a919c'
+const STAGE_IDLE_BG = 'rgba(138,145,156,0.10)'
+
 function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): unknown {
   const W = 1020
   const PAD = 22
@@ -383,10 +392,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
   const STAGE_H = 100
   const GAP = 30
   const textRoom = NODE_W - 28
-  const plain = '#8a919c'
-  const okColor = '#1e8e3e'
-  const warnColor = '#b06000'
-  const curColor = '#247bbf'
+  const plain = STAGE_IDLE
+  const okColor = STAGE_DONE
+  const warnColor = STAGE_STUCK
+  const curColor = STAGE_RUN
 
   const current = batch.stages.find((stage) => stage.id === batch.current)
   const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
@@ -418,6 +427,36 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot): 
   }
 
   // 起始状态: the 派单 that opened this batch, with the 主控's own state on top.
+  if (batch.stages.length === 0) {
+    // 这台机没写 主控台账：不画六段，也不猜它走到哪一步，只把它的产物摊开。
+    const lines = (batch.evidence ?? []).slice(0, 5)
+    const boxH = 40 + lines.length * 21
+    const height = 8 + 84 + GAP + boxH + 14
+    shapes.push(
+      h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 42, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE, 'stroke-width': 1.6 }),
+      h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.machine}`),
+      h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.noLedger')} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 12.5)),
+      h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.file, textRoom - 120, 11.5)),
+      h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE }),
+      h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: STAGE_IDLE }, tr('campaign.master.inferred')),
+    )
+    const boxY = 8 + 84 + GAP
+    const boxShapes: unknown[] = [
+      h('rect', { x: NODE_X, y: boxY, width: NODE_W, height: boxH, rx: 10, fill: 'none', stroke: STAGE_IDLE, 'stroke-width': 1.2, 'stroke-dasharray': '6 4' }),
+      h('text', { x: NODE_X + 16, y: boxY + 24, 'font-size': 13, 'font-weight': 700, fill: 'inherit' }, tr('campaign.evidenceTitle')),
+    ]
+    lines.forEach((line, index) => {
+      boxShapes.push(h('text', { x: NODE_X + 16, y: boxY + 46 + index * 21, 'font-size': 11.5, fill: plain }, clipPx(line, textRoom, 11.5)))
+    })
+    return h('svg', {
+      viewBox: `0 0 ${String(W)} ${String(height)}`,
+      width: '100%',
+      role: 'img',
+      'aria-label': `${tr('tab.campaign')} ${batch.machine}`,
+      style: { maxWidth: '100%', height: 'auto', display: 'block' },
+    }, ...edges, ...shapes, ...boxShapes, ...labels)
+  }
+
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 42, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
     h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.batch}`),
@@ -590,9 +629,11 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         h('strong', { style: { fontSize: 15 } }, row.batch),
         h('span', { style: { color: C_SOFT } }, tr('campaign.machine').replace('{machine}', row.machine)),
         h('span', { style: { color: C_SOFT } }, `${tr('campaign.progress')} ${String(rowDone)}/${String(row.stages.length)}`)),
-      h('div', { style: { marginTop: 6, color: C_TEXT } },
-        `${tr('campaign.now')}：${rowCurrent === undefined ? row.current : rowCurrent.label}`,
-        rowCurrent === undefined ? null : h('span', { style: { ...stageTone(rowCurrent.status), marginLeft: 8, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${rowCurrent.status}`))),
+      row.inferred === true
+        ? h('div', { style: { marginTop: 6, color: STAGE_STUCK } }, tr('campaign.noLedger'))
+        : h('div', { style: { marginTop: 6, color: C_TEXT } },
+          `${tr('campaign.now')}：${rowCurrent === undefined ? row.current : rowCurrent.label}`,
+          rowCurrent === undefined ? null : h('span', { style: { ...stageTone(rowCurrent.status), marginLeft: 8, padding: '1px 8px', borderRadius: 10, fontSize: 12 } }, tr(`campaign.status.${rowCurrent.status}`))),
       h('div', { style: { marginTop: 4, color: C_SOFT, fontSize: 12 } },
         `${tr('campaign.ledgerAge')} ${formatTime(row.updatedAt)}（${formatAgo(row.updatedAt)}）· ${tr('campaign.rows')} ${String(row.rows)} ${tr('campaign.rowsUnit')} · ${row.file}`))
 
@@ -604,22 +645,83 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         campaignSvgOf(h, row, tr, snapshot)))
   }
 
-  const batch = batches[0] as CampaignRow
-  const older = batches.slice(1).map((row) => {
-    const rowCurrent = row.stages.find((stage) => stage.id === row.current)
-    const summary = `${row.batch} · ${rowCurrent === undefined ? row.current : rowCurrent.label} · ${tr(`campaign.status.${rowCurrent === undefined ? 'unknown' : rowCurrent.status}`)} · ${formatAgo(row.updatedAt)}`
-    return h('details', { style: { marginTop: 8, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
-      h('summary', { style: { cursor: 'pointer', fontSize: 12.5, color: C_TEXT } }, summary),
-      h('div', { style: { marginTop: 8 } }, blockOf(row)))
+  const ordered = [...batches].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  const known = ['gmk', 'thunder', 'macmini']
+  // 一台机可能只有会话、没有台账（也没新产物）：它照样得在这张图上有一块。
+  const machines = [...new Set([
+    ...ordered.map((row) => row.machine.trim()),
+    ...(snapshot.collab ?? []).filter((row) => collabIsMainControl(row)).map((row) => row.machine.trim()),
+  ])]
+  const rank = (machine: string): number => {
+    const index = known.indexOf(machine.trim().toLowerCase())
+    return index === -1 ? known.length : index
+  }
+  machines.sort((left, right) => rank(left) - rank(right) || left.localeCompare(right))
+
+  // 台账只记「按纪律在走」的批；机器上还挂着一堆主控会话，也得进这张图，
+  // 否则四五个 OMO 会话在跑，全景上只剩一个批次。
+  const sessionsOf = (machine: string): unknown => {
+    const rows = (snapshot.collab ?? []).filter((row) =>
+      row.machine.trim().toLowerCase() === machine.trim().toLowerCase() && collabIsMainControl(row))
+    if (rows.length === 0) return null
+    const sorted = [...rows].sort((left, right) => String(right.leadLastActivityAt ?? '').localeCompare(String(left.leadLastActivityAt ?? '')))
+    // 在跑的排在最前，一个都不省略；已收口的收进折叠行，免得把在跑的埋了。
+    const running = sorted.filter((row) => collabIsActive(row))
+    const closed = sorted.filter((row) => !collabIsActive(row))
+    const lineOf = (row: CollabRow): unknown => {
+      const done = /^(done|completed)$/i.test(row.leadState)
+      const tone = collabIsActive(row)
+        ? { color: STAGE_RUN, background: STAGE_RUN_BG, label: tr('campaign.sessionRunning') }
+        : done
+          ? { color: STAGE_DONE, background: STAGE_DONE_BG, label: tr('campaign.sessionDone') }
+          : { color: STAGE_STUCK, background: STAGE_STUCK_BG, label: tr('campaign.sessionStall') }
+      const title = row.leadTitle ?? row.leadFirstPrompt ?? row.leadId
+      const cwd = row.leadCwd ?? ''
+      const dir = cwd.length <= 50 ? cwd : `…${cwd.slice(-48)}`
+      const last = row.leadLastActivityAt === null ? '' : `${formatTime(row.leadLastActivityAt)}（${formatAgo(row.leadLastActivityAt)}）`
+      return h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', padding: '5px 0', borderTop: `1px solid ${C_LINE}` } },
+        h('span', { style: { ...tone, padding: '1px 8px', borderRadius: 9, fontSize: 11.5, whiteSpace: 'nowrap' } }, tone.label),
+        h('span', { style: { fontSize: 12.5, flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, title),
+        h('span', { style: { fontSize: 11.5, color: C_SOFT, whiteSpace: 'nowrap', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis' } }, dir),
+        h('span', { style: { fontSize: 11.5, color: C_SOFT, whiteSpace: 'nowrap' } }, last))
+    }
+    return h('div', { style: { marginTop: 10, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
+      h('div', { style: { fontSize: 12, color: C_SOFT, marginBottom: 2 } },
+        `${tr('campaign.sessions')}：${String(running.length)} ${tr('campaign.sessionRunning')} / ${String(closed.length)} ${tr('campaign.sessionClosed')}`),
+      ...running.map(lineOf),
+      closed.length === 0 ? null : h('details', { style: { marginTop: 6 } },
+        h('summary', { style: { cursor: 'pointer', fontSize: 11.5, color: C_SOFT } }, `${tr('campaign.sessionClosedTitle')} ${String(closed.length)} ${tr('campaign.sessionUnit')}`),
+        ...closed.map(lineOf)))
+  }
+
+
+  const sections = machines.map((machine) => {
+    const rows = ordered.filter((row) => row.machine.trim() === machine)
+    const newest = rows[0] as CampaignRow | undefined
+    const rest = rows.slice(1)
+    const head = h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', margin: '18px 0 8px' } },
+      h('strong', { style: { fontSize: 14.5 } }, machine),
+      newest === undefined
+        ? h('span', { style: { color: C_SOFT, fontSize: 12 } }, tr('campaign.emptyMachine'))
+        : h('span', { style: { color: C_SOFT, fontSize: 12 } },
+          `${String(rows.length)} ${tr('campaign.batchUnit')} · ${tr('campaign.ledgerAge')} ${formatTime(newest.updatedAt)}（${formatAgo(newest.updatedAt)}）`),
+      newest !== undefined && newest.inferred === true ? h('span', { style: { color: STAGE_STUCK, fontSize: 12 } }, tr('campaign.noLedger')) : null)
+    const others = rest.length === 0 ? null : h('div', { style: { marginTop: 10 } },
+      h('div', { style: { fontSize: 12, color: C_SOFT, marginBottom: 4 } }, tr('campaign.other')),
+      rest.map((row) => {
+        const rowCurrent = row.stages.find((stage) => stage.id === row.current)
+        const summary = `${row.batch} · ${rowCurrent === undefined ? row.current : rowCurrent.label} · ${tr(`campaign.status.${rowCurrent === undefined ? 'unknown' : rowCurrent.status}`)} · ${formatAgo(row.updatedAt)}`
+        return h('details', { style: { marginTop: 8, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
+          h('summary', { style: { cursor: 'pointer', fontSize: 12.5, color: C_TEXT } }, summary),
+          h('div', { style: { marginTop: 8 } }, blockOf(row)))
+      }))
+    return h('div', null, head, newest === undefined ? null : blockOf(newest), sessionsOf(machine), others)
   })
 
   return h('div', null,
     head,
-    blockOf(batch),
-    h('div', { style: { marginTop: 8, fontSize: 11.5, color: C_SOFT } }, tr('campaign.legend')),
-    batches.length <= 1 ? null : h('div', { style: { marginTop: 16 } },
-      h('div', { style: { fontSize: 12, color: C_SOFT, marginBottom: 4 } }, tr('campaign.other')),
-      older))
+    ...sections,
+    h('div', { style: { marginTop: 10, fontSize: 11.5, color: C_SOFT } }, tr('campaign.legend')))
 }
 
 /** Community · PR: its own filters, defaulting to what still waits on me. */
@@ -631,6 +733,14 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
     // The server already resolved the mode from `watch.ci` (platform checks,
     // a private CI command, or a platform that has no checks endpoint at all).
     const ciMode = row.ciMode ?? (row.platform === 'gitcode' ? 'no-endpoint' : 'platform')
+    // A private CI that reads a real build carries its number, so the cell can
+    // say 通过 #373 instead of a bare 通过 — and hovering shows the whole reading.
+    const ciLabel = tr(ciKey(row.checksRollup, ciMode))
+    const buildNo = row.ciDetail === undefined ? null : /#(\d+)/.exec(row.ciDetail)
+    const ciCell = h('span', {
+      title: row.ciDetail === undefined ? ciLabel : `${ciLabel}｜${row.ciDetail}`,
+      style: { cursor: row.ciDetail === undefined ? 'default' : 'help' },
+    }, buildNo === null ? ciLabel : `${ciLabel} #${buildNo[1]}`)
     const reviewerNames = row.reviewers ?? []
     const reviewers = reviewerNames.length === 0
       ? tr('pr.reviewerNone')
@@ -642,7 +752,7 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
       tr(stateKey(row.mergeability)),
       reviewers,
       String(row.commentCount ?? 0),
-      tr(ciKey(row.checksRollup, ciMode)),
+      ciCell,
       `${formatTime(row.updatedAt ?? row.lastSeenAt)}（${formatAgo(row.updatedAt ?? row.lastSeenAt)}）`,
     ]
   })

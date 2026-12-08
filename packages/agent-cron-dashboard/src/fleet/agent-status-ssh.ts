@@ -123,6 +123,9 @@ export interface ProbeLedgerBatch {
   readonly stages?: readonly ProbeLedgerStage[]
   readonly revise?: readonly { readonly at?: string | null; readonly text?: string; readonly status?: string }[]
   readonly prs?: readonly { readonly number?: number; readonly url?: string | null }[]
+  /** No 主控台账 on that machine: the batch is read off its report files. */
+  readonly inferred?: boolean
+  readonly evidence?: readonly string[]
 }
 
 /** The optional `ledger` section of the probe report (作战全景图). */
@@ -560,7 +563,9 @@ export class AgentStatusSshAdapter implements FleetSource {
         ownerGo: stage.ownerGo === true,
         urls: (stage.urls ?? []).filter((url): url is string => typeof url === 'string'),
       }))
-      if (stages.length === 0) continue
+      // A ledger batch always has stages; an inferred one deliberately has none
+      // (the machine kept no 台账, so there is no stage to claim).
+      if (stages.length === 0 && batch.inferred !== true) continue
       records.push({
         sourceId: this.id,
         machine,
@@ -579,6 +584,12 @@ export class AgentStatusSshAdapter implements FleetSource {
         prs: (batch.prs ?? [])
           .filter((entry) => typeof entry.number === 'number')
           .map((entry) => ({ number: entry.number as number, url: entry.url ?? null })),
+        ...(batch.inferred === true
+          ? {
+            inferred: true,
+            evidence: (batch.evidence ?? []).filter((line): line is string => typeof line === 'string').map((line) => this.mask(line)),
+          }
+          : {}),
       })
     }
     return records

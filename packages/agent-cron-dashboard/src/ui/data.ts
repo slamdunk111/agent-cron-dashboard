@@ -240,4 +240,8 @@ export interface CampaignRow {
   readonly stages: readonly CampaignStageRow[]
   readonly revise: readonly { readonly at: string | null; readonly text: string; readonly status: string }[]
   readonly prs: readonly { readonly number: number; readonly url: string | null }[]
+  /** The machine kept no 主控台账; the batch is read off its report files. */
+  readonly inferred?: boolean
+  /** `MM-DD HH:MM｜name`, newest first. */
+  readonly evidence?: readonly string[]
 }

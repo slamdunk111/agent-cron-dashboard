@@ -213,6 +213,8 @@ const agentLedgerRecord = z.object({
   stages: z.array(agentLedgerStageRecord),
   revise: z.array(z.object({ at: z.string().nullable(), text: z.string(), status: z.string() })),
   prs: z.array(z.object({ number: z.number().int().nonnegative(), url: z.string().nullable() })),
+  inferred: z.boolean().optional(),
+  evidence: z.array(z.string()).optional(),
 })
 
 /** Source health (contracts/records.ts SourceHealth). */

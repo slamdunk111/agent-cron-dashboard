@@ -840,6 +840,16 @@ def zcode_section(home, at_ms):
 
 LEDGER_GLOB = "project/report/*主控台账*.md"
 LEDGER_BATCHES = 3
+# 有的机器不写「主控台账」，但会落 启动提示词 / 质量报告 / 交接文档。那就别装
+# 看不见它：按这些文件的落盘时间给出一条「推断批次」，明确标 inferred，页面只
+# 展示产物、不编六段状态。
+EVIDENCE_GLOBS = (
+    "project/report/*启动提示词*.md",
+    "project/report/*质量报告*.md",
+    "project/report/*交接文档*.md",
+)
+EVIDENCE_HOURS = 48
+EVIDENCE_FILES = 5
 
 STAGES = [
     ("plan", "写 plan（首版）"),
@@ -1089,12 +1099,52 @@ def parse(path):
 
 
 
+def evidence_section(home, at_ms):
+    """No 主控台账 on this machine: still report what it dropped, as an inferred batch."""
+    fresh = []
+    for pattern in EVIDENCE_GLOBS:
+        for path in glob.glob(os.path.join(home, pattern)):
+            if not os.path.isfile(path):
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            age_hours = (at_ms - mtime * 1000) / 3600000.0
+            if age_hours <= EVIDENCE_HOURS:
+                fresh.append((mtime, path))
+    if len(fresh) == 0:
+        return None
+    fresh.sort(reverse=True)
+    newest_mtime, newest_path = fresh[0]
+    evidence = []
+    for mtime, path in fresh[:EVIDENCE_FILES]:
+        evidence.append("%s｜%s" % (time.strftime("%m-%d %H:%M", time.localtime(mtime)), os.path.basename(path)))
+    return {
+        "batch": os.path.basename(newest_path)[:80],
+        "file": os.path.basename(newest_path),
+        "current": "unknown",
+        "rows": 0,
+        "stages": [],
+        "revise": [],
+        "prs": [],
+        "inferred": True,
+        "evidence": evidence,
+        "updatedAt": iso_of_ms(int(newest_mtime * 1000)),
+        "ageHours": round((at_ms - newest_mtime * 1000) / 3600000.0, 1),
+    }
+
+
 def ledger_section(home, at_ms):
     """Read the newest 主控台账 files and hand back their state machine."""
     paths = glob.glob(os.path.join(home, LEDGER_GLOB))
     paths = [path for path in paths if os.path.isfile(path)]
     if len(paths) == 0:
-        return {"present": False, "batches": []}
+        # 没有台账不等于这台机没干活：有 48 小时内的产物就按产物报一条推断批次。
+        inferred = evidence_section(home, at_ms)
+        if inferred is None:
+            return {"present": False, "batches": []}
+        return {"present": True, "inferred": True, "batches": [inferred]}
     paths.sort(key=os.path.getmtime, reverse=True)
     batches = []
     for path in paths[:LEDGER_BATCHES]:
