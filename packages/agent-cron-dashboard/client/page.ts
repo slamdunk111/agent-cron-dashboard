@@ -390,7 +390,8 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
       key = name
     }
   }
-  return key === '' ? { key: 'unknown', label: tr('campaign.stageUnknown') } : { key, label: tr(`campaign.stage.${key}`) }
+  // 它最后一句没提到任何一步，那就按「停在原地」报，不写「看不出」——说不出话本身也是一种状态。
+  return key === '' ? { key: 'stuck', label: tr('campaign.stage.stuck') } : { key, label: tr(`campaign.stage.${key}`) }
 }
 
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
