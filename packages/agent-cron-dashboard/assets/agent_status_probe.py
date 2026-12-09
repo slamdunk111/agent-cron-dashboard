@@ -415,6 +415,23 @@ VERDICT_RE = re.compile(
 )
 
 
+WHO_RE = re.compile(
+    r"(?:^|[\s;|,，])(?:engine|model|who|executor|执行者|执行引擎|执行模型)\s*[:=：]\s*([\w.@/-]{2,24})",
+    re.I,
+)
+
+
+def _who_of_file(path):
+    """产物正文里写的执行者（engine=/model=/执行者：…）；只看头部 4KB。"""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return None
+    hits = WHO_RE.findall(head)
+    return hits[0].strip() if hits else None
+
+
 def _who_of_name(name):
     """文件名里写了谁干的就用谁；没写就留空（空着比写「主控」诚实）。"""
     low = name.lower()
@@ -671,7 +688,9 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                         continue
                     if stamp * 1000 < cutoff:
                         continue
-                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": _who_of_name(name), "verdict": _verdict_of(path)})
+                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms),
+                                        "who": _who_of_name(name) or _who_of_file(path),
+                                        "verdict": _verdict_of(path)})
 
     for key in steps:
         steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
