@@ -650,12 +650,15 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const who = primary?.who ?? ''
     const verdicts = primary?.verdict ?? ''
     const files = items.map((entry) => entry.name).slice(0, 2).join('、')
+    const planOwner = stage.id === 'plan' ? tr('campaign.stageOwner') : ''
     const execLine = who !== ''
       ? `${tr('campaign.executor')}：${who}`
-      : stage.executors.length > 0 ? `${tr('campaign.executor')}：${executor}` : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
+      : planOwner !== '' ? `${tr('campaign.executor')}：${planOwner}`
+        : stage.executors.length > 0 ? `${tr('campaign.executor')}：${executor}` : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
+    const hasVerdictStep = stage.id === 'dual' || stage.id === 'review' || stage.id === 'report'
     const issueLine = verdicts !== ''
       ? `${tr('campaign.verdict')}：${verdicts}`
-      : items.length > 0 ? null
+      : items.length > 0 || !hasVerdictStep ? null
         : total > 0 ? `${tr('campaign.issues')}：${findings}` : `${tr('campaign.issues')}：${tr('campaign.notRecorded')}`
 
     shapes.push(
@@ -754,7 +757,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   // 到了 PR 且 PR 有东西 = 这批活干完了、只剩合并；不能因为第 6 格还在跑就说「六步没走完」。
   const delivered = allDone
   const reachedEnd = batch.stages.length > 0
-    && batch.stages[batch.stages.length - 1].status !== 'skipped'
+    && ['done', 'running'].includes(batch.stages[batch.stages.length - 1].status)
   const endTone = delivered ? { color: okColor, background: 'rgba(30,142,62,0.14)' } : { color: plain, background: 'rgba(138,145,156,0.10)' }
   arrow(SPINE, lastSolid ? lastBottom + 2 : lastBottom, SPINE, endY - 4, delivered ? okColor : lastColor, !lastSolid)
   shapes.push(
