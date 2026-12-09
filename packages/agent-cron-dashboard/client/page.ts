@@ -328,9 +328,11 @@ function communityPiesOf(
 }
 
 /** Theme-safe text colours for the campaign board (light and dark both read). */
-const C_TEXT = 'inherit'
-const C_SOFT = 'inherit'
-const C_FAINT = 'inherit'
+// 这里原本写 inherit，但 SVG 的 fill:inherit 继承的是 svg 元素的 fill（默认黑），
+// 深色主题下整张图等于黑字黑底。改成显式取主题文字色。
+const C_TEXT = 'var(--dsw-alias-font-primary, light-dark(#1b1f27, #e6e8ec))'
+const C_SOFT = 'var(--dsw-alias-font-secondary, light-dark(#5b6472, #9aa4b2))'
+const C_FAINT = 'var(--dsw-alias-font-tertiary, light-dark(#8a919c, #8b949e))'
 const C_LINE = 'rgba(128, 128, 128, 0.35)'
 const C_FILL = 'var(--dsw-alias-bg-secondary, transparent)'
 
@@ -473,14 +475,16 @@ function clipPx(text: string, max: number, size: number): string {
  * 状态 → 三个判定菱形（P0 清零？/ GO？/ 批报告过？），判定不过就从左侧报批道
  * 退回写 plan，走过的边走实线，没走的边虚线，当前状态加一圈高亮。
  */
-const STAGE_DONE = '#1e8e3e'
-const STAGE_DONE_BG = 'rgba(30,142,62,0.12)'
-const STAGE_RUN = '#247bbf'
-const STAGE_RUN_BG = 'rgba(36,123,191,0.14)'
-const STAGE_STUCK = '#b06000'
-const STAGE_STUCK_BG = 'rgba(214,140,0,0.14)'
-const STAGE_IDLE = '#8a919c'
-const STAGE_IDLE_BG = 'rgba(138,145,156,0.10)'
+// 四色各走主题 token：浅色下的深绿/深蓝在黑底上糊成一片，交给 dsh 自己按主题取亮一点的值。
+// 底色不再写死 rgba，用 color-mix 从前景色兑出来，深浅两边都跟着变。
+const STAGE_DONE = 'var(--dsw-alias-state-success-primary, #1e8e3e)'
+const STAGE_DONE_BG = 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #1e8e3e) 9%, transparent)'
+const STAGE_RUN = 'var(--dsw-alias-state-business-primary, #247bbf)'
+const STAGE_RUN_BG = 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #247bbf) 12%, transparent)'
+const STAGE_STUCK = 'var(--dsw-alias-state-warning-primary, #b06000)'
+const STAGE_STUCK_BG = 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #b06000) 12%, transparent)'
+const STAGE_IDLE = 'var(--dsw-alias-font-tertiary, #8a919c)'
+const STAGE_IDLE_BG = 'color-mix(in srgb, var(--dsw-alias-font-tertiary, #8a919c) 8%, transparent)'
 
 function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null, heading: { cwd: string; summary: string } | null = null, digest: Digest | null = null): unknown {
   const W = 1020
@@ -509,10 +513,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     : batch.stages.some((stage) => stage.status === 'running') ? 'running'
       : batch.stages.some((stage) => stage.status === 'rejected' || stage.status === 'stopped') ? 'blocked'
         : 'idle'
-  const masterTone = masterState === 'done' ? { color: okColor, background: 'rgba(30,142,62,0.12)' }
-    : masterState === 'running' ? { color: curColor, background: 'rgba(36,123,191,0.12)' }
-      : masterState === 'blocked' ? { color: warnColor, background: 'rgba(214,140,0,0.14)' }
-        : { color: plain, background: 'rgba(138,145,156,0.12)' }
+  const masterTone = masterState === 'done' ? { color: okColor, background: STAGE_DONE_BG }
+    : masterState === 'running' ? { color: curColor, background: STAGE_RUN_BG }
+      : masterState === 'blocked' ? { color: warnColor, background: STAGE_STUCK_BG }
+        : { color: plain, background: STAGE_IDLE_BG }
 
   const shapes: unknown[] = []
   const edges: unknown[] = []
@@ -537,8 +541,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const height = 8 + 84 + GAP + boxH + 14
     shapes.push(
       h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE, 'stroke-width': 1.6 }),
-      h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.machine}`),
-      h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.noLedger')} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 12.5)),
+      h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: C_TEXT }, `OMO 主控 · ${batch.machine}`),
+      h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: C_TEXT }, clipPx(`${tr('campaign.noLedger')} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 12.5)),
       h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.file, textRoom - 120, 11.5)),
       h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE }),
       h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: STAGE_IDLE }, tr('campaign.master.inferred')),
@@ -546,7 +550,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const boxY = 8 + 84 + GAP
     const boxShapes: unknown[] = [
       h('rect', { x: NODE_X, y: boxY, width: NODE_W, height: boxH, rx: 10, fill: 'none', stroke: STAGE_IDLE, 'stroke-width': 1.2, 'stroke-dasharray': '6 4' }),
-      h('text', { x: NODE_X + 16, y: boxY + 24, 'font-size': 13, 'font-weight': 700, fill: 'inherit' }, tr('campaign.evidenceTitle')),
+      h('text', { x: NODE_X + 16, y: boxY + 24, 'font-size': 13, 'font-weight': 700, fill: C_TEXT }, tr('campaign.evidenceTitle')),
     ]
     lines.forEach((line, index) => {
       boxShapes.push(h('text', { x: NODE_X + 16, y: boxY + 46 + index * 21, 'font-size': 11.5, fill: plain }, clipPx(line, textRoom, 11.5)))
@@ -566,8 +570,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
-    h('text', { x: NODE_X + 26, y: 36, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.cwd')} ${headCwd === '' ? '—' : headCwd}`, textRoom - 130, 14)),
-    h('text', { x: NODE_X + 26, y: 58, 'font-size': 12.5, fill: 'inherit' }, clipPx(headSummary === '' ? tr('campaign.summaryNone') : headSummary, textRoom - 130, 12.5)),
+    h('text', { x: NODE_X + 26, y: 36, 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, clipPx(`${tr('campaign.cwd')} ${headCwd === '' ? '—' : headCwd}`, textRoom - 130, 14)),
+    h('text', { x: NODE_X + 26, y: 58, 'font-size': 12.5, fill: C_TEXT }, clipPx(headSummary === '' ? tr('campaign.summaryNone') : headSummary, textRoom - 130, 12.5)),
     h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(`${stepLine} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 11.5)),
     h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: masterTone.background, stroke: masterTone.color }),
     h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: masterTone.color }, tr(`campaign.master.${masterState}`)),
@@ -637,12 +641,12 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
         fill: tone.background, stroke: tone.color, 'stroke-width': isCurrent ? 2.6 : 1.2,
       },
       h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
-      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
+      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
       isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, tr('campaign.current')) : null,
       h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted') : tr(`campaign.status.${stage.status}`)),
       // 没开始的段只留状态，不铺三行「台账未记」。
-      shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(execLine, textRoom, 12.5)),
-      shown === 'pending' || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(issueLine, textRoom, 12.5)),
+      shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: C_TEXT }, clipPx(execLine, textRoom, 12.5)),
+      shown === 'pending' || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: C_TEXT }, clipPx(issueLine, textRoom, 12.5)),
       h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 48 : 88), 'font-size': 11, fill: plain }, clipPx(
         items.length > 0
           ? `${tr('campaign.deliverable')} ${items.map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
@@ -750,7 +754,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
         h('rect', { x: NODE_X, y: top, width: NODE_W, height: LEAD_H, rx: 8, fill: 'transparent', stroke: color, 'stroke-width': live ? 1.8 : 1.1 }),
         h('text', { x: SPINE - 12, y: top + 26, 'text-anchor': 'end', 'font-size': 11, fill: plain }, `主控 ${String(index + 1)}`),
         h('text', { x: SPINE - 12, y: top + 44, 'text-anchor': 'end', 'font-size': 11, fill: live ? STAGE_RUN : color }, live ? tr('campaign.sessionRunning') : stateWord),
-        h('text', { x: NODE_X + 14, y: top + 25, 'font-size': 12.5, 'font-weight': 600, fill: 'inherit' }, clipPx(title, NODE_W - 250, 12.5)),
+        h('text', { x: NODE_X + 14, y: top + 25, 'font-size': 12.5, 'font-weight': 600, fill: C_TEXT }, clipPx(title, NODE_W - 250, 12.5)),
         h('text', { x: NODE_X + 14, y: top + 45, 'font-size': 11, fill: plain }, clipPx(`${stateWord} · ${cwd === '' ? '—' : cwd}`, NODE_W - 250, 11)),
         h('text', { x: NODE_X + NODE_W - 14, y: top + 45, 'text-anchor': 'end', 'font-size': 11, fill: plain }, at),
         h('title', null, `${title}\n${stateWord} · ${cwd === '' ? '—' : cwd}\n${at}`),
