@@ -86,6 +86,8 @@
   "campaign.progress": "走到第",
   "campaign.stepWord": "第",
   "campaign.notStarted": "还没起步",
+  "campaign.liteTag": "轻派单",
+  "campaign.endWaitMerge": "六步走到 PR，等人合入。",
   "campaign.stepUnit": "步（共 6 步）",
   "campaign.now": "现在走到",
   "campaign.ledgerAge": "台账最近更新",

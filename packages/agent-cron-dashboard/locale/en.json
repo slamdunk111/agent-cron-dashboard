@@ -86,6 +86,8 @@
   "campaign.progress": "step",
   "campaign.stepWord": "step",
   "campaign.notStarted": "not started",
+  "campaign.liteTag": "light",
+  "campaign.endWaitMerge": "PR is up, waiting on the merge.",
   "campaign.stepUnit": "of 6",
   "campaign.now": "Now at",
   "campaign.ledgerAge": "Ledger updated",
