@@ -503,10 +503,19 @@ def stage_digest(cwd, home, at_ms):
                     stamp = os.path.getmtime(note)
                 except OSError:
                     pass
+            eng = str(gate.get("engine") or leg)
+            # v9：engine_source=declared 才是真实跑模型的引擎名；gate-name 是占位，
+            # 如实标注「未登记」，别让看板拿 gate 名冒充执行者。
+            if str(gate.get("engine_source") or "") == "declared":
+                who = eng
+            elif eng == "plan-review":
+                who = "plan-review 引擎（未登记）"
+            else:
+                who = eng + "（未登记）"
             steps[step].append({
                 "name": name,
                 "at": _rel_time(stamp * 1000, at_ms),
-                "who": "plan-review 引擎" if str(gate.get("engine") or leg) == "plan-review" else str(gate.get("engine") or leg),
+                "who": who,
                 "verdict": str(verdict) if isinstance(verdict, str) else None,
             })
         if batch == "":
