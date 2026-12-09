@@ -566,8 +566,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     ].filter((text): text is string => text !== null).join(' · ')
 
     // 没台账的会话：有产物就写产物，别再铺「台账未记」。
-    const bare = stage.executors.length === 0 && stage.evidence !== null
-    const execLine = bare ? `${tr('campaign.evidence')}：${stage.evidence}` : `${tr('campaign.executor')}：${executor}`
+    const bare = stage.executors.length === 0 && (stage.evidence !== null || hinted)
+    const execLine = stage.evidence !== null
+      ? `${tr('campaign.evidence')}：${stage.evidence}`
+      : hinted ? `${tr('campaign.hinted')}：${tr('campaign.hintOnly')}` : `${tr('campaign.executor')}：${executor}`
 
     shapes.push(
       h('rect', {
