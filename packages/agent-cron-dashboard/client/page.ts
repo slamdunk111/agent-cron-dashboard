@@ -367,15 +367,26 @@ const STAGE_RULES: readonly (readonly [string, RegExp])[] = [
 /** What this session is doing right now, read off its own last words. */
 function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string } {
   const text = `${lead.leadStageText ?? lead.leadLastSay ?? ''} ${lead.leadLastUser ?? ''}`.toLowerCase()
-  let best = -1
+  // 一段话里同时提到「批报告」和「下一批」，说的是它走在批报告这一步；
+  // 所以先认走到最远的那个词，同样远的再认说得晚的那句。
+  const ORDER_OF: Readonly<Record<string, number>> = { plan: 0, dual: 1, review: 2, impl: 3, report: 4, pr: 5 }
+  const rankOf = (key: string): number => {
+    if (key === 'merge' || key === 'commit') return 5
+    if (key === 'reportAudit' || key === 'reportReview') return 4
+    return ORDER_OF[STAGE_HINT[key] ?? ''] ?? -1
+  }
+  let bestRank = -2
+  let bestAt = -1
   let key = ''
   for (const [name, re] of STAGE_RULES) {
     const flags = re.flags.includes('i') ? 'gi' : 'g'
     const hits = [...text.matchAll(new RegExp(re.source, flags))]
     if (hits.length === 0) continue
     const at = hits[hits.length - 1].index ?? -1
-    if (at > best) {
-      best = at
+    const rank = rankOf(name)
+    if (rank > bestRank || (rank === bestRank && at > bestAt)) {
+      bestRank = rank
+      bestAt = at
       key = name
     }
   }
@@ -383,11 +394,27 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
 }
 
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
-function sessionSummaryOf(lead: CollabRow): string {
-  const raw = lead.leadFirstPrompt ?? lead.leadLastUser ?? lead.leadTitle ?? ''
-  const line = raw.split('\n').map((part) => part.trim()).find((part) => part !== '') ?? ''
-  const clean = line.replace(/^[#>*\-\s]+/u, '').replace(/[`*_]/gu, '').trim()
-  return clean.length <= 26 ? clean : `${clean.slice(0, 26)}…`
+function sessionSummaryOf(lead: CollabRow, batch: string | null = null): string {
+  // 概要要一句话看懂在干什么：挑第一句有中文、又不只是路径的话，砍到 22 字。
+  const raw = `${lead.leadLastUser ?? ''}\n${lead.leadFirstPrompt ?? ''}\n${lead.leadTitle ?? ''}`
+  const lines = raw
+    .split('\n')
+    .map((part) => part.trim().replace(/^[#>*\-\s]+/u, '').replace(/[`*_]/gu, ''))
+    .map((part) => part.replace(/^(交接卡|下批提示词已就绪|查看历史会话|接续卡|omo 主控启动令|启动令|Ask|For you)[：:]\s*/iu, '').trim())
+    .filter((part) => part !== '')
+  const cjk = (part: string): boolean => /[\u4e00-\u9fff]/u.test(part)
+  const pathy = (part: string): boolean => /^[~\/.\w-]+$|^\S*\/\S*$|\.[a-z]{2,4}$/iu.test(part)
+  const title = (lead.leadTitle ?? '').replace(/[`*_]/gu, '').trim()
+  const cwdTail = (lead.leadCwd ?? '').replace(/\/+$/, '').split('/').slice(-2).join('/')
+  const line = lines.find((part) => cjk(part) && !pathy(part))
+    ?? lines.find((part) => cjk(part))
+    ?? (title !== '' && !pathy(title) ? title : '')
+    ?? cwdTail
+    ?? ''
+  const clean = (line === '' ? cwdTail : line).replace(/^[—\-·:：\s]+/u, '').trim()
+  const head = batch === null ? '' : `${batch}：`
+  const body = clean === '' ? '' : clean.length <= 22 ? clean : `${clean.slice(0, 22)}…`
+  return `${head}${body}`
 }
 
 /** The colour of one discipline stage (its own verdict, not a guess). */
@@ -438,7 +465,7 @@ const STAGE_STUCK_BG = 'rgba(214,140,0,0.14)'
 const STAGE_IDLE = '#8a919c'
 const STAGE_IDLE_BG = 'rgba(138,145,156,0.10)'
 
-function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null): unknown {
+function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null, heading: { cwd: string; summary: string } | null = null): unknown {
   const W = 1020
   const PAD = 22
   const LANE = 34
@@ -515,13 +542,15 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     }, ...edges, ...shapes, ...boxShapes, ...labels)
   }
 
+  // 头三行就是这张图的标题：先报工作目录，再一句话说它在做什么，最后才是走到第几步。
+  const headCwd = heading === null ? batch.file : heading.cwd
+  const headSummary = heading === null ? batch.batch : heading.summary
+  const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
-    h('text', { x: NODE_X + 26, y: 38, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`, textRoom - 130, 14)),
-    h('text', { x: NODE_X + 26, y: 60, 'font-size': 12, fill: 'inherit' }, clipPx(`${tr('campaign.startNode')}`, textRoom - 130, 12)),
-    h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.rows === 0
-      ? `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${batch.file}`
-      : `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`, textRoom - 120, 11.5)),
+    h('text', { x: NODE_X + 26, y: 36, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.cwd')} ${headCwd === '' ? '—' : headCwd}`, textRoom - 130, 14)),
+    h('text', { x: NODE_X + 26, y: 58, 'font-size': 12.5, fill: 'inherit' }, clipPx(headSummary === '' ? tr('campaign.summaryNone') : headSummary, textRoom - 130, 12.5)),
+    h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(`${stepLine} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 11.5)),
     h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: masterTone.background, stroke: masterTone.color }),
     h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: masterTone.color }, tr(`campaign.master.${masterState}`)),
   )
@@ -891,17 +920,19 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
           h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, stage.label),
           h('span', { style: { fontSize: 11.5, color: C_SOFT, flex: '1 1 auto' } }, at),
           quiet(lead) ? h('span', { style: { fontSize: 11.5, color: STAGE_STUCK } }, tr('campaign.sessionStall')) : null),
-        h('div', { style: { fontSize: 12, color: C_TEXT, marginTop: 2 } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
-        h('div', { style: { fontSize: 12, color: C_SOFT, marginTop: 1 } }, sessionSummaryOf(lead)),
+        lite ? h('div', { style: { marginTop: 4, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '10px 14px' } },
+          h('div', { style: { fontSize: 14, fontWeight: 700, color: C_TEXT } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
+          h('div', { style: { fontSize: 12.5, color: C_TEXT, marginTop: 3 } }, sessionSummaryOf(lead)),
+          h('div', { style: { fontSize: 11.5, color: C_SOFT, marginTop: 3 } }, tr('campaign.liteSkip'))) : null,
         lead.leadLastSay === null ? null : h('div', { title: lead.leadLastSay, style: { fontSize: 11, color: C_SOFT, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${tr('campaign.lastSay')} ${lead.leadLastSay.slice(0, 78)}`))
       if (lite) {
-        return h('div', null, head,
-          h('div', { style: { marginTop: 4, fontSize: 11.5, color: C_SOFT } }, tr('campaign.liteSkip')))
+        return h('div', null, head)
       }
       return h('div', null, head,
         h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto', marginTop: 4 } },
           campaignSvgOf(h, hit ?? blankRow(lead, STAGE_HINT[stage.key] ?? null), tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
-            hit === undefined ? STAGE_HINT[stage.key] ?? null : null)))
+            hit === undefined ? STAGE_HINT[stage.key] ?? null : null,
+            { cwd, summary: sessionSummaryOf(lead, hit === undefined ? null : hit.batch) })))
     })
 
     // 按台账看批次：只列真有台账的批。推断出来的批在上面每个会话里已经画过一遍了。
