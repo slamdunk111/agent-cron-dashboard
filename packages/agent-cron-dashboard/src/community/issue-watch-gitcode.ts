@@ -155,9 +155,14 @@ export class GitcodeIssueReader {
 
   /**
    * One page of a repository's issues (new-issue enumeration in `watch.repos[]`).
+   *
+   * Only issues that concern the token's user are kept — authored by them or
+   * assigned to them. A watched repository has hundreds of other people's
+   * issues; they are not the board's subject and would bury the real ones.
+   * @param login - the user the row belongs to; undefined keeps nothing (no identity, no coverage).
    * @returns items carrying the path this call read (the row has no `owner`).
    */
-  async listRepo(owner: string, repo: string, page: number, state: 'all' | 'open' | 'closed' = 'all'): Promise<PollResult<IssueListAnswer>> {
+  async listRepo(owner: string, repo: string, page: number, state: 'all' | 'open' | 'closed' = 'all', login?: string): Promise<PollResult<IssueListAnswer>> {
     const url = `${this.apiRoot}/repos/${owner}/${repo}/issues?state=${state}&per_page=${String(GITCODE_ISSUE_PER_PAGE)}&page=${String(page)}`
     const answer = await this.get(url)
     if ('failure' in answer) return { ok: false, failure: answer.failure }
@@ -165,8 +170,12 @@ export class GitcodeIssueReader {
     if (!Array.isArray(body)) return { ok: false, failure: { code: 'unavailable', message: `page ${String(page)} is not a JSON list` } }
     const items: ListedIssue[] = []
     for (const row of body as GitcodeIssueJson[]) {
+      if (login === undefined) break
       const number = issueNumberOf(row.number)
       if (number === undefined) continue
+      const authored = row.user?.login === login
+      const assigned = (row.assignees ?? []).some((entry) => entry.login === login)
+      if (!authored && !assigned) continue
       items.push({ platform: 'gitcode', owner, repo, number, updatedAt: typeof row.updated_at === 'string' ? row.updated_at : '', fromConfig: true })
     }
     return { ok: true, value: { items, lastPage: body.length < GITCODE_ISSUE_PER_PAGE ? page : undefined } }

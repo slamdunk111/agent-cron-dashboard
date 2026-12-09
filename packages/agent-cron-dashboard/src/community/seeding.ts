@@ -14,6 +14,8 @@ import { effectiveLogin, tokenOf } from './identity.ts'
 
 /** Page size every list read uses (measurable; plan §5.5). */
 export const LIST_PER_PAGE = 50
+/** Pages of closed requests read per repo (the pie denominator, not a watch list). */
+const CLOSED_MAX_PAGES = 2
 /** GitCode page ceiling: a full third page means the rest is not listed. */
 export const GITCODE_MAX_PAGES = 3
 
@@ -27,6 +29,8 @@ export interface SeededPr {
   readonly sourceId: string
   readonly state: 'open' | 'closed' | 'merged'
   readonly updatedAt: string
+  /** Title from the list payload (closed rows are stored straight from it). */
+  readonly title?: string
 }
 
 /** Health of one platform's seeding pass (`community:seed:<platform>`). */
@@ -40,6 +44,8 @@ export interface SeedHealth {
 /** Result of one seeding pass. */
 export interface SeedOutcome {
   readonly seeded: readonly SeededPr[]
+  /** My closed/merged requests per repo: pie input, never watched (no polling). */
+  readonly closed: readonly SeededPr[]
   readonly health: readonly SeedHealth[]
   readonly at: string
 }
@@ -82,6 +88,7 @@ export function lastPageOf(link: string | null | undefined): number | undefined 
 
 interface PullJson {
   readonly number?: number
+  readonly title?: string
   readonly state?: string
   readonly merged_at?: string
   readonly updated_at?: string
@@ -148,6 +155,7 @@ export async function seedPullRequests(options: SeedOptions): Promise<SeedOutcom
   const githubLogin = effectiveLogin(options.identities, 'github')
   const gitcodeLogin = effectiveLogin(options.identities, 'gitcode')
   const seeded: SeededPr[] = []
+  const closed: SeededPr[] = []
 
   // ---- GitHub ----------------------------------------------------------------
   const githubHealth: SeedHealth = { sourceId: 'community:seed:github', state: 'up', message: null, checkedAt: at }
@@ -195,6 +203,36 @@ export async function seedPullRequests(options: SeedOptions): Promise<SeedOutcom
         state: stateOf(pull),
         updatedAt: pull.updated_at ?? '',
       })
+    }
+    // Closed/merged requests are counted, not watched: the state pie needs the
+    // denominator, while polling a closed PR would cost a request every round.
+    for (let page = 1; page <= CLOSED_MAX_PAGES; page += 1) {
+      const closedUrl = `https://api.github.com/repos/${repo.owner}/${repo.name}/pulls?state=closed&per_page=${LIST_PER_PAGE}&page=${page}`
+      let closedResult: { status: number; text: string }
+      try {
+        closedResult = await transport.get(closedUrl, { Accept: 'application/vnd.github+json', ...options.githubHeaders })
+      } catch {
+        break
+      }
+      if (closedResult.status !== 200) break
+      const closedBody = jsonOf(closedResult.text)
+      if (!Array.isArray(closedBody)) break
+      const rows = closedBody as PullJson[]
+      for (const pull of rows) {
+        if (typeof pull.number !== 'number') continue
+        if (pull.user?.login !== githubLogin) continue
+        closed.push({
+          platform: 'github',
+          owner: repo.owner,
+          repo: repo.name,
+          number: pull.number,
+          sourceId: 'seed:github',
+          state: stateOf(pull),
+          updatedAt: pull.updated_at ?? '',
+          title: typeof pull.title === 'string' ? pull.title : '',
+        })
+      }
+      if (rows.length < LIST_PER_PAGE) break
     }
   }
   const githubFailures = githubProblems.filter((entry) => !entry.startsWith('no github.com repository'))
@@ -272,6 +310,34 @@ export async function seedPullRequests(options: SeedOptions): Promise<SeedOutcom
         gitcodeProblems.push(`${repo.owner}/${repo.name}: ${GITCODE_MAX_PAGES} full pages read (${listed} items); older requests were not listed`)
       }
     }
+    for (let page = 1; page <= CLOSED_MAX_PAGES; page += 1) {
+      const closedUrl = `https://gitcode.com/api/v5/repos/${repo.owner}/${repo.name}/pulls?state=closed&per_page=${LIST_PER_PAGE}&page=${page}`
+      let closedResult: { status: number; text: string }
+      try {
+        closedResult = await transport.get(closedUrl, { Accept: 'application/json', 'private-token': usableToken })
+      } catch {
+        break
+      }
+      if (closedResult.status !== 200) break
+      const closedBody = jsonOf(closedResult.text)
+      if (!Array.isArray(closedBody)) break
+      const rows = closedBody as PullJson[]
+      for (const pull of rows) {
+        if (typeof pull.number !== 'number') continue
+        if (pull.user?.login !== gitcodeLogin) continue
+        closed.push({
+          platform: 'gitcode',
+          owner: repo.owner,
+          repo: repo.name,
+          number: pull.number,
+          sourceId: 'seed:gitcode',
+          state: stateOf(pull),
+          updatedAt: pull.updated_at ?? '',
+          title: typeof pull.title === 'string' ? pull.title : '',
+        })
+      }
+      if (rows.length < LIST_PER_PAGE) break
+    }
   }
   // Any note (skip, truncation, page failure) is a named degradation; only a
   // total failure without a single item is `down`.
@@ -286,7 +352,7 @@ export async function seedPullRequests(options: SeedOptions): Promise<SeedOutcom
   for (const row of health) {
     log(`health ${row.sourceId} state=${row.state} message="${row.message ?? ''}"`)
   }
-  return { seeded: dedupe([...seeded]), health, at }
+  return { seeded: dedupe([...seeded]), closed: dedupe([...closed]), health, at }
 }
 
 /** Merge duplicate discoveries by key, keeping the newest `updatedAt`. */

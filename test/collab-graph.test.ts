@@ -114,7 +114,7 @@ describe('adapter fetchCollab', () => {
   })
 })
 
-describe('collab SVG tree', () => {
+describe('collab board tree', () => {
   const row: CollabRow = {
     sourceId: 'agent-gmk',
     machine: 'gmk',
@@ -122,6 +122,15 @@ describe('collab SVG tree', () => {
     leadTitle: 'board lead',
     leadModel: 'glm-5.3-flash',
     leadState: 'running',
+    leadCwd: '/home/nawenyu/dev/dsh-dev',
+    leadStartedAt: ISO,
+    leadOrigin: 'interactive',
+    leadFirstPrompt: 'board lead first prompt',
+    leadLastSay: null,
+    leadStageText: null,
+    leadStageEvidence: null,
+    leadDigest: null,
+    leadLastUser: null,
     leadLastActivityAt: ISO,
     waitingChildren: 2,
     waitingBackground: 0,
@@ -135,33 +144,103 @@ describe('collab SVG tree', () => {
 
   const tr = (key: string): string => key
 
-  it('renders one lane per machine with lead/worker/edge nodes', () => {
-    const macRow: CollabRow = { ...row, machine: 'macbook', leadId: '01mac' }
-    const tree = collabGraphOf(h, [row, macRow], tr) as { props: { className: string; width: number }; children: Array<{ props: { className?: string; 'data-machine'?: string } }> }
-    expect(tree.props.className).toBe('collab-graph')
-    const lanes = tree.children.filter((child) => child.props.className === 'collab-lane')
-    expect(lanes.map((lane) => lane.props['data-machine']).sort()).toEqual(['gmk', 'macbook'])
-  })
+  interface Node { tag: string; props: Record<string, unknown>; children: unknown[] }
 
-  it('counts edges equal to worker rows and colours error edges red', () => {
-    const tree = collabGraphOf(h, [row], tr) as { children: Array<{ props: { className?: string }; children?: unknown[] }> }
-    const flat: Array<{ props: { className?: string; stroke?: string } }> = []
+  const flatten = (tree: unknown): Node[] => {
+    const out: Node[] = []
     const walk = (node: unknown): void => {
-      const item = node as { props?: { className?: string; stroke?: string }; children?: unknown[] }
-      if (item?.props !== undefined) flat.push(item as { props: { className?: string; stroke?: string } })
+      const item = node as Partial<Node>
+      if (item?.props !== undefined) out.push(item as Node)
       for (const child of item?.children ?? []) walk(child)
     }
     walk(tree)
-    const edges = flat.filter((node) => (node.props.className ?? '').startsWith('collab-edge'))
-    const workerNodes = flat.filter((node) => (node.props.className ?? '').startsWith('collab-worker'))
-    expect(edges).toHaveLength(2)
-    expect(workerNodes).toHaveLength(2)
-    const errorEdge = edges.find((node) => (node.props.className ?? '').includes('collab-edge-error'))
-    expect(errorEdge?.props.stroke).toBe(collabColor('error'))
+    return out
+  }
+
+  const texts = (tree: unknown): string[] => flatten(tree)
+    .flatMap((node) => node.children.filter((child): child is string => typeof child === 'string'))
+
+  it('stacks one block per machine top to bottom, never side by side', () => {
+    const third: CollabRow = { ...row, machine: 'macbook', leadId: '01mac' }
+    const tree = collabGraphOf(h, [row, third], tr) as Node
+    // The board is a vertical flex column: machine N+1 always goes under machine N.
+    expect(tree.props.className).toBe('collab-board')
+    expect((tree.props.style as Record<string, unknown>).flexDirection).toBe('column')
+    const lanes = flatten(tree).filter((node) => node.props.className === 'collab-lane')
+    expect(lanes.map((lane) => lane.props['data-machine']).sort()).toEqual(['gmk', 'macbook'])
+  })
+
+  it('keeps every machine full width (no shrinking with more machines)', () => {
+    const lanes = flatten(collabGraphOf(h, [row, { ...row, machine: 'b', leadId: 'b' }, { ...row, machine: 'c', leadId: 'c' }], tr))
+      .filter((node) => node.props.className === 'collab-lane')
+    expect(lanes).toHaveLength(3)
+    for (const lane of lanes) {
+      // No fixed pixel width and no horizontal offset: the block reflows.
+      const style = lane.props.style as Record<string, unknown>
+      expect(style.width).toBeUndefined()
+      expect(style.flex).toBeUndefined()
+    }
+  })
+
+  it('renders one chip per worker, the failed one in the error colour', () => {
+    const nodes = flatten(collabGraphOf(h, [row], tr))
+    // The wrapper div is `collab-workers`; a chip's own class list contains `collab-worker`.
+    const chips = nodes.filter((node) => String(node.props.className ?? '').split(' ').includes('collab-worker'))
+    expect(chips).toHaveLength(2)
+    const failed = chips.find((node) => String(node.props.className).includes('collab-worker-error'))
+    expect((failed?.props.style as Record<string, unknown>).color).toBe(collabColor('error'))
+    // The chip text carries the state word and the terminal time: that is the "why red".
+    expect(texts(failed).join(' ')).toContain('state.error')
+  })
+
+  it('spells out the card: title, state, model, dir, started, recent, session id', () => {
+    const all = texts(collabGraphOf(h, [row], tr)).join('\n')
+    expect(all).toContain('board lead')
+    expect(all).toContain('state.running')
+    expect(all).toContain('glm-5.3-flash')
+    expect(all).toContain('collab.dir')
+    expect(all).toContain('/home/nawenyu/dev/dsh-dev')
+    expect(all).toContain('collab.started')
+    expect(all).toContain('collab.recent')
+    expect(all).toContain('collab.session')
+    expect(all).toContain('01lead')
+    // The tally names the three buckets so "2 个子任务" can never hide a failure.
+    expect(all).toContain('collab.workersUnit')
+  })
+
+  it('spells out who opened the session and what it was asked to do', () => {
+    const all = texts(collabGraphOf(h, [row], tr)).join('\n')
+    // "Mac mini 怎么有个 tmp 啊？谁起的？" — origin word + first prompt, on the card.
+    expect(all).toContain('collab.origin')
+    expect(all).toContain('collab.originInteractive')
+    expect(all).toContain('collab.prompt')
+    expect(all).toContain('board lead first prompt')
+  })
+
+  it('opens the child tasks as a top-down tree: one row each off a vertical trunk', () => {
+    const nodes = flatten(collabGraphOf(h, [row], tr))
+    const children = nodes.find((node) => node.props.className === 'collab-children')
+    expect(children).toBeDefined()
+    const style = children?.props.style as Record<string, unknown>
+    // Vertical column, with the trunk drawn as the left rail of the column.
+    expect(style.flexDirection).toBe('column')
+    expect(String(style.borderLeft)).toContain('1px solid')
+    const rows = nodes.filter((node) => node.props.className === 'collab-worker-row')
+    expect(rows).toHaveLength(2)
+    // Elbows ├/└ hang each child off the trunk instead of crossing lanes.
+    const elbows = nodes.filter((node) => node.props.className === 'collab-elbow').map((node) => node.children.join(''))
+    expect(elbows).toEqual(['├', '└'])
+  })
+
+  it('says out loud that a childless card has nothing to connect', () => {
+    const childless: CollabRow = { ...row, workers: [] }
+    const all = texts(collabGraphOf(h, [childless], tr)).join('\n')
+    expect(all).toContain('collab.childless')
+    expect(all).toContain('collab.noEdge')
   })
 
   it('shows a named empty state when no leads exist', () => {
-    const tree = collabGraphOf(h, [], tr) as { children: unknown[] }
+    const tree = collabGraphOf(h, [], tr) as Node
     expect(tree.children).toContain('empty.collab')
   })
 

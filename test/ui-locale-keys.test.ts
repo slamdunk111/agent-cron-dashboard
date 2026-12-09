@@ -36,7 +36,7 @@ const okJobSnapshot: UiSnapshot = {
 }
 
 function pageOf(snapshot: UiSnapshot, translate: (key: string) => string): unknown {
-  const input: PageInput = { snapshot, status: 'ok', message: null, view: { ...initialView(), tab: 'fleet' } }
+  const input: PageInput = { snapshot, status: 'ok', message: null, view: { ...initialView(), tab: 'jobs' } }
   return buildPage(h, input, translate, noActions)
 }
 

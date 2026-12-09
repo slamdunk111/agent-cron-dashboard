@@ -40,7 +40,9 @@ import { ErrorResolver } from './fleet/resolver.ts'
 import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } from './fleet/tools-errors.ts'
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
 import { fetchGithubRunner, GithubProvider, spawnGhApi } from './community/github.ts'
-import { makePrWatchService, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
+import { fetchGitcodeRunner, GitcodeProvider } from './community/gitcode.ts'
+import { makeCiRunner, withCommandCi } from './community/ci.ts'
+import { makePrWatchService, watchKey, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
 import { startIssueWatch, type IssueWatchHandle } from './community/community-row.ts'
 import { resolveIdentities, tokenOf } from './community/identity.ts'
 import { seedPullRequests } from './community/seeding.ts'
@@ -84,6 +86,8 @@ const prSnapshot = z.object({
   mergeability: z.enum(['mergeable', 'conflicting', 'unknown']),
   reviewDecision: z.enum(['approved', 'changes-requested', 'review-required', 'none']),
   checksRollup: z.enum(['none', 'pending', 'success', 'failure']),
+  reviewers: z.array(z.string()).optional(),
+  commentCount: z.number().int().nonnegative().optional(),
   headSha: z.string(),
   updatedAt: iso,
   firstSeenAt: iso,
@@ -120,6 +124,8 @@ const fleetJobRecord = z.object({
   lastRunAt: iso.nullable(),
   lastStatus: z.enum(['ok', 'failed', 'timeout', 'running']).nullable(),
   greenStreak: z.number().int().nonnegative(),
+  description: z.string().nullish(),
+  recentRuns: z.array(z.object({ at: iso, status: z.enum(['ok', 'failed', 'timeout', 'running']) })).nullish(),
   collectedAt: iso,
 })
 
@@ -160,12 +166,60 @@ const agentCollabRecord = z.object({
   leadModel: z.string().nullable(),
   leadState: z.string().min(1),
   leadCwd: z.string().nullable(),
+  // Nullish, not nullable: rows written before these fields existed must still
+  // load, or the whole collab domain refuses to open (named, then the board
+  // silently loses the graph).
+  leadStartedAt: iso.nullish(),
+  leadOrigin: z.string().nullish(),
+  leadFirstPrompt: z.string().nullish(),
+  leadLastSay: z.string().nullish(),
+  leadStageText: z.string().nullish(),
+  leadStageEvidence: z.string().nullish(),
+  leadDigest: z.string().nullish(),
+  leadLastUser: z.string().nullish(),
   leadLastActivityAt: iso.nullable(),
+  leadActive: z.boolean().nullish(),
   waitingChildren: z.number().int().nullable(),
   waitingBackground: z.number().int().nullable(),
   waitingHuman: z.number().int().nullable(),
   workers: z.array(agentCollabWorkerRecord),
   truncated: z.boolean(),
+})
+
+/** One execution-discipline stage of the campaign view (contracts AgentLedgerStageRecord). */
+const agentLedgerStageRecord = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  status: z.enum(['done', 'running', 'rejected', 'stopped', 'unknown', 'pending']),
+  rows: z.number().int().nonnegative(),
+  rounds: z.number().int().nonnegative().default(0),
+  p0: z.number().int().nonnegative(),
+  p1: z.number().int().nonnegative(),
+  p2: z.number().int().nonnegative(),
+  p3: z.number().int().nonnegative(),
+  executors: z.array(z.string()),
+  at: z.string().nullable(),
+  spentSec: z.number().nonnegative().nullable(),
+  evidence: z.string().nullable(),
+  ownerGo: z.boolean(),
+  urls: z.array(z.string()),
+})
+
+/** One 主控台账 batch (contracts AgentLedgerRecord). */
+const agentLedgerRecord = z.object({
+  sourceId: z.string().min(1),
+  machine: z.string().min(1),
+  batch: z.string().min(1),
+  file: z.string(),
+  current: z.string().min(1),
+  updatedAt: iso,
+  ageHours: z.number().nullable(),
+  rows: z.number().int().nonnegative(),
+  stages: z.array(agentLedgerStageRecord),
+  revise: z.array(z.object({ at: z.string().nullable(), text: z.string(), status: z.string() })),
+  prs: z.array(z.object({ number: z.number().int().nonnegative(), url: z.string().nullable() })),
+  inferred: z.boolean().optional(),
+  evidence: z.array(z.string()).optional(),
 })
 
 /** Source health (contracts/records.ts SourceHealth). */
@@ -316,6 +370,13 @@ export const fleetAgentCollabDomain = defineDomain({
   tables: { collab: domainTable<string, z.infer<typeof agentCollabRecord>>(agentCollabRecord) },
 })
 
+/** Campaign ledgers (作战全景图), key `<sourceId>:<batch>`. */
+export const fleetAgentLedgerDomain = defineDomain({
+  name: 'workbench_agent_ledger',
+  version: 1,
+  tables: { ledger: domainTable<string, z.infer<typeof agentLedgerRecord>>(agentLedgerRecord) },
+})
+
 /** Every domain the workbench owns, in declaration order. */
 export const DOMAINS = [
   eventsDomain,
@@ -328,6 +389,7 @@ export const DOMAINS = [
   sourceHealthDomain,
   fleetAgentSessionsDomain,
   fleetAgentCollabDomain,
+  fleetAgentLedgerDomain,
 ] as const
 
 /** Row config accepted by {@link apply}; dsh validates it with {@link RowConfig}. */
@@ -652,7 +714,10 @@ export function apply(ctx: Context, raw: Config = {}): void {
         if (tables !== undefined) {
           // The route reads the provider through a module-level holder, so the
           // mount works on any context (ctx.set needs a declared service key).
-          uiSnapshotProvider = () => snapshotOf(tables)
+          // The CI mode of a PR row comes from the profile (`watch.ci`), not
+          // from the record: the record only carries the rollup value.
+          const ciPlan = service?.config.watch.ci
+          uiSnapshotProvider = () => snapshotOf(tables, new Date(), ciPlan)
           resolve(tables)
           return
         }
@@ -706,6 +771,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
   if (pr === undefined || issue === undefined || jobs === undefined || errors === undefined || events === undefined || health === undefined) return undefined
   const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<DomainTables['agentSessions']> } | undefined
   const agentCollab = domains.workbench_agent_collab as { table(name: string): NonNullable<DomainTables['agentCollab']> } | undefined
+  const agentLedger = domains.workbench_agent_ledger as { table(name: string): NonNullable<DomainTables['agentLedger']> } | undefined
   return {
     pr: pr.table('snapshots'),
     issue: issue.table('snapshots'),
@@ -715,6 +781,7 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
     health: health.table('health'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
     ...(agentCollab === undefined ? {} : { agentCollab: agentCollab.table('collab') }),
+    ...(agentLedger === undefined ? {} : { agentLedger: agentLedger.table('ledger') }),
   }
 }
 
@@ -845,14 +912,83 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
       intervalMs: config.watch.prPollIntervalMs,
       log,
     })
-    watch = makePrWatchService({ prTable: tables.pr, cursors: tables.cursors, sources: { github: provider }, log })
+    // GitCode PRs need their own source: the forge adapter would have supplied
+    // them through `ctx.forge`, which this row does not mount. Without a token
+    // the platform stays unwatched (named, never silently repository-wide).
+    const gitcodeToken = tokenOf(process.env, config.identities.find((entry) => entry.platform === 'gitcode')?.tokenEnv)
+    const gitcodeProvider =
+      gitcodeToken === undefined
+        ? undefined
+        : new GitcodeProvider({
+            runner: fetchGitcodeRunner(gitcodeToken),
+            intervalMs: config.watch.prPollIntervalMs,
+            log,
+          })
+    if (gitcodeProvider === undefined) {
+      log('health community:gitcode state=down message="no usable GitCode token (identity missing or tokenEnv unset); GitCode PRs stay unread"')
+    }
+    // Command CIs run at the source, before the snapshot reaches the queue: the
+    // stored row then carries a real rollup instead of `none`.
+    const ciRunner = makeCiRunner({ log })
+    const ciPlan = config.watch.ci
+    watch = makePrWatchService({
+      prTable: tables.pr,
+      cursors: tables.cursors,
+      sources:
+        gitcodeProvider === undefined
+          ? { github: withCommandCi(provider, ciPlan, ciRunner) }
+          : { github: withCommandCi(provider, ciPlan, ciRunner), gitcode: withCommandCi(gitcodeProvider, ciPlan, ciRunner) },
+      log,
+    })
     service.prWatch = watch
     const githubHeaders: Record<string, string> = token === undefined ? {} : { Authorization: `Bearer ${token}` }
     const reseed = async (): Promise<void> => {
-      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, env: process.env, now: () => new Date(), githubHeaders, log })
+      const outcome = await seedPullRequests({ repos: config.watch.repos, identities, identitiesConfig: config.identities, env: process.env, now: () => new Date(), githubHeaders, log })
       const refs: WatchRef[] = outcome.seeded.map((pr) => ({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number }))
       const applied = watch?.applyWatchSet(refs)
-      log(`p2 round: seeded ${String(refs.length)} pr(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)
+      // Closed/merged requests: stored as rows so the state pie has its
+      // denominator, but never handed to the watch set (no polling spend).
+      const nowIso = new Date().toISOString()
+      let stored = 0
+      for (const pr of outcome.closed) {
+        const key = watchKey({ platform: pr.platform, owner: pr.owner, repo: pr.repo, number: pr.number })
+        const seen = tables.pr.get(key)
+        if (seen !== undefined) {
+          // The row was seeded while the PR was open and the poll loop stopped
+          // once it left the open set: refresh the terminal state here, or the
+          // board keeps calling a merged PR "待合入" forever.
+          if (seen.state !== pr.state || (pr.title ?? '') !== seen.title) {
+            await tables.pr.put(key, {
+              ...seen,
+              title: pr.title ?? seen.title,
+              state: pr.state,
+              updatedAt: pr.updatedAt === '' ? seen.updatedAt : pr.updatedAt,
+              lastSeenAt: nowIso,
+            })
+            stored += 1
+          }
+          continue
+        }
+        await tables.pr.put(key, {
+          platform: pr.platform,
+          owner: pr.owner,
+          repo: pr.repo,
+          number: pr.number,
+          title: pr.title ?? '',
+          state: pr.state,
+          draft: false,
+          mergeability: 'unknown',
+          reviewDecision: 'none',
+          checksRollup: 'none',
+          headSha: '',
+          updatedAt: pr.updatedAt === '' ? nowIso : pr.updatedAt,
+          firstSeenAt: nowIso,
+          lastSeenAt: nowIso,
+          events: [],
+        })
+        stored += 1
+      }
+      log(`p2 round: seeded ${String(refs.length)} pr(s), stored ${String(stored)} closed row(s), +${String(applied?.added ?? 0)}/-${String(applied?.removed ?? 0)} watch(es)`)
     }
     await reseed()
     if (stopped) return
@@ -1274,7 +1410,10 @@ function pipelineTablesOf(service: WorkbenchService): PipelineTables | undefined
 /** The last runs of one job, newest first (empty when the watch has not seen it yet). */
 function recentRunsOf(service: WorkbenchService, sourceId: string, jobId: string): readonly { startedAt: string; status: string }[] {
   const record = pipelineTablesOf(service)?.jobs.get(`${sourceId}/${jobId}`)
-  return record === undefined || record.lastRunAt === null ? [] : [{ startedAt: record.lastRunAt, status: record.lastStatus ?? 'unknown' }]
+  if (record === undefined) return []
+  const recent = record.recentRuns ?? []
+  if (recent.length > 0) return recent.map((run) => ({ startedAt: run.at, status: run.status }))
+  return record.lastRunAt === null ? [] : [{ startedAt: record.lastRunAt, status: record.lastStatus ?? 'unknown' }]
 }
 
 /**
@@ -1592,8 +1731,13 @@ function fleetTables(service: WorkbenchService): FleetWatchTables | undefined {
   const health = domains.workbench_fleet_health as { table(name: string): FleetWatchTables['health'] } | undefined
   const events = domains.workbench_events as { table(name: string): FleetWatchTables['events'] } | undefined
   if (jobs === undefined || cursors === undefined || health === undefined || events === undefined) return undefined
+  // The ledger table is declared unconditionally: waiting for it here keeps the
+  // mount from freezing a tables object that predates the open (the first boot
+  // after the domain landed logged "ledger table absent" for every source).
+  if (domains.workbench_agent_ledger === undefined) return undefined
   const agentSessions = domains.workbench_fleet_agent_sessions as { table(name: string): NonNullable<FleetWatchTables['agentSessions']> } | undefined
   const agentCollab = domains.workbench_agent_collab as { table(name: string): NonNullable<FleetWatchTables['agentCollab']> } | undefined
+  const agentLedger = domains.workbench_agent_ledger as { table(name: string): NonNullable<FleetWatchTables['agentLedger']> } | undefined
   return {
     jobs: jobs.table('jobs'),
     cursors: cursors.table('cursors'),
@@ -1601,6 +1745,7 @@ function fleetTables(service: WorkbenchService): FleetWatchTables | undefined {
     events: events.table('events'),
     ...(agentSessions === undefined ? {} : { agentSessions: agentSessions.table('sessions') }),
     ...(agentCollab === undefined ? {} : { agentCollab: agentCollab.table('collab') }),
+    ...(agentLedger === undefined ? {} : { agentLedger: agentLedger.table('ledger') }),
   }
 }
 
@@ -1641,6 +1786,7 @@ export {
   type SeedHealth,
 } from './community/seeding.ts'
 export { GithubProvider, fetchGithub, fetchGithubRunner, spawnGhApi, snapshotOf, rollupOf, mergeabilityOf, reviewDecisionOf, githubKey } from './community/github.ts'
+export { GitcodeProvider, fetchGitcode, fetchGitcodeRunner, snapshotOfGitcode, gitcodeKey } from './community/gitcode.ts'
 export { forgeWatchSource, makeGitCodeWatchSource } from './community/gitcode-watch.ts'
 export {
   PrWatchService,

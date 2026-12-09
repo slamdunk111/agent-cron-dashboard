@@ -2,6 +2,46 @@
 
 All notable changes to this repository. The format follows Keep a Changelog, and versions use SemVer.
 
+## 未发布 — 看板交互修正（2026-12-08）
+
+### Changed
+
+- **GitCode 接进采集链路**：新增 `src/community/gitcode.ts`（api/v5 `private-token`，一次一个 PR 的轮询源）并在 `mountP2` 与 GitHub 源并列挂上；`seedPullRequests` 现在拿到 `identitiesConfig`，GitCode 的 `watch.repos[]` 能真正播种。实测本机板子：24 个 PR 里 16 个来自 GitCode（fmm 3、oil-gas-ops-prospect 4、agent-gateway 7、jiuwenswarm 2）。
+- **拧紧 GitCode issue 覆盖范围**：仓级枚举只保留「我创建的 / 指派给我的」issue（列表行带 `user.login`/`assignees`），同一个仓里别人的 issue 不再灌进看板（实测从 370 行降到 142 行，其中 GitCode 100、GitHub 42）。
+- **草稿 / 评审 / CI 三列能自证**：`是（draft）/否`、`未评审（0 条）`、`无 CI 检查`；GitCode 没有 reviews / check-runs 端点，这两格直接写「平台不提供」，并在表头下方加了一行列含义说明（草稿＝作者标了未就绪，通常不评审也不合并）。
+- **协同连线图默认只看进行中**：新增「只看进行中 / 全部（含空闲）」开关，默认隐藏 idle；标题行给出「进行中 X · 空闲已隐藏 Y · 同目录重复已合并 Z」。同一机器、同一标题、同一目录的空闲会话只留最新一条；有 worker 或正在跑的会话永不合并。
+- **方框说清楚是什么**：第一行会话标题、第二行「状态 · 会话自己记录的模型」、第三行「N 个子任务 · 最近活动时间」、第四行「目录」（末两段），并给 SVG 加 `viewBox`，三条泳道整体缩放不再被裁。
+- **不再有「已截断」**：probe 的 `COLLAB_LEAD_CAP` 32→400、`COLLAB_WORKER_CAP` 128→400；快照侧 `collabLeads`/`collabWorkers` 同步到 400；`EVENT_LIMIT` 200→2000，且事件窗口、未渲染的 `agents` 段、按字节裁事件都不再把整个看板标成 truncation。
+
+### 本轮（同日第二批）：树状连线 + 饼图 + 会话来源
+
+- **协同连线图改成纵向树**：彻底去掉横向 SVG 泳道，改成 HTML 区块——每台机器占一整行、从上到下排（主机再多也不会挤在一行）；主控卡片在上，子任务在主控下面的竖干上用 `├ / └` 一行一个往下展开，不再有斜线交叉和密密麻麻的连线。
+- **颜色图例逐条写清楚**：绿＝运行中、蓝＝已完成（终态 completed）、红＝出错（worker 终态 error/failed，卡片上的「结束」就是失败时刻，原因在会话日志里）、灰＝空闲/未知；图例本身就在图上方。
+- **会话来源可说清**：probe 现在多带两个字段 `origin`（`inputSource`：interactive＝人手动开的）与 `firstPrompt`（首句，160 字截断），卡片和「会话明细」都显示「谁起的 · 首句」；明细表还补了「起始 / 最近」两列，并包含空闲会话（进行中在前），所以「Mac mini 那个 /tmp 会话是什么、谁起的、几点开的」可以直接照着念。
+- **probe 两个真 bug**：① 小会话文件（< head+tail）原先只读前 8KB，尾部的 `session-lifecycle: done` 读不到，已经结束的会话会一直显示「运行中」；现在小文件整份读进两个窗口。② 首条 user 消息常超过 8KB 被截断，`origin`/`firstPrompt` 一直是 null；head 窗口提到 64KB。
+- **PR / Issue 各加两张饼**：PR 页 `PR 仓库分布`（每仓多少个，含百分比，>8 个仓折叠成「其他」）+ `PR 状态构成`（待修 / 已合并 / 已关闭）；Issue 页同样两张（仓库分布 + open/closed）。饼按「已采集到的全部数据」统计，不受表格过滤影响，图例带具体数字。
+- **PR 已关闭数量真的去捞了**：`seedPullRequests` 每仓额外读最多 2 页 `state=closed`，把「我创建的」已关闭/已合并 PR 作为**只计数、不轮询**的行写进 `workbench_snapshot_pr`，所以状态饼有分母，又不会为已关闭 PR 每轮多打请求。实测：54 个 PR ＝ 待修 22 / 已合并 8 / 已关闭 24。
+
+### Added
+
+- `test/gitcode-provider.test.ts`（10 例）、`test/ui-collab-scope.test.ts`（10 例）：覆盖 GitCode 载荷投影、401 停轮、merged 停轮、只看进行中、同目录去重、有 worker 不合并、目录尾段。
+
+- 社区看板拆成两个独立页签：`社区 · PR` 与 `社区 · Issue`，各自带自己的平台/状态过滤条；原先把两个状态下拉并排放在两表之上，筛「待修」却看到「已关闭」是布局与状态串台造成的误读。
+- 两个社区页签默认状态为「待修」（open）：首屏只显示欠着的活，已合并/已关闭改下拉才出。
+- `巡检` 页签改名 `巡检作战指挥仓`，只留「源健康 + 协同连线图 + 错误台账」；任务表迁出。
+- 新增 `巡检任务详情` 页签：任务表带源/状态/关键词三个过滤与命中计数。
+
+### Added
+
+- 源健康一行说明：延迟＝本轮拉取全链路耗时；最近拉取＝该源最近一次上报时间；连续失败＝连续失败轮数。
+- 协同连线图说明与主控节点上的子任务数：连线＝主控派生了 worker，无连线＝该主控当前无子任务（节点第二行直写「无子任务」）。
+- 表头列宽与横向滚动容器：窄面板下表格不再被压成二十来像素一列。
+
+### Fixed
+
+- PR 表与 Issue 表列错位（表头少「平台」列，导致可合并性/评审/CI/最近事件整列右移一格，`无/mergeable/none/none` 全串位）；任务表同样少一列。现表头与单元格逐列对齐，平台并入「仓 / 编号」（`GH owner/repo#12`）。
+- 可合并性/评审/CI 三列改为本地化词（可合并/有冲突/已批准/要求修改/成功/失败…），不再原样吐 `mergeable`/`none`。
+
 ## v0.1.0 — 2026-12-05
 
 首个可评审的 0.1.0 版本（P0–P8 面），双包 `agent-cron-dashboard` 与 `dsh-forge-gitcode` 同版。

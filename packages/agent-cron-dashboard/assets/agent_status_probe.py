@@ -38,17 +38,24 @@ MAX_SESSIONS = 40
 TITLE_MAX = 120
 OUTPUT_CAP = 256 * 1024
 ACTIVE_WINDOW_MS = 5 * 60 * 1000
+# Sessions touched inside this window are all reported as leads (14h).
+COLLAB_LEAD_WINDOW_MS = 14 * 60 * 60 * 1000
+# A session counts as *active now* only when its file was written this recently:
+# the lifecycle word alone lied (a three-day-old session still said running).
+COLLAB_ACTIVE_WINDOW_MS = 45 * 60 * 1000
 HEARTBEAT_MS = 15 * 60 * 1000
 PROCESS_CAP = 2000
 
 # Collab graph (lead session -> worker task edges; 详设 协同连线图 2026-12-08).
 OMO_PROJECTS = os.path.join(".omo", "agent", "projects")
 OMO_SHARDS = os.path.join(".omo", "agent", "rpc", "shards")
-COLLAB_LEAD_CAP = 32
+# Raised so a normal fleet round never truncates the graph (the board hides
+# idle leads by default instead of cutting rows).
+COLLAB_LEAD_CAP = 400
 COLLAB_WORKERS_PER_LEAD = 64
-COLLAB_WORKER_CAP = 128
+COLLAB_WORKER_CAP = 400
 COLLAB_ORPHAN_WINDOW_MS = 7 * 24 * 3600 * 1000
-COLLAB_HEAD_BYTES = 8 * 1024
+COLLAB_HEAD_BYTES = 64 * 1024  # one long first prompt must still fit (8KB cut it mid-line)
 COLLAB_TAIL_BYTES = 64 * 1024
 
 # Engine -> exe basename match table (详设 S6.4; G2 three-machine readings pinned).
@@ -192,7 +199,11 @@ def read_head_and_tail(path, head_bytes=COLLAB_HEAD_BYTES, tail_bytes=COLLAB_TAI
             handle.readline()  # drop the partial line the seek landed in
             tail = handle.read()
         else:
-            tail = head  # small file: the head IS the whole file
+            # Small file: the whole file is both windows. Reusing the truncated
+            # head here would hide the closing lifecycle record (a finished
+            # session would keep reporting "running").
+            head = handle.seek(0) or handle.read()  # noqa: E701 - whole file, both windows
+            tail = head
     return head.decode("utf-8", errors="replace"), tail.decode("utf-8", errors="replace")
 
 
@@ -222,19 +233,307 @@ def lifecycle_of(records):
     return found
 
 
+def first_user_prompt(records):
+    """(origin, firstPrompt) of a lead session: inputSource of the first human
+    message plus a clipped copy of it, so the board can say who opened the
+    session (interactive human / task / hook) instead of just showing a title."""
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else None
+        if body is None or body.get("role") != "user":
+            continue
+        origin = record.get("inputSource") if isinstance(record.get("inputSource"), str) else None
+        text = ""
+        content = body.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            parts = []
+            for part in content:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    parts.append(part["text"])
+            text = " ".join(parts)
+        text = " ".join(text.split())
+        return origin, clip(text, 160) if text != "" else None
+    return None, None
+
+
+def text_of_record(record):
+    """The plain text a record carries, message body or tool result."""
+    if not isinstance(record, dict):
+        return ""
+    body = record.get("message") if isinstance(record.get("message"), dict) else record
+    content = body.get("content")
+    text = ""
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+            elif isinstance(part, dict) and isinstance(part.get("content"), str):
+                parts.append(part["content"])
+        text = " ".join(parts)
+    return " ".join(text.split())
+
+
+def last_say_of(records, role):
+    """Newest non-empty text written by `role` in this window."""
+    for record in reversed(records):
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else record
+        if body.get("role") != role:
+            continue
+        text = text_of_record(record)
+        if text != "":
+            return text
+    return None
+
+
+def recent_says_of(records, role, take):
+    """Newest up to `take` non-empty texts written by `role`, oldest first."""
+    said = []
+    for record in reversed(records):
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else record
+        if body.get("role") != role:
+            continue
+        text = text_of_record(record)
+        if text != "":
+            said.append(text)
+        if len(said) >= take:
+            break
+    said.reverse()
+    return " | ".join(said)
+
+
+STAGE_EVIDENCE_RULES = (
+    ("plan", ("plan", "方案", "设计", "提示词")),
+    ("dual", ("双精度", "dual", "复审")),
+    ("review", ("外审", "review", "判词", "findings", "notes")),
+    ("impl", ("实施", "改动", "patch", "diff", "commit", "改动单")),
+    ("report", ("质量报告", "批报告", "测试报告", "验证", "qa")),
+    ("pr", ("pr", "合入", "merge", "pull")),
+)
+STAGE_EVIDENCE_HOURS = 72
+STAGE_EVIDENCE_DIRS = ("project/report", "reports", "report", "project/docs", "docs")
+STAGE_EVIDENCE_DEPTH = 2
+
+
+def lead_stage_evidence(cwd, at_ms):
+    """What this session's own workspace has dropped, per step of the six.
+
+    Not a guess: every step listed here has a file behind it, with its newest
+    modification time. Returns "plan:3:1759...|review:1:..." or None.
+    """
+    if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
+        return None
+    seen = {}
+    for sub in STAGE_EVIDENCE_DIRS:
+        base = os.path.join(cwd, sub)
+        if not os.path.isdir(base):
+            continue
+        for root, dirs, files in os.walk(base):
+            depth = root[len(base):].count(os.sep)
+            if depth >= STAGE_EVIDENCE_DEPTH:
+                dirs[:] = []
+            for name in files:
+                path = os.path.join(root, name)
+                try:
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if (at_ms - mtime * 1000) / 3600000.0 > STAGE_EVIDENCE_HOURS:
+                    continue
+                low = name.lower()
+                for step, keys in STAGE_EVIDENCE_RULES:
+                    if any(key in low for key in keys):
+                        count, newest = seen.get(step, (0, 0.0))
+                        seen[step] = (count + 1, max(newest, mtime))
+                        break
+    if len(seen) == 0:
+        return None
+    parts = []
+    for step, (count, newest) in seen.items():
+        parts.append("%s:%d:%d" % (step, count, int(newest * 1000)))
+    return "|".join(parts)
+
+
+def _rel_time(ms, at_ms):
+    stamp = time.localtime(ms / 1000.0)
+    return time.strftime("%m-%d %H:%M", stamp)
+
+
+def _plan_title(path):
+    """The plan's own heading: what this batch is about, in words.
+
+    Skips frontmatter fences, tables and pure-ASCII slugs; a line with Chinese
+    wins because that is the sentence a person wrote about the job.
+    """
+    picked = None
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for _ in range(40):
+                line = handle.readline()
+                if line == "":
+                    break
+                text = line.strip().lstrip("#").strip().strip("*").strip()
+                if text == "" or text == "---" or text.startswith("```") or text.startswith("|"):
+                    continue
+                text = re.sub(r"^(name|title|batch|方案名)\s*[:：]\s*", "", text, flags=re.I)
+                if len(text) < 6:
+                    continue
+                cjk = any("\u4e00" <= ch <= "\u9fff" for ch in text)
+                if cjk:
+                    return text[:60]
+                if picked is None and " " in text:
+                    picked = text[:60]
+    except OSError:
+        return None
+    return picked
+
+
+def stage_digest(cwd, home, at_ms):
+    """What this session's own batch left on disk, step by step.
+
+    Reads the shapes the discipline actually writes:
+      .omo/plans/<batch>.md              -> 写 plan
+      .omo/plans/<batch>.review.json     -> 双精度两条腿 + 外审 的判定和笔记路径
+      .omo/evidence/<batch>/wo*-receipt  -> 实施回执
+      .omo/evidence/<batch>/batch-report -> 批报告
+    Returns a JSON string or None.
+    """
+    if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
+        return None
+    plans_dir = os.path.join(cwd, ".omo", "plans")
+    evidence_dir = os.path.join(cwd, ".omo", "evidence")
+    steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": []}
+    batch = ""
+    title = None
+    best_ms = 0.0
+
+    # 最新的一批：plans 里最新的 review.json 说了算，没有就看 evidence 目录。
+    reviews = []
+    if os.path.isdir(plans_dir):
+        for name in os.listdir(plans_dir):
+            if not name.endswith(".review.json"):
+                continue
+            path = os.path.join(plans_dir, name)
+            try:
+                reviews.append((os.path.getmtime(path), path))
+            except OSError:
+                continue
+    reviews.sort(reverse=True)
+    picked = None
+    for mtime, path in reviews:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        picked = (mtime, path, data)
+        break
+    if picked is not None:
+        mtime, path, data = picked
+        batch = str(data.get("batch") or "")
+        gates = data.get("gates") if isinstance(data.get("gates"), dict) else {}
+        for leg, step in (("momus", "dual"), ("oracle", "dual"), ("plan_review", "review")):
+            gate = gates.get(leg)
+            if not isinstance(gate, dict):
+                continue
+            verdict = gate.get("verdict")
+            note = gate.get("note") or gate.get("report")
+            name = os.path.basename(str(note)) if note else leg
+            stamp = mtime
+            if isinstance(note, str) and note != "" and os.path.isfile(note):
+                try:
+                    stamp = os.path.getmtime(note)
+                except OSError:
+                    pass
+            steps[step].append({
+                "name": name,
+                "at": _rel_time(stamp * 1000, at_ms),
+                "who": str(gate.get("engine") or leg),
+                "verdict": str(verdict) if isinstance(verdict, str) else None,
+            })
+        if batch == "":
+            batch = os.path.basename(path).replace(".review.json", "")
+        plan_path = os.path.join(plans_dir, "%s.md" % batch)
+        if os.path.isfile(plan_path):
+            title = _plan_title(plan_path)
+            steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": None, "verdict": None})
+
+    if batch == "" and os.path.isdir(evidence_dir):
+        dirs = []
+        for name in os.listdir(evidence_dir):
+            path = os.path.join(evidence_dir, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                dirs.append((os.path.getmtime(path), name))
+            except OSError:
+                continue
+        dirs.sort(reverse=True)
+        if len(dirs) > 0:
+            batch = dirs[0][1]
+
+    if batch != "":
+        base = os.path.join(evidence_dir, batch)
+        if os.path.isdir(base):
+            for root, subdirs, files in os.walk(base):
+                if root[len(base):].count(os.sep) >= 2:
+                    subdirs[:] = []
+                for name in files:
+                    low = name.lower()
+                    if "receipt" in low:
+                        step = "impl"
+                    elif "report" in low or "quality" in low or "质量" in name:
+                        step = "report"
+                    else:
+                        continue
+                    path = os.path.join(root, name)
+                    try:
+                        stamp = os.path.getmtime(path)
+                    except OSError:
+                        continue
+                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": None, "verdict": None})
+
+    for key in steps:
+        steps[key] = steps[key][:3]
+    if batch == "" and all(len(steps[key]) == 0 for key in steps):
+        return None
+    if title is None and batch != "":
+        title = batch
+    return json.dumps({"batch": batch, "title": title, "steps": steps}, ensure_ascii=False)
+
+
 def collab_lead_detail(path):
-    """(header, lifecycle, model, lastActivityAt) from one session jsonl, head+tail only."""
-    header = {}
-    lifecycle = None
-    model = None
-    last_activity = None
+    """Detail of one session jsonl from its head+tail windows.
+
+    Returns a dict: header, lifecycle, model, lastActivityAt, origin, firstPrompt.
+    """
+    detail = {
+        "header": {},
+        "lifecycle": None,
+        "model": None,
+        "lastActivityAt": None,
+        "origin": None,
+        "firstPrompt": None,
+        "lastSay": None,
+        "stageText": None,
+        "lastUser": None,
+    }
     try:
         head, tail = read_head_and_tail(path)
     except OSError:
-        return header, None, None, None
+        return detail
     head_record = first_json_object(head)
     if isinstance(head_record, dict):
-        header = head_record
+        detail["header"] = head_record
     tail_records = []
     for line in tail.splitlines():
         line = line.strip()
@@ -256,6 +555,8 @@ def collab_lead_detail(path):
     # Lifecycle events span the whole file (886 across 9MB observed), so the
     # tail window usually wins; the head window backstops a quiet session.
     lifecycle = lifecycle_of(tail_records) or lifecycle_of(head_records)
+    model = None
+    last_activity = None
     for record in tail_records:
         if not isinstance(record, dict):
             continue
@@ -269,7 +570,32 @@ def collab_lead_detail(path):
                 last_activity = iso
         elif isinstance(stamp, str):
             last_activity = iso_of_text(stamp) or last_activity
-    return header, lifecycle, clip(model, 80), last_activity
+    origin, first_prompt = first_user_prompt(head_records)
+    detail["lastSay"] = clip(last_say_of(tail_records, "assistant"), 300)
+    detail["stageText"] = clip(recent_says_of(tail_records, "assistant", 6), 900)
+    detail["lastUser"] = clip(last_say_of(tail_records, "user"), 220)
+    detail["lifecycle"] = lifecycle
+    detail["model"] = clip(model, 80)
+    detail["lastActivityAt"] = last_activity
+    detail["origin"] = origin
+    detail["firstPrompt"] = first_prompt
+    return detail
+
+
+def session_title(header, first_prompt):
+    """A label a human can recognise: header title, else the opening prompt."""
+    if isinstance(header, dict):
+        title = clip(header.get("title"))
+        if title:
+            return title
+    if isinstance(first_prompt, str) and first_prompt.strip() != "":
+        head = " ".join(first_prompt.split())
+        return head[:56] + ("…" if len(head) > 56 else "")
+    if isinstance(header, dict):
+        base = os.path.basename((header.get("cwd") or "").rstrip("/"))
+        if base:
+            return clip(base, 56)
+    return None
 
 
 def collab_section(home, at_ms):
@@ -325,16 +651,41 @@ def collab_section(home, at_ms):
     # session id -> path index from FILE NAMES only (no content read here).
     sessions_root = os.path.join(home, OMO_SESSIONS)
     session_paths = {}
+    recent_ids = set()
     for path in glob.glob(os.path.join(sessions_root, "*", "*.jsonl")):
         stem = os.path.basename(path)
-        if stem.endswith(".jsonl") and "_" in stem:
-            session_paths[stem[:-6].rsplit("_", 1)[-1]] = path
+        if not stem.endswith(".jsonl") or "_" not in stem:
+            continue
+        session_id = stem[:-6].rsplit("_", 1)[-1]
+        session_paths[session_id] = path
+        try:
+            mtime_ms = int(os.path.getmtime(path) * 1000)
+        except OSError:
+            continue
+        # Every session touched inside the window is a lead, workers or not: a
+        # human-opened session with no child task used to be invisible, which is
+        # exactly the "gmk 开了四五个，你只显示一个" report.
+        if at_ms - mtime_ms <= COLLAB_LEAD_WINDOW_MS:
+            recent_ids.add(session_id)
+    lead_ids |= recent_ids
 
     leads = []
     midnight = local_midnight_ms(at_ms)
     for session_id in lead_ids:
         path = session_paths.get(session_id)
-        header, lifecycle, model, last_activity = (collab_lead_detail(path) if path else ({}, None, None, None))
+        detail = collab_lead_detail(path) if path else {
+            "header": {},
+            "lifecycle": None,
+            "model": None,
+            "lastActivityAt": None,
+            "origin": None,
+            "firstPrompt": None,
+        }
+        header = detail["header"]
+        lead_cwd = clip(header.get("cwd"), 160) if isinstance(header, dict) else None
+        lifecycle = detail["lifecycle"]
+        model = detail["model"]
+        last_activity = detail["lastActivityAt"]
         state = None
         waiting_on = {"children": 0, "background": 0, "human": 0}
         if isinstance(lifecycle, dict):
@@ -360,15 +711,34 @@ def collab_section(home, at_ms):
                 mtime_ms = None
         if state is None:
             state = "unknown" if path is None else ("running" if (mtime_ms is not None and at_ms - mtime_ms < ACTIVE_WINDOW_MS) else "idle")
+        # "Active now" is measured by the file's own heartbeat, not by the
+        # lifecycle word: a session whose last write is older than the window is
+        # a session nobody is driving (gmk showed 4 open but only 4 written in
+        # the last hour, and a three-day-old one kept claiming "running").
+        active_now = mtime_ms is not None and (at_ms - mtime_ms) <= COLLAB_ACTIVE_WINDOW_MS
+        # A finished session is not active even if the file was touched a minute
+        # ago (the last write is often the terminal transition itself).
+        if state in ("done", "completed", "exited", "archived"):
+            active_now = False
         leads.append(
             {
+                "active": active_now,
                 "sessionId": session_id,
-                "title": clip(header.get("title") if isinstance(header, dict) else None) or clip(os.path.basename(header.get("cwd") or "") or None, 80) if isinstance(header, dict) else None,
+                # Title, else the session's own first prompt (a directory name says
+                # nothing: two sessions in /home/nawenyu both read "nawenyu").
+                "title": session_title(header, detail["firstPrompt"]),
                 "model": model,
                 "state": state,
-                "cwd": clip(header.get("cwd"), 160) if isinstance(header, dict) else None,
+                "cwd": lead_cwd,
                 "startedAt": iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None,
                 "lastActivityAt": last_activity or (iso_of_ms(mtime_ms) if mtime_ms is not None else None),
+                "origin": detail["origin"],
+                "firstPrompt": detail["firstPrompt"],
+                "lastSay": detail.get("lastSay"),
+                "stageText": detail.get("stageText"),
+                "stageEvidence": lead_stage_evidence(lead_cwd, at_ms),
+                "digest": stage_digest(lead_cwd, home, at_ms),
+                "lastUser": detail.get("lastUser"),
                 "waitingOn": waiting_on,
                 "workers": [],
             }
@@ -417,6 +787,8 @@ def collab_section(home, at_ms):
                 "cwd": None,
                 "startedAt": None,
                 "lastActivityAt": None,
+                "origin": None,
+                "firstPrompt": None,
                 "waitingOn": {"children": 0, "background": 0, "human": 0},
                 "workers": orphan_workers,
             }
@@ -722,18 +1094,351 @@ def zcode_section(home, at_ms):
     return section
 
 
-def build_report(engines, machine, scan, at_ms, collab=None):
+# ---------------------------------------------------------------------------
+# Campaign ledger (作战全景图): the OMO 主控台账 markdown tables, turned into the
+# six-step execution-discipline state machine the owner actually walks:
+# plan -> 双精度 -> 外审 -> 实施 -> 批报告审核 -> 提交 PR.
+# Nothing is invented: a stage without a ledger row stays "pending", and the
+# issue counters only carry numbers the ledger itself spelled out (P0/P1/P2).
+# ---------------------------------------------------------------------------
+
+LEDGER_GLOB = "project/report/*主控台账*.md"
+LEDGER_BATCHES = 3
+# 有的机器不写「主控台账」，但会落 启动提示词 / 质量报告 / 交接文档。那就别装
+# 看不见它：按这些文件的落盘时间给出一条「推断批次」，明确标 inferred，页面只
+# 展示产物、不编六段状态。
+EVIDENCE_GLOBS = (
+    "project/report/*启动提示词*.md",
+    "project/report/*质量报告*.md",
+    "project/report/*交接文档*.md",
+)
+EVIDENCE_HOURS = 48
+EVIDENCE_FILES = 5
+
+STAGES = [
+    ("plan", "写 plan（首版）"),
+    ("dual", "双精度评审"),
+    ("review", "外审（拿 GO）"),
+    ("implement", "实施"),
+    ("report", "批报告审核"),
+    ("pr", "提交 PR"),
+]
+
+RULES = [
+    ("report", re.compile(r"批报告|报告外审|报告\s*R\d|batch-report|report-draft")),
+    ("pr", re.compile(r"PR\s*#|pull request|交付链|落远端|推送远端")),
+    ("implement", re.compile(r"实施|WO-\d|\bW[1-4]\b|落层")),
+    ("review", re.compile(r"外审|看门狗|\bR\d\b")),
+    ("dual", re.compile(r"双精度|dual")),
+    ("revise", re.compile(r"整改|修订|修订单|补丁")),
+    ("plan", re.compile(r"plan|首版")),
+]
+ENGINES = re.compile(
+    r"claude|doubao|豆包|codebuddy|codex|opencode|ocx|agy|gemini|hydrogen|mcode|luna|sonnet|gpt|看门狗|主控|子智能体|light|heavy",
+    re.I,
+)
+TIME_CELL = re.compile(r"^\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|\d{1,2}月\d{1,2}日|#?\d+\s*$)")
+SEV_BEFORE = re.compile(r"P([0-3])\s*(?:[×xX*]\s*(\d+)|=\s*(\d+))")
+SEV_AFTER = re.compile(r"(\d+)\s*[×xX*]\s*P([0-3])")
+RUNNING = re.compile(r"在飞|进行中|在跑|收单中|派发中|开工中|等回单|盯梢|送审")
+DONE = re.compile(r"完成|成功|rc\s*=\s*0|VERDICT:\s*GO|已合入|merged|闭环|落地|收讫|定稿|全绿|收官|三件齐|GO")
+FAILED = re.compile(r"停线|终止|已停|已死|硬死|CHAIN_DEAD|超时|timeout|受阻")
+REJECT = re.compile(r"REJECT")
+PRNUM = re.compile(r"PR\s*#?\s*(\d{2,5})|!(\d{2,5})")
+PRURL = re.compile(r"https?://(?:www\.)?(?:github|gitcode)\.com/[\w.\-]+/[\w.\-]+/pull/(\d+)")
+DURATION = re.compile(r"(\d{2,5})\s*s\b|(\d{1,3})\s*min")
+OWNER_GO = re.compile(r"owner|授权|裁定|启动令")
+AT = re.compile(r"(\d{4}-\d{2}-\d{2})|(\d{1,2}:\d{2})")
+
+
+def ledger_clip(text, limit=240):
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def strip_md(text):
+    return re.sub(r"[*`]", "", text).strip()
+
+
+def clean_text(text):
+    """The ledger's words without markdown emphasis (never a rewrite)."""
+    return strip_md(re.sub(r"\s+", " ", text))
+
+
+def stage_of(text):
+    for name, pattern in RULES:
+        if pattern.search(text):
+            return name
+    return None
+
+
+def status_of(text):
+    if FAILED.search(text):
+        return "stopped"
+    if REJECT.search(text):
+        return "rejected"
+    if RUNNING.search(text):
+        return "running"
+    if DONE.search(text):
+        return "done"
+    return "unknown"
+
+
+def findings_of(text):
+    out = {"p0": 0, "p1": 0, "p2": 0, "p3": 0}
+    for severity, times, equals in SEV_BEFORE.findall(text):
+        out["p%d" % int(severity)] += int(times or equals or 1)
+    for times, severity in SEV_AFTER.findall(text):
+        out["p%d" % int(severity)] += int(times)
+    return out
+
+
+def executor_of(text):
+    """The cell that names who ran the step — never a path, a log or a time."""
+    cells = [strip_md(part) for part in re.split(r"｜|\|", text)]
+    cells = [cell for cell in cells if len(cell) >= 3 and not cell.startswith("/") and ".log" not in cell and not re.match(r"^\d", cell)]
+    strong = re.compile(r"CLI|直派|worker|看门狗|子智能体|ocx|bash_\d+", re.I)
+    status = re.compile(r"^(完成|在飞|进行|停|已|未|超时|派|收单|结果|\d)")
+    for cell in cells:
+        if strong.search(cell) and not status.match(cell):
+            return ledger_clip(cell, 40)
+    anchored = re.compile(r"^(claude|doubao|豆包|codebuddy|codex|opencode|ocx|agy|gemini|hydrogen|mcode|luna|sonnet|gpt|看门狗|子智能体|light|heavy)", re.I)
+    for cell in cells:
+        if anchored.match(cell):
+            return ledger_clip(cell, 34)
+    return None
+
+
+def duration_of(text):
+    total = 0
+    for seconds, minutes in DURATION.findall(text):
+        total += int(seconds or 0) + int(minutes or 0) * 60
+    return total or None
+
+
+def table_rows(lines):
+    rows = []
+    in_dispatch = False
+    for line in lines:
+        if line.startswith("#"):
+            heading = line.strip("# ").strip()
+            in_dispatch = "派单" in heading or "流水" in heading
+            continue
+        if not in_dispatch or not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if set("".join(cells)) <= set("-: "):
+            continue
+        if cells[0] in ("时点", "#", "遍", "项", "票") or cells[0].startswith("---"):
+            continue
+        if not TIME_CELL.match(cells[0]) and not re.search(r"\d", cells[0]):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def entry_of(text, at, entries):
+    stage = stage_of(text)
+    if stage is None:
+        return None
+    return {
+        "stage": stage,
+        "at": at,
+        "text": ledger_clip(clean_text(text), 300),
+        "status": status_of(text),
+        "findings": findings_of(text),
+        "executor": executor_of(text) if at is not None else None,
+        "durationSec": duration_of(text),
+        "urls": PRURL.findall(text),
+        "prs": [int(a or b) for a, b in PRNUM.findall(text) if (a or b)],
+        "ownerGo": bool(re.search(r"owner", text, re.I)) and "GO" in text,
+    }
+
+
+def parse(path):
+    lines = [line.rstrip("\n") for line in open(path, encoding="utf-8", errors="replace")]
+    entries = []
+    for cells in table_rows(lines):
+        entry = entry_of(" ｜ ".join(cells), cells[0], entries)
+        if entry is not None:
+            entries.append(entry)
+    for line in lines:
+        if re.match(r"^#{2,4} ", line) is None:
+            continue
+        text = re.sub(r"^#{2,4}\s*", "", line).strip()
+        text = re.sub(r"^§[\d.]+\s*", "", text)
+        entry = entry_of(text, None, entries)
+        if entry is None:
+            continue
+        entry["text"] = ledger_clip(clean_text(text), 220)
+        entries.append(entry)
+    verdicts = []
+    for line in lines:
+        text = line.strip()
+        if text == "" or text.startswith("#") or text.startswith("|"):
+            continue
+        found = findings_of(text)
+        if sum(found.values()) == 0:
+            continue
+        stage = stage_of(text)
+        if stage is None:
+            continue
+        verdicts.append({"stage": stage, "findings": found})
+    stages = []
+    for name, label in STAGES:
+        mine = [entry for entry in entries if entry["stage"] == name]
+        findings = {"p0": 0, "p1": 0, "p2": 0, "p3": 0}
+        for entry in mine:
+            for key, value in entry["findings"].items():
+                findings[key] = max(findings[key], value)
+        for verdict in verdicts:
+            if verdict["stage"] != name:
+                continue
+            for key, value in verdict["findings"].items():
+                findings[key] = max(findings[key], value)
+        # The ledger is chronological: the last row of a stage is its truth.
+        status = "pending"
+        if mine:
+            status = mine[-1]["status"]
+        seconds = [entry["durationSec"] for entry in mine if entry["durationSec"]]
+        # The ledger names its rounds "R1"/"R2"/…; the highest number it spelled
+        # out for this stage is the round count. A stage with rows but no R token
+        # reads 1 (it happened, the ledger just did not number it).
+        rounds = 0
+        for entry in mine:
+            for hit in re.findall(r"(?<![A-Za-z0-9])R(\d{1,2})(?![0-9])", entry["text"]):
+                rounds = max(rounds, int(hit))
+        for verdict in verdicts:
+            if verdict["stage"] != name:
+                continue
+            for hit in re.findall(r"(?<![A-Za-z0-9])R(\d{1,2})(?![0-9])", verdict.get("text") or ""):
+                rounds = max(rounds, int(hit))
+        if rounds == 0 and mine:
+            rounds = 1
+        stages.append(
+            {
+                "id": name,
+                "label": label,
+                "status": status,
+                "rows": len(mine),
+                "rounds": rounds,
+                "findings": findings,
+                "executors": sorted({entry["executor"] for entry in mine if entry["executor"]})[:3],
+                "at": next((entry["at"] for entry in mine if entry["at"]), None),
+                "spentSec": sum(seconds) if seconds else None,
+                "evidence": (mine[-1]["text"] if mine else None),
+                "urls": sorted({url for entry in mine for url in entry["urls"]}),
+                "ownerGo": any(entry["ownerGo"] for entry in mine),
+            }
+        )
+    revise = [{"at": entry["at"], "text": entry["text"], "status": entry["status"]} for entry in entries if entry["stage"] == "revise"]
+    current = None
+    for stage in stages:
+        if stage["status"] == "running":
+            current = stage["id"]
+    if current is None:
+        touched = [stage["id"] for stage in stages if stage["status"] != "pending"]
+        current = touched[-1] if touched else "plan"
+    prs = []
+    for stage in stages:
+        for url in stage["urls"]:
+            prs.append({"number": int(url), "url": url})
+    known = {int(url): url for entry in entries for url in entry.get("urls", [])}
+    for entry in entries:
+        for number in entry.get("prs", []):
+            prs.append({"number": number, "url": known.get(number)})
+    prs = list({(item["number"], item["url"]): item for item in prs}.values())[:8]
+    return {
+        "file": path,
+        "batch": re.sub(r"-(主控)?台账.*$", "", os.path.basename(path)),
+        "stages": stages,
+        "revise": revise[:12],
+        "current": current,
+        "prs": prs[:8],
+        "rows": len(entries),
+    }
+
+
+
+
+def evidence_section(home, at_ms):
+    """No 主控台账 on this machine: still report what it dropped, as an inferred batch."""
+    fresh = []
+    for pattern in EVIDENCE_GLOBS:
+        for path in glob.glob(os.path.join(home, pattern)):
+            if not os.path.isfile(path):
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            age_hours = (at_ms - mtime * 1000) / 3600000.0
+            if age_hours <= EVIDENCE_HOURS:
+                fresh.append((mtime, path))
+    if len(fresh) == 0:
+        return None
+    fresh.sort(reverse=True)
+    newest_mtime, newest_path = fresh[0]
+    evidence = []
+    for mtime, path in fresh[:EVIDENCE_FILES]:
+        evidence.append("%s｜%s" % (time.strftime("%m-%d %H:%M", time.localtime(mtime)), os.path.basename(path)))
+    return {
+        "batch": os.path.basename(newest_path)[:80],
+        "file": os.path.basename(newest_path),
+        "current": "unknown",
+        "rows": 0,
+        "stages": [],
+        "revise": [],
+        "prs": [],
+        "inferred": True,
+        "evidence": evidence,
+        "updatedAt": iso_of_ms(int(newest_mtime * 1000)),
+        "ageHours": round((at_ms - newest_mtime * 1000) / 3600000.0, 1),
+    }
+
+
+def ledger_section(home, at_ms):
+    """Read the newest 主控台账 files and hand back their state machine."""
+    paths = glob.glob(os.path.join(home, LEDGER_GLOB))
+    paths = [path for path in paths if os.path.isfile(path)]
+    if len(paths) == 0:
+        # 没有台账不等于这台机没干活：有 48 小时内的产物就按产物报一条推断批次。
+        inferred = evidence_section(home, at_ms)
+        if inferred is None:
+            return {"present": False, "batches": []}
+        return {"present": True, "inferred": True, "batches": [inferred]}
+    paths.sort(key=os.path.getmtime, reverse=True)
+    batches = []
+    for path in paths[:LEDGER_BATCHES]:
+        try:
+            parsed = parse(path)
+        except Exception as error:  # a broken ledger must not sink the probe
+            batches.append({"batch": os.path.basename(path), "error": str(error)[:120], "stages": []})
+            continue
+        parsed["file"] = os.path.basename(path)
+        parsed["updatedAt"] = iso_of_ms(int(os.path.getmtime(path) * 1000))
+        parsed["ageHours"] = round((at_ms - os.path.getmtime(path) * 1000) / 3600000.0, 1)
+        batches.append(parsed)
+    return {"present": True, "batches": batches}
+
+
+def build_report(engines, machine, scan, at_ms, collab=None, ledger=None):
     for section in engines.values():
         if len(section.get("sessions", [])) > MAX_SESSIONS:
             section["sessions"] = section["sessions"][:MAX_SESSIONS]
     if collab is None:
         collab = {"present": False, "truncated": False, "leads": []}
+    if ledger is None:
+        ledger = {"present": False, "batches": []}
     report = {
         "schema": 1,
         "machine": machine,
         "generatedAt": iso_of_ms(at_ms),
         "engines": engines,
         "collab": collab,
+        "ledger": ledger,
         "processScan": [{"pid": entry["pid"], "exe": entry["exe"]} for entry in scan[:PROCESS_CAP]],
         "truncated": False,
     }
@@ -747,6 +1452,12 @@ def build_report(engines, machine, scan, at_ms, collab=None):
         if longest is None or longest_len == 0:
             break
         engines[longest]["sessions"].pop()
+        report["truncated"] = True
+    # The ledgers are the last thing to give: drop the oldest batch, never the
+    # current one, if the payload is still over the cap.
+    batches = report["ledger"].get("batches") or []
+    while len(json.dumps(report, separators=(",", ":")).encode("utf-8")) > OUTPUT_CAP and len(batches) > 1:
+        batches.pop()
         report["truncated"] = True
     return report
 
@@ -778,11 +1489,13 @@ def selftest(argv):
         before = (os.path.getmtime(auth), os.path.getsize(auth), os.path.getsize(rollout))
 
         os.makedirs(os.path.join(home, OMO_SESSIONS, "slug"), exist_ok=True)
-        omo = os.path.join(home, OMO_SESSIONS, "slug", "2026-12-02T10-00-00Z_selftest.jsonl")
+        omo = os.path.join(home, OMO_SESSIONS, "slug", "2026-12-02T10-00-00Z_omo-selftest.jsonl")
         with open(omo, "w", encoding="utf-8") as handle:
             handle.write(json.dumps({"type": "session", "version": 3, "id": "omo-selftest", "timestamp": "2026-12-02T10:00:00.000Z", "cwd": "/tmp"}) + "\n")
-            handle.write(json.dumps({"type": "message", "message": {"role": "user", "content": "secret prompt " + prompt_text, "timestamp": at - 5000}}) + "\n")
+            handle.write(json.dumps({"type": "message", "inputSource": "interactive", "message": {"role": "user", "content": [{"type": "text", "text": "secret prompt " + prompt_text}], "timestamp": at - 5000}}) + "\n")
             handle.write(json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "error", "model": "selftest", "timestamp": at - 4000}}) + "\n")
+            handle.write(json.dumps({"type": "custom", "customType": "session-lifecycle", "data": {"state": "running"}}) + "\n")
+            handle.write(json.dumps({"type": "custom", "customType": "session-lifecycle", "data": {"state": "done"}}) + "\n")
 
         os.makedirs(os.path.join(home, OMO_PROJECTS, "proj-a", "senpi-task", "tasks"), exist_ok=True)
         task = os.path.join(home, OMO_PROJECTS, "proj-a", "senpi-task", "tasks", "st_selftest.json")
@@ -806,6 +1519,11 @@ def selftest(argv):
         collab_leads = report["collab"]["leads"]
         collab_lead = next((row for row in collab_leads if row["sessionId"] == "omo-selftest"), None)
         checks.append(("collab-worker-edge", collab_lead is not None and [w["taskId"] for w in collab_lead["workers"]] == ["st_selftest"]))
+        checks.append(("collab-lead-started", collab_lead is not None and collab_lead["startedAt"] == "2026-12-02T10:00:00.000Z"))
+        # A small session file must be read whole: the closing lifecycle record
+        # ("done") sits in the last line and a truncated head window loses it.
+        checks.append(("collab-lead-final-state", collab_lead is not None and collab_lead["state"] == "done"))
+        checks.append(("collab-lead-origin", collab_lead is not None and collab_lead["origin"] == "interactive" and (collab_lead["firstPrompt"] or "").startswith("secret prompt")))
         checks.append(("collab-caps-shape", isinstance(report["collab"]["truncated"], bool) and len(collab_leads) <= COLLAB_LEAD_CAP))
         absent = collab_section(os.path.join(home, "no", "such", "home"), at)
         checks.append(("collab-absent-named", absent == {"present": False, "truncated": False, "leads": []}))
@@ -882,7 +1600,8 @@ def main(argv):
     if engine in ("all", "zcode"):
         engines["zcode"] = zcode_section(home, at_ms)
     collab = collab_section(home, at_ms)
-    report = build_report(engines, machine, scan, at_ms, collab=collab)
+    ledger = ledger_section(home, at_ms)
+    report = build_report(engines, machine, scan, at_ms, collab=collab, ledger=ledger)
     sys.stdout.write(json.dumps(report, separators=(",", ":"), ensure_ascii=False))
     return 0
 

@@ -189,15 +189,16 @@ describe('snapshotOf: the domain projection', () => {
     expect(snapshot.community.pr[0]!.title).not.toContain('token=abc123')
   })
 
-  it('caps the event list at the limit and sets truncated', () => {
+  it('caps the event list at the limit without claiming the board is truncated', () => {
     const many: Record<string, ChangeEvent> = {}
-    for (let i = 1; i <= 201; i += 1) {
+    for (let i = 1; i <= 2001; i += 1) {
       const at = `2026-11-09T0${String(Math.floor(i / 60) % 10)}:${String(i % 60).padStart(2, '0')}:00.000+08:00`
       many[`${at}|error/x|error-record-verified|${String(i)}`] = { ...event(at, 'error/x', 'error-record-verified'), level: 'medium' }
     }
     const snapshot = snapshotOf(tables({ events: tableOf(many) }), NOW)
-    expect(snapshot.events).toHaveLength(200)
-    expect(snapshot.truncated).toBe(true)
+    expect(snapshot.events).toHaveLength(2000)
+    // The event list is a window, not a lost segment: no "已截断" in the header.
+    expect(snapshot.truncated).toBe(false)
   })
 
   it('reports a small snapshot as not truncated', () => {

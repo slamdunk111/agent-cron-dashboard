@@ -103,6 +103,7 @@ interface HermesJobJson {
   readonly name?: unknown
   readonly schedule?: { readonly display?: unknown; readonly expr?: unknown }
   readonly script?: unknown
+  readonly prompt?: unknown
   readonly last_run_at?: unknown
   readonly last_status?: unknown
 }
@@ -163,6 +164,19 @@ function statusOf(word: unknown): FleetRunStatus | null {
   return null
 }
 
+/**
+ * The job's own sentence about what it does: the first line of its prompt (the
+ * `name` alone — `diag-cron-health-6h` — says nothing to a reader), else the
+ * entry script, else null.
+ */
+export function descriptionOf(entry: HermesJobJson): string | null {
+  const prompt = typeof entry.prompt === 'string' ? entry.prompt : ''
+  const firstLine = prompt.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '')[0] ?? ''
+  if (firstLine !== '') return firstLine.length > 90 ? `${firstLine.slice(0, 90)}…` : firstLine
+  const script = typeof entry.script === 'string' ? entry.script : ''
+  return script === '' ? null : `运行脚本 ${script}`
+}
+
 /** One entry of `jobs.json`. */
 export function jobOf(raw: unknown, jobId: string): FleetJob {
   const entry = (raw ?? {}) as HermesJobJson
@@ -173,6 +187,7 @@ export function jobOf(raw: unknown, jobId: string): FleetJob {
     name: typeof entry.name === 'string' && entry.name !== '' ? entry.name : jobId,
     schedule: expr,
     script: typeof entry.script === 'string' ? entry.script : null,
+    description: descriptionOf(entry),
     lastRunAt: typeof entry.last_run_at === 'string' ? entry.last_run_at : null,
     lastStatus: statusOf(entry.last_status),
   }
@@ -188,6 +203,14 @@ export function parseJobsJson(text: string): readonly HermesJobJson[] {
 /** severity word → contract severity. */
 function severityOf(word: string): ErrorSeverity {
   return word === 'CRITICAL' ? 'critical' : 'error'
+}
+
+/** How many runs of one job the board keeps for the 近十次 tally. */
+const RECENT_RUNS_KEEP = 10
+
+/** The one SQL that fills the 近十次 column (executions layout, newest first). */
+export function recentRunsSql(): string {
+  return `SELECT job_id, status, COALESCE(finished_at, started_at, claimed_at, scheduled_instant) AS occurred_at FROM executions ORDER BY occurred_at DESC LIMIT 600`
 }
 
 /** The single SQL the adapter issues for the run stream (design §5.2). */
@@ -241,7 +264,42 @@ export class HermesSshAdapter implements FleetSource {
     const tail = await this.options.run({ kind: 'tail-bytes', path: this.jobsJson, bytes: size }, signal)
     if (tail.code !== 0) throw new Error(`jobs.json read failed rc=${String(tail.code)}`)
     const entries = parseJobsJson(tail.stdout)
-    return entries.map((entry, index) => jobOf(entry, typeof entry.id === 'string' ? entry.id : `job-${String(index)}`))
+    const jobs = entries.map((entry, index) => jobOf(entry, typeof entry.id === 'string' ? entry.id : `job-${String(index)}`))
+    const recent = await this.recentRunsByJob(signal)
+    if (recent.size === 0) return jobs
+    return jobs.map((job) => ({ ...job, recentRuns: recent.get(job.id) ?? [] }))
+  }
+
+  /**
+   * The last runs of every job, newest first (executions layout only).
+   * One read, then grouped in memory: the tallies feed the 近十次 column, which
+   * used to be a single green streak nobody could read.
+   */
+  async recentRunsByJob(signal?: AbortSignal): Promise<Map<string, { at: string; status: FleetRunStatus }[]>> {
+    const out = new Map<string, { at: string; status: FleetRunStatus }[]>()
+    if (this.layout !== 'executions') return out
+    const result = await this.options.run({ kind: 'sqlite-json', dbPath: this.dbPath, sql: recentRunsSql() }, signal)
+    if (result.code !== 0) return out
+    const rows = parseJsonRows<{ job_id?: unknown; status?: unknown; occurred_at?: unknown }>(result.stdout)
+    for (const row of rows) {
+      const jobId = typeof row.job_id === 'string' ? row.job_id : ''
+      const at = typeof row.occurred_at === 'string' ? row.occurred_at : ''
+      const word = typeof row.status === 'string' ? row.status : ''
+      if (jobId === '' || at === '') continue
+      // `completed` is hermes' word for a green run; `running` is still going.
+      const status: FleetRunStatus | null =
+        word === 'completed' || word === 'ok' || word === 'success' ? 'ok'
+        : word === 'failed' || word === 'error' ? 'failed'
+        : word === 'timeout' ? 'timeout'
+        : word === 'running' ? 'running'
+        : null
+      if (status === null) continue
+      const lane = out.get(jobId) ?? []
+      if (lane.length >= RECENT_RUNS_KEEP) continue
+      lane.push({ at, status })
+      out.set(jobId, lane)
+    }
+    return out
   }
 
   /** Incremental run ledger: nas reads `cron_run_events` (id > lastId), executions reads the windowed `executions` table. */

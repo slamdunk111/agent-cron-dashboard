@@ -14,7 +14,7 @@ import type { HttpGet } from './http-get.ts'
 import { fetchHttpGet } from './http-get.ts'
 import type { PlatformIdentity } from './identity.ts'
 import type { Platform } from './identity.ts'
-import { tokenOf } from './identity.ts'
+import { effectiveLogin, tokenOf } from './identity.ts'
 import type { IssueDetail, IssueListAnswer, IssuePlatformSource, IssueRef, LastComment, ListedIssue, PollResult } from './issue-types.ts'
 import { GithubIssueReader, type GithubFailure } from './issue-watch-github.ts'
 import { GitcodeIssueReader } from './issue-watch-gitcode.ts'
@@ -118,8 +118,11 @@ export function makeIssueSources(options: IssueSourceOptions): IssueSourcesResul
         // so one page per repository is read and merged (deduplicated by key).
         const extra: ListedIssue[] = []
         const repoProblems: string[] = []
+        // Only my own / assigned issues from those repositories: everyone
+        // else's issues are not this board's subject.
+        const myLogin = effectiveLogin(options.identities, 'gitcode')
         for (const entry of repoEntries) {
-          const page = await reader.listRepo(entry.owner, entry.repo, 1, 'all')
+          const page = await reader.listRepo(entry.owner, entry.repo, 1, 'all', myLogin)
           if (!page.ok) {
             repoProblems.push(`${entry.owner}/${entry.repo}: ${page.failure.code}`)
             continue

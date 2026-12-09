@@ -81,21 +81,12 @@ describe('U1: the probe report maps onto jobs, runs, errors and sessions', () =>
     expect(reads[0]).toEqual({ kind: 'probe-exec', script: 'print("{}")', args: ['--engine=all'], timeoutMs: PROBE_TIMEOUT_MS })
   })
 
-  it('one job per engine, slot status = most severe session state', async () => {
+  it('reports no cron jobs: this source measures sessions, not schedules', async () => {
     const { adapter: source } = adapter(REPORT)
-    const jobs = await source.listJobs()
-    expect(jobs.map((job) => job.id)).toEqual([...AGENT_ENGINES])
-    expect(jobs[0]!.name).toBe('omo (gmk)')
-    expect(jobs[0]!.lastStatus).toBe('running')
-    expect(jobs[2]!.lastStatus).toBe('timeout')
-    expect(jobs[0]!.schedule).toBeNull()
-    expect(jobs[0]!.script).toBeNull()
-    const absent = structuredClone(REPORT) as { engines: Record<string, { present: boolean }> }
-    absent.engines.opencode!.present = false
-    const { adapter: source2 } = adapter(absent)
-    const jobs2 = await source2.listJobs()
-    expect(jobs2[1]!.name).toBe('opencode (gmk) (absent)')
-    expect(jobs2[1]!.lastStatus).toBeNull()
+    // The old behaviour synthesised three pseudo jobs (`omo (gmk)` …) whose plan
+    // column was a dash and whose name said nothing; the engine health is the
+    // source-health row, so the job board stays about real cron entries.
+    expect(await source.listJobs()).toEqual([])
   })
 
   it('enumerates every session with the four-state badge, model and tokens', async () => {
@@ -211,14 +202,16 @@ describe('U7: `/proc` cross-check and the engine->exe table', () => {
 })
 
 describe('U9/U10: the agents snapshot segment', () => {
-  it('caps the agents segment at 72 rows and names the truncation', () => {
+  it('caps the agents segment at 72 rows without flagging the whole page', () => {
     const rows: Record<string, AgentSessionRecord> = {}
     for (const row of CAP_ROWS) rows[`${row.sourceId}:${row.engine}:${row.sessionId}`] = row
     const tables: Partial<DomainTables> = { agentSessions: tableOf(rows) }
     const snapshot = snapshotOf(tables, NOW)
     expect(SEGMENT_CAPS.agents).toBe(72)
     expect(snapshot.agents).toHaveLength(72)
-    expect(snapshot.truncated).toBe(true)
+    // No board renders `agents`; the header's truncated badge is about segments
+    // the user actually reads (pr/issue/collab/jobs/ledger).
+    expect(snapshot.truncated).toBe(false)
   })
 
   it('names the agent domain in missing[] when the table is absent', () => {

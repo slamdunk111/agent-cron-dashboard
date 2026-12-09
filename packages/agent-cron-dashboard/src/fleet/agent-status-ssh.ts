@@ -22,7 +22,7 @@
  */
 import { maskSecrets } from './secret-mask.ts'
 import { redact } from '../community/identity.ts'
-import type { AgentCollabRecord, AgentCollabWorkerRecord, AgentSessionRecord } from '../../../../contracts/records.ts'
+import type { AgentCollabRecord, AgentCollabWorkerRecord, AgentLedgerRecord, AgentSessionRecord } from '../../../../contracts/records.ts'
 import type { ErrorEntry, ErrorSeverity, FleetJob, FleetRun, FleetRunStatus, FleetSource, FleetSourceConfig, SinceCursor } from '../../../../contracts/fleet-source.ts'
 import type { SourceHealth } from '../../../../contracts/records.ts'
 import type { RunRemote } from './ssh-exec.ts'
@@ -74,6 +74,8 @@ export interface ProbeCollabWorker {
 
 /** One lead entry inside the probe's collab section. */
 export interface ProbeCollabLead {
+  /** Written inside the probe's active window (the session is running now). */
+  readonly active?: boolean
   readonly sessionId: string
   readonly title?: string | null
   readonly model?: string | null
@@ -81,6 +83,15 @@ export interface ProbeCollabLead {
   readonly cwd?: string | null
   readonly startedAt?: string | null
   readonly lastActivityAt?: string | null
+  readonly origin?: string | null
+  readonly firstPrompt?: string | null
+  /** Newest assistant text in the session (what it just said / did). */
+  readonly lastSay?: string | null
+  readonly stageText?: string | null
+  readonly stageEvidence?: string | null
+  readonly digest?: string | null
+  /** Newest human text in the session (what it was told). */
+  readonly lastUser?: string | null
   readonly waitingOn?: { readonly children?: number; readonly background?: number; readonly human?: number }
   readonly workers?: readonly ProbeCollabWorker[]
 }
@@ -92,6 +103,44 @@ export interface ProbeCollab {
   readonly leads?: readonly ProbeCollabLead[]
 }
 
+/** One execution-discipline stage of the probe's ledger section. */
+export interface ProbeLedgerStage {
+  readonly id?: string
+  readonly label?: string
+  readonly status?: string
+  readonly rows?: number
+  readonly rounds?: number
+  readonly findings?: { readonly p0?: number; readonly p1?: number; readonly p2?: number; readonly p3?: number }
+  readonly executors?: readonly string[]
+  readonly at?: string | null
+  readonly spentSec?: number | null
+  readonly evidence?: string | null
+  readonly ownerGo?: boolean
+  readonly urls?: readonly string[]
+}
+
+/** One 主控台账 batch of the probe's ledger section. */
+export interface ProbeLedgerBatch {
+  readonly batch?: string
+  readonly file?: string
+  readonly current?: string
+  readonly updatedAt?: string
+  readonly ageHours?: number | null
+  readonly rows?: number
+  readonly stages?: readonly ProbeLedgerStage[]
+  readonly revise?: readonly { readonly at?: string | null; readonly text?: string; readonly status?: string }[]
+  readonly prs?: readonly { readonly number?: number; readonly url?: string | null }[]
+  /** No 主控台账 on that machine: the batch is read off its report files. */
+  readonly inferred?: boolean
+  readonly evidence?: readonly string[]
+}
+
+/** The optional `ledger` section of the probe report (作战全景图). */
+export interface ProbeLedger {
+  readonly present?: boolean
+  readonly batches?: readonly ProbeLedgerBatch[]
+}
+
 /** The single JSON object the probe prints. */
 export interface ProbeReport {
   readonly schema?: number
@@ -99,6 +148,7 @@ export interface ProbeReport {
   readonly generatedAt?: string
   readonly engines?: Record<string, ProbeEngine | undefined>
   readonly collab?: ProbeCollab
+  readonly ledger?: ProbeLedger
   readonly processScan?: readonly { readonly pid: number; readonly exe: string }[]
   readonly truncated?: boolean
 }
@@ -312,37 +362,16 @@ export class AgentStatusSshAdapter implements FleetSource {
   }
 
   /** Job per engine; the slot status is the most severe state of the round. */
-  async listJobs(signal?: AbortSignal): Promise<FleetJob[]> {
-    const probe = await this.probe(signal)
-    if (probe.report === null) return []
-    const label = this.options.config.label ?? this.id
-    return AGENT_ENGINES.map((engine) => {
-      const section = this.engineOf(probe.report as ProbeReport, engine)
-      const sessions = section.sessions ?? []
-      let worst: FleetRunStatus | null = null
-      let lastRunAt: string | null = null
-      for (const session of sessions) {
-        const status = runStatusOf(session)
-        if (rankOf(status) > rankOf(worst)) worst = status
-        const at = session.lastActivityAt ?? null
-        if (at !== null && (lastRunAt === null || at > lastRunAt)) lastRunAt = at
-      }
-      return {
-        id: engine,
-        name: `${engine} (${label})${section.present === true ? '' : ' (absent)'}`,
-        schedule: null,
-        script: null,
-        lastRunAt,
-        lastStatus: worst,
-      }
-    })
+  /**
+   * No cron jobs here: an agent-status source measures *sessions*, and its
+   * three engine rows (`omo (gmk)`, `opencode (gmk)`, …) were never jobs — they
+   * filled 巡检任务详情 with names that said nothing and a plan column of dashes.
+   * Engine health lives in the source-health table instead.
+   */
+  async listJobs(_signal?: AbortSignal): Promise<FleetJob[]> {
+    return []
   }
 
-  /**
-   * Snapshot diff -> runs. First sight records a baseline (gradeRun's `before=null`
-   * rule) *unless* the session is already failed/timeout: a baseline must not
-   * swallow an established fault (詳設 §5.3 rule 1).
-   */
   async fetchRuns(cursor: SinceCursor | null, signal?: AbortSignal): Promise<{ runs: FleetRun[]; cursor: SinceCursor }> {
     const probe = await this.probe(signal)
     if (probe.report === null) {
@@ -493,12 +522,86 @@ export class AgentStatusSshAdapter implements FleetSource {
         leadModel: lead.model === null || lead.model === undefined ? null : this.mask(lead.model),
         leadState: typeof lead.state === 'string' && lead.state !== '' ? lead.state : 'unknown',
         leadCwd: lead.cwd === null || lead.cwd === undefined ? null : this.mask(lead.cwd),
+        leadStartedAt: lead.startedAt ?? null,
+        leadOrigin: lead.origin ?? null,
+        leadFirstPrompt: lead.firstPrompt === null || lead.firstPrompt === undefined ? null : this.mask(lead.firstPrompt),
+        leadLastSay: lead.lastSay === null || lead.lastSay === undefined ? null : this.mask(lead.lastSay),
+        leadStageText: lead.stageText === null || lead.stageText === undefined ? null : this.mask(lead.stageText),
+        leadStageEvidence: lead.stageEvidence === null || lead.stageEvidence === undefined ? null : lead.stageEvidence,
+        leadDigest: lead.digest === null || lead.digest === undefined ? null : lead.digest,
+        leadLastUser: lead.lastUser === null || lead.lastUser === undefined ? null : this.mask(lead.lastUser),
         leadLastActivityAt: lead.lastActivityAt ?? null,
+        leadActive: lead.active === true,
         waitingChildren: lead.waitingOn?.children ?? null,
         waitingBackground: lead.waitingOn?.background ?? null,
         waitingHuman: lead.waitingOn?.human ?? null,
         workers,
         truncated,
+      })
+    }
+    return records
+  }
+
+  /**
+   * Campaign ledgers (作战全景图): the 主控台账 rows of the machine, one record
+   * per batch. A probe without the section emits zero rows, never a throw.
+   */
+  async fetchLedger(signal?: AbortSignal): Promise<AgentLedgerRecord[]> {
+    const probe = await this.probe(signal)
+    if (probe.report === null) return []
+    const report = probe.report
+    const ledger = report.ledger
+    if (ledger === undefined || ledger.present !== true) return []
+    const machine = report.machine ?? this.machine
+    const records: AgentLedgerRecord[] = []
+    for (const batch of ledger.batches ?? []) {
+      if (typeof batch.batch !== 'string' || batch.batch === '') continue
+      const stages = (batch.stages ?? []).map((stage) => ({
+        id: typeof stage.id === 'string' && stage.id !== '' ? stage.id : 'unknown',
+        label: typeof stage.label === 'string' ? stage.label : '',
+        status: (['done', 'running', 'rejected', 'stopped', 'unknown', 'pending'].includes(String(stage.status))
+          ? String(stage.status)
+          : 'unknown') as AgentLedgerRecord['stages'][number]['status'],
+        rows: typeof stage.rows === 'number' ? stage.rows : 0,
+        p0: stage.findings?.p0 ?? 0,
+        p1: stage.findings?.p1 ?? 0,
+        p2: stage.findings?.p2 ?? 0,
+        p3: stage.findings?.p3 ?? 0,
+        executors: (stage.executors ?? []).filter((name): name is string => typeof name === 'string'),
+        rounds: typeof stage.rounds === 'number' ? stage.rounds : 0,
+        at: stage.at ?? null,
+        spentSec: typeof stage.spentSec === 'number' ? stage.spentSec : null,
+        evidence: stage.evidence === null || stage.evidence === undefined ? null : this.mask(stage.evidence),
+        ownerGo: stage.ownerGo === true,
+        urls: (stage.urls ?? []).filter((url): url is string => typeof url === 'string'),
+      }))
+      // A ledger batch always has stages; an inferred one deliberately has none
+      // (the machine kept no 台账, so there is no stage to claim).
+      if (stages.length === 0 && batch.inferred !== true) continue
+      records.push({
+        sourceId: this.id,
+        machine,
+        batch: batch.batch,
+        file: batch.file ?? batch.batch,
+        current: typeof batch.current === 'string' && batch.current !== '' ? batch.current : (stages[0]?.id ?? 'plan'),
+        updatedAt: batch.updatedAt ?? this.now().toISOString(),
+        ageHours: typeof batch.ageHours === 'number' ? batch.ageHours : null,
+        rows: typeof batch.rows === 'number' ? batch.rows : 0,
+        stages,
+        revise: (batch.revise ?? []).map((entry) => ({
+          at: entry.at ?? null,
+          text: this.mask(entry.text ?? ''),
+          status: entry.status ?? 'unknown',
+        })),
+        prs: (batch.prs ?? [])
+          .filter((entry) => typeof entry.number === 'number')
+          .map((entry) => ({ number: entry.number as number, url: entry.url ?? null })),
+        ...(batch.inferred === true
+          ? {
+            inferred: true,
+            evidence: (batch.evidence ?? []).filter((line): line is string => typeof line === 'string').map((line) => this.mask(line)),
+          }
+          : {}),
       })
     }
     return records

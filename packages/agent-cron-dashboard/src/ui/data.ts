@@ -11,9 +11,9 @@ import type { CollabRow, EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow
 export type { CollabRow, EventRow, HealthRow, IssueRow, JobRow, LedgerRow, PrRow, UiSnapshot }
 
 /** The page's own copy of the segment caps (asserted equal to `SEGMENT_CAPS` in tests). */
-export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 40, collabWorkers: 200 } as const
+export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 400, collabWorkers: 400 } as const
 /** The event ceiling the route slices to (`EVENT_LIMIT`). */
-export const PAGE_EVENT_LIMIT = 200
+export const PAGE_EVENT_LIMIT = 2000
 
 /** The four filters the boards expose. */
 export interface Filters {
@@ -35,6 +35,124 @@ export function filterPr(rows: readonly PrRow[], filters: Filters): PrRow[] {
 export function filterIssue(rows: readonly IssueRow[], filters: Filters): IssueRow[] {
   return rows.filter((row) => keep(row.platform, filters.platform) && keep(row.state, filters.issueState))
 }
+
+/** The job-panel filters (source, last status, free-text query). */
+export interface JobFilters {
+  readonly source: string
+  readonly status: string
+  readonly query: string
+}
+
+/** Filter job rows by source, last status and a case-insensitive name/id query. */
+export function filterJob(rows: readonly JobRow[], filters: JobFilters): JobRow[] {
+  const query = filters.query.trim().toLowerCase()
+  return rows.filter((row) => {
+    if (!keep(row.sourceId, filters.source)) return false
+    if (filters.status !== 'all' && (row.lastStatus ?? 'none') !== filters.status) return false
+    if (query.length === 0) return true
+    return `${row.name} ${row.jobId} ${row.sourceId}`.toLowerCase().includes(query)
+  })
+}
+
+/** The distinct sources a job table holds (for the source filter options). */
+export function sourcesOf(rows: readonly JobRow[]): string[] {
+  return [...new Set(rows.map((row) => row.sourceId))].sort()
+}
+
+/** Lead states that mean "this session is not doing anything right now". */
+const COLLAB_DORMANT = new Set(['idle', 'done', 'completed', 'unknown'])
+
+/**
+ * A session that runs the owner's discipline (a 主控): an interactive lead whose
+ * own words say 派单/主控/OMO, or any lead that was started by hand.
+ */
+export function collabIsMainControl(row: CollabRow): boolean {
+  const title = (row.leadTitle ?? '').trim()
+  // 探针、玩具、外审派发单都不是主控：它们只是某个主控派出去的一次调用。
+  if (/^(test|models|你好|在吗|只回复.*|回复.*|回答.*|执行纪律问答.*)$/.test(title)) return false
+  if (/PROBE_OK|Reply with exactly/i.test(title)) return false
+  if (row.leadOrigin === 'interactive') return true
+  if (/外审|派发|Round \d/.test(title)) return false
+  return /主控|派单|OMO|Heavy/.test(`${title} ${row.leadFirstPrompt ?? ''}`)
+}
+
+/**
+ * A lead counts as active while it runs, waits on something, or owns workers.
+ *
+ * `forced` holds the lead ids the caller has already ruled "unfinished, so it
+ * counts as running" (the freshest 主控 session of a machine whose 主控台账 has
+ * not reached the PR stage). The owner's rule: a run that has not finished the
+ * discipline is unfinished — stalled, blocked or dead still counts as running.
+ * @param row - the lead.
+ * @param forced - lead ids to count as running regardless of their own state.
+ * @returns whether the row belongs to the active scope.
+ */
+export function collabIsActive(row: CollabRow, forced?: ReadonlySet<string>): boolean {
+  if (forced !== undefined && forced.has(`${row.machine.toLowerCase()}\u0000${row.leadId}`)) return true
+  // The probe's own heartbeat decides when it reported one: a session that has
+  // not been written for 45 minutes is idle even if it still claims "running",
+  // and a childless session written a minute ago is active even if it is quiet.
+  if (row.leadActive !== null && row.leadActive !== undefined) return row.leadActive
+  if (row.workers.length > 0) return true
+  return !COLLAB_DORMANT.has(row.leadState)
+}
+
+/** One collab scope: `active` = what runs now, `all` = also the idle archive. */
+export type CollabScope = 'active' | 'all'
+
+/** The graph input after scoping, with the counts the header has to name. */
+export interface CollabSlice {
+  readonly rows: CollabRow[]
+  /** Idle sessions hidden by the `active` scope. */
+  readonly hidden: number
+  /** Rows folded away because they repeat the same directory+title. */
+  readonly merged: number
+  readonly total: number
+}
+
+/** Two sessions share a directory and a title: the archive shows one box, not six. */
+function collabDupKey(row: CollabRow): string {
+  return `${row.machine}\u0000${row.leadTitle ?? ''}\u0000${row.leadCwd ?? ''}`
+}
+
+/**
+ * Scope and de-duplicate the collab rows.
+ *
+ * Only dormant sessions are folded: a live lead — running, waiting, or owning
+ * workers — is always its own box, even when it shares a directory and a title
+ * with another live lead (两个同名目录的 active 会话是两个真会话). Childless
+ * repeats of the same `machine/title/cwd` collapse to the freshest one.
+ * @param rows - the snapshot's collab segment.
+ * @param scope - `active` hides dormant sessions, `all` keeps them.
+ * @returns the rows to draw plus the hidden/merged counts.
+ */
+export function collabScoped(rows: readonly CollabRow[], scope: CollabScope, forced?: ReadonlySet<string>): CollabSlice {
+  const kept = new Map<string, CollabRow>()
+  let merged = 0
+  for (const row of rows) {
+    // Live rows get an identity of their own; only the idle archive is folded.
+    const key = collabIsActive(row, forced) ? `${collabDupKey(row)}\u0000${row.leadId}` : collabDupKey(row)
+    const previous = kept.get(key)
+    if (previous === undefined) {
+      kept.set(key, row)
+      continue
+    }
+    merged += 1
+    if (String(row.leadLastActivityAt ?? '') > String(previous.leadLastActivityAt ?? '')) kept.set(key, row)
+  }
+  const deduped = [...kept.values()]
+  const active = deduped.filter((row) => collabIsActive(row, forced))
+  const scoped = scope === 'all' ? deduped : active
+  return { rows: scoped, hidden: scope === 'all' ? 0 : deduped.length - active.length, merged, total: deduped.length }
+}
+
+/** The last two path segments of a working directory (what a node can spell out). */
+export function cwdTail(cwd: string | null): string {
+  if (cwd === null || cwd.length === 0) return ''
+  const parts = cwd.split('/').filter((part) => part.length > 0)
+  return parts.slice(-2).join('/')
+}
+
 
 /** Filter events by level (the only filter the timeline applies). */
 export function filterEvents(rows: readonly EventRow[], filters: Filters): EventRow[] {
@@ -94,4 +212,41 @@ export const NOTE_LIMIT = 200
 export function resolveCallText(recordId: string, action: string, note: string): string {
   const clipped = note.slice(0, NOTE_LIMIT)
   return `workbench_resolve ${JSON.stringify({ recordId, action, note: clipped })}`
+}
+
+/** One stage of the owner's execution discipline (作战全景图, from 主控台账). */
+export interface CampaignStageRow {
+  readonly id: string
+  readonly label: string
+  readonly status: string
+  readonly rows: number
+  readonly rounds: number
+  readonly p0: number
+  readonly p1: number
+  readonly p2: number
+  readonly p3: number
+  readonly executors: readonly string[]
+  readonly at: string | null
+  readonly spentSec: number | null
+  readonly evidence: string | null
+  readonly ownerGo: boolean
+}
+
+/** One batch of the 主控台账 (作战全景图). */
+export interface CampaignRow {
+  readonly sourceId: string
+  readonly machine: string
+  readonly batch: string
+  readonly file: string
+  readonly current: string
+  readonly updatedAt: string
+  readonly ageHours: number | null
+  readonly rows: number
+  readonly stages: readonly CampaignStageRow[]
+  readonly revise: readonly { readonly at: string | null; readonly text: string; readonly status: string }[]
+  readonly prs: readonly { readonly number: number; readonly url: string | null }[]
+  /** The machine kept no 主控台账; the batch is read off its report files. */
+  readonly inferred?: boolean
+  /** `MM-DD HH:MM｜name`, newest first. */
+  readonly evidence?: readonly string[]
 }

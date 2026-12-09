@@ -107,6 +107,16 @@
             "maxLength": 2048
           }
         },
+        "ci": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^((github|gitcode)/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ciSpec"
+          },
+          "default": {}
+        },
         "issuePollIntervalMs": {
           "type": "integer",
           "minimum": 60000,
@@ -308,7 +318,10 @@
           "maxLength": 4096
         },
         "layout": {
-          "enum": ["nas", "executions"]
+          "enum": [
+            "nas",
+            "executions"
+          ]
         },
         "runsQuery": {
           "$ref": "#/$defs/readOnlyQuery"
@@ -516,6 +529,63 @@
           "maxItems": 8,
           "description": "Non-interactive ssh options; only a fixed key allowlist (no ProxyCommand/LocalCommand/ProxyJump)."
         }
+      }
+    },
+    "ciSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "platform",
+            "command"
+          ],
+          "default": "platform"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cwd": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000,
+          "default": 120000
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "command"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "command"
+        ]
       }
     }
   }

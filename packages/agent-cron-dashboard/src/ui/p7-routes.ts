@@ -18,18 +18,20 @@
  *   event body or the row is dropped.
  */
 import type { ChangeEvent } from '../../../../contracts/events.ts'
-import type { AgentCollabRecord, AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
+import type { CampaignRow, CampaignStageRow } from './data.ts'
+import type { AgentCollabRecord, AgentLedgerRecord, AgentSessionRecord, FleetJobRecord, IssueRecord, IssueSnapshot, PrSnapshot, SourceHealth } from '../../../../contracts/records.ts'
 import { maskSecrets } from '../fleet/secret-mask.ts'
+import { ciModeOf, type CiMode, type CiSpec } from '../community/ci.ts'
 import { decodeEventKey } from '../fleet/event-key.ts'
 
 /** Route path the page (P7b) and the probe fetch the snapshot from. */
 export const SNAPSHOT_PATH = '/workbench/ui-snapshot.json'
 /** How many events the snapshot carries (newest first). */
-export const EVENT_LIMIT = 200
+export const EVENT_LIMIT = 2000
 /** Upper bound of the serialized snapshot; a bigger body sets `truncated`. */
 export const SNAPSHOT_MAX_BYTES = 1_048_576
 /** Per-segment row caps (the whole body has no hard ceiling; each segment is bounded). */
-export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 40, collabWorkers: 200 } as const
+export const SEGMENT_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health: 200, agents: 72, collabLeads: 400, collabWorkers: 400 } as const
 
 /** One table as the storage domain hands it over. */
 interface Table<T> {
@@ -49,6 +51,8 @@ export interface DomainTables {
   readonly agentSessions?: Table<AgentSessionRecord>
   /** Collab graph table (absent when no agent-status source is configured). */
   readonly agentCollab?: Table<AgentCollabRecord>
+  /** Campaign ledgers (作战全景图), absent when no ledger was ever read. */
+  readonly agentLedger?: Table<AgentLedgerRecord>
 }
 
 /** The domain name → table name spelling every P4/P5/P6 mount already uses. */
@@ -61,6 +65,7 @@ export const DOMAIN_NAMES = {
   health: { domain: 'workbench_fleet_health', table: 'health' },
   agentSessions: { domain: 'workbench_fleet_agent_sessions', table: 'sessions' },
   agentCollab: { domain: 'workbench_agent_collab', table: 'collab' },
+  agentLedger: { domain: 'workbench_agent_ledger', table: 'ledger' },
 } as const
 
 /** One pull/merge request row (contract fields only). */
@@ -75,6 +80,19 @@ export interface PrRow {
   readonly mergeability: string
   readonly reviewDecision: string
   readonly checksRollup: string
+  /**
+   * Where the rollup comes from: the platform's own checks, a private command,
+   * nothing usable (`no-endpoint`), or nothing declared.
+   */
+  readonly ciMode?: CiMode
+  /** What a private CI read, e.g. `forecast-model-migration-ut-fast #373 成功`. */
+  readonly ciDetail?: string
+  /** Reviewers the merge gate waits on (real names, never "platform N/A"). */
+  readonly reviewers?: readonly string[]
+  /** Comments on the thread. */
+  readonly commentCount?: number
+  /** When the host last touched the PR (the honest "最近更新"). */
+  readonly updatedAt?: string
   readonly lastSeenAt: string
 }
 
@@ -113,6 +131,10 @@ export interface JobRow {
   readonly lastRunAt: string | null
   readonly lastStatus: string | null
   readonly greenStreak: number
+  /** What the job does, in words. */
+  readonly description?: string | null
+  /** Newest-first outcomes of the last runs (≤10). */
+  readonly recentRuns?: readonly { readonly at: string; readonly status: string }[]
   readonly collectedAt: string
 }
 
@@ -161,6 +183,8 @@ export interface UiSnapshot {
   readonly agents?: readonly AgentRow[]
   /** Collab graph segment (lead -> worker edges); optional like `agents`. */
   readonly collab?: readonly CollabRow[]
+  /** 作战全景图: the OMO 主控台账, one row per batch, newest first. */
+  readonly campaign?: readonly CampaignRow[]
   readonly events: readonly EventRow[]
   readonly missing: readonly string[]
   readonly truncated: boolean
@@ -174,7 +198,22 @@ export interface CollabRow {
   readonly leadTitle: string | null
   readonly leadModel: string | null
   readonly leadState: string
+  /** Lead working directory (what the box in the graph actually is). */
+  readonly leadCwd: string | null
+  /** ISO 8601 of the session's first record, or null. */
+  readonly leadStartedAt: string | null
+  /** How the session was opened (`interactive` = a human typed it), or null. */
+  readonly leadOrigin: string | null
+  /** Clipped first human prompt of the session (who started it and why), or null. */
+  readonly leadFirstPrompt: string | null
+  readonly leadLastSay: string | null
+  readonly leadStageText: string | null
+  readonly leadStageEvidence: string | null
+  readonly leadDigest: string | null
+  readonly leadLastUser: string | null
   readonly leadLastActivityAt: string | null
+  /** Written inside the active window: this session is running right now. */
+  readonly leadActive?: boolean | null
   readonly waitingChildren: number | null
   readonly waitingBackground: number | null
   readonly waitingHuman: number | null
@@ -232,7 +271,11 @@ function keyOf(row: { platform: string; owner: string; repo: string; number: num
  * @param tables - opened tables (`p7Tables(service)` hands them over).
  * @param now - generation instant (injected for tests).
  */
-export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiSnapshot {
+export function snapshotOf(
+  tables: Partial<DomainTables>,
+  now = new Date(),
+  ciPlan?: Readonly<Record<string, CiSpec>>,
+): UiSnapshot {
   const missing: string[] = []
 
   const prRows = rowsOf(tables.pr)
@@ -249,6 +292,7 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
   if (healthRows === null) missing.push('workbench_fleet_health')
   const agentRows = rowsOf(tables.agentSessions)
   if (agentRows === null) missing.push('workbench_fleet_agent_sessions')
+  const ledgerRows = rowsOf(tables.agentLedger)
   const collabRows = rowsOf(tables.agentCollab)
   if (collabRows === null) missing.push('workbench_agent_collab')
 
@@ -263,6 +307,13 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     mergeability: row.mergeability,
     reviewDecision: row.reviewDecision,
     checksRollup: row.checksRollup,
+    // A GitCode repo without a private CI command reads `no-endpoint`: its API
+    // really has no checks endpoint (measured), so "未配置" would blame the user.
+    ciMode: ciModeOf(ciPlan, { platform: row.platform, owner: row.owner, repo: row.repo }),
+    ciDetail: row.checksDetail,
+    reviewers: row.reviewers ?? [],
+    commentCount: row.commentCount ?? 0,
+    updatedAt: row.updatedAt,
     lastSeenAt: row.lastSeenAt,
   })).sort((left, right) => left.key.localeCompare(right.key))
 
@@ -304,6 +355,36 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     message: row.message === null ? null : maskSecrets(row.message),
   })).sort((left, right) => left.sourceId.localeCompare(right.sourceId))
 
+  const campaign: CampaignRow[] = (ledgerRows ?? []).map((row) => ({
+    sourceId: row.sourceId,
+    machine: row.machine,
+    batch: row.batch,
+    file: row.file,
+    current: row.current,
+    updatedAt: row.updatedAt,
+    ageHours: row.ageHours ?? null,
+    rows: row.rows,
+    stages: row.stages.map((stage) => ({
+      id: stage.id,
+      label: stage.label,
+      status: stage.status,
+      rows: stage.rows,
+      rounds: stage.rounds ?? 0,
+      p0: stage.p0,
+      p1: stage.p1,
+      p2: stage.p2,
+      p3: stage.p3,
+      executors: stage.executors,
+      at: stage.at,
+      spentSec: stage.spentSec,
+      evidence: stage.evidence === null ? null : maskSecrets(stage.evidence),
+      ownerGo: stage.ownerGo,
+    })),
+    revise: row.revise.map((entry) => ({ at: entry.at, text: maskSecrets(entry.text), status: entry.status })),
+    prs: row.prs.map((entry) => ({ number: entry.number, url: entry.url })),
+    ...(row.inferred === true ? { inferred: true, evidence: row.evidence ?? [] } : {}),
+  })).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+
   const collab: CollabRow[] = (collabRows ?? []).map((row) => ({
     sourceId: row.sourceId,
     machine: row.machine,
@@ -311,7 +392,18 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     leadTitle: row.leadTitle === null ? null : maskSecrets(row.leadTitle),
     leadModel: row.leadModel === null ? null : maskSecrets(row.leadModel),
     leadState: row.leadState,
+    leadCwd: row.leadCwd === null || row.leadCwd === undefined ? null : maskSecrets(row.leadCwd),
+    leadStartedAt: row.leadStartedAt ?? null,
+    leadOrigin: row.leadOrigin ?? null,
+    leadFirstPrompt: row.leadFirstPrompt === null || row.leadFirstPrompt === undefined ? null : maskSecrets(row.leadFirstPrompt),
+    leadLastSay: row.leadLastSay === null || row.leadLastSay === undefined ? null : maskSecrets(row.leadLastSay),
+    leadStageText: row.leadStageText === null || row.leadStageText === undefined ? null : maskSecrets(row.leadStageText),
+    leadStageEvidence: row.leadStageEvidence === null || row.leadStageEvidence === undefined ? null : row.leadStageEvidence,
+    leadDigest: row.leadDigest === null || row.leadDigest === undefined ? null : row.leadDigest,
+    leadLastUser: row.leadLastUser === null || row.leadLastUser === undefined ? null : maskSecrets(row.leadLastUser),
     leadLastActivityAt: row.leadLastActivityAt,
+    // The probe's heartbeat, straight through: the client hides what is idle.
+    leadActive: row.leadActive ?? null,
     waitingChildren: row.waitingChildren,
     waitingBackground: row.waitingBackground,
     waitingHuman: row.waitingHuman,
@@ -355,10 +447,11 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     lastRunAt: row.lastRunAt,
     lastStatus: row.lastStatus,
     greenStreak: row.greenStreak,
+    description: row.description ?? null,
+    recentRuns: row.recentRuns ?? [],
     collectedAt: row.collectedAt,
   })).sort((left, right) => `${left.sourceId}/${left.jobId}`.localeCompare(`${right.sourceId}/${right.jobId}`))
 
-  const seen = (eventEntries ?? []).length > EVENT_LIMIT
   const events: EventRow[] = []
   for (const entry of eventEntries ?? []) {
     const decoded = decodeRow(entry.key, entry.event)
@@ -384,24 +477,41 @@ export function snapshotOf(tables: Partial<DomainTables>, now = new Date()): UiS
     ledger: ledger.slice(0, SEGMENT_CAPS.ledger),
     agents: agents.slice(0, SEGMENT_CAPS.agents),
     collab: collab.slice(0, SEGMENT_CAPS.collabLeads),
+    campaign: campaign.slice(0, 12),
     events: kept,
     missing,
+    // The event list is a window (newest first) and never makes the header say
+    // "truncated": only a segment that lost rows does.
     truncated:
-      seen ||
       pr.length > SEGMENT_CAPS.pr ||
       issue.length > SEGMENT_CAPS.issue ||
       ledger.length > SEGMENT_CAPS.ledger ||
       jobs.length > SEGMENT_CAPS.jobs ||
       health.length > SEGMENT_CAPS.health ||
-      agents.length > SEGMENT_CAPS.agents ||
+      // `agents` is not rendered by any board; its cap must not make the header
+      // claim the page is truncated (the probe reports hundreds of sessions).
       collab.length > SEGMENT_CAPS.collabLeads ||
       collab.reduce((sum, row) => sum + row.workers.length, 0) > SEGMENT_CAPS.collabWorkers,
   }
   let eventCount = kept.length
   if (byteLength(sized) > SNAPSHOT_MAX_BYTES) {
+    // One measurement of the event-free body, then a proportional cut. The
+    // events can be hundreds of kilobytes each, so a per-event walk (or a
+    // binary search) would serialize the whole body dozens of times.
+    const base = byteLength({ ...sized, events: [] })
+    const total = byteLength(sized)
+    const room = SNAPSHOT_MAX_BYTES - base
+    const share = total - base
+    const guess = share <= 0 || room <= 0 ? 0 : Math.floor((kept.length * room) / share)
+    eventCount = Math.max(0, Math.min(kept.length, guess) - 1)
+    sized = { ...sized, events: kept.slice(0, eventCount), truncated: true }
     while (eventCount > 0 && byteLength(sized) > SNAPSHOT_MAX_BYTES) {
-      eventCount -= 1
+      eventCount = Math.floor(eventCount * 0.9)
       sized = { ...sized, events: kept.slice(0, eventCount), truncated: true }
+    }
+    // A body that cannot fit even with no events sheds the campaign tail too.
+    while (eventCount === 0 && byteLength(sized) > SNAPSHOT_MAX_BYTES && (sized.campaign?.length ?? 0) > 0) {
+      sized = { ...sized, campaign: (sized.campaign ?? []).slice(0, (sized.campaign?.length ?? 0) - 1) }
     }
   }
   return sized

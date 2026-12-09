@@ -15,7 +15,7 @@ function tables() {
   const health = new Map<string, SourceHealth>()
   const events = new Map<string, ChangeEvent>()
   const api: FleetWatchTables = {
-    jobs: { get: (key) => jobs.get(key), put: async (key, value) => void jobs.set(key, value), keys: () => [...jobs.keys()] },
+    jobs: { get: (key) => jobs.get(key), put: async (key, value) => void jobs.set(key, value), keys: () => [...jobs.keys()], delete: async (key) => jobs.delete(key) },
     cursors: { get: (key) => cursors.get(key), put: async (key, value) => void cursors.set(key, value) },
     health: { get: (key) => health.get(key), put: async (key, value) => void health.set(key, value), keys: () => [...health.keys()] },
     events: { get: (key) => events.get(key), put: async (key, value) => void events.set(key, value) },

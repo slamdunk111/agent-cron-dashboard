@@ -29,10 +29,22 @@ function walk(node: unknown, visit: (element: El) => void): void {
   for (const child of element.children) walk(child, visit)
 }
 
+/** Does this element or any descendant hold that exact text node? */
+function hasText(element: El, text: string): boolean {
+  for (const child of element.children) {
+    if (child === text) return true
+    if (typeof child === 'object' && child !== null && !Array.isArray(child) && hasText(child as El, text)) return true
+  }
+  return false
+}
+
 function findByText(tree: unknown, text: string, tag = 'button'): El {
+  // The repo/number cell is a <td> that holds an <a>: accept either, and accept a
+  // job's <strong> inside its <td>, so the assertions stay about content.
   let found: El | undefined
   walk(tree, (element) => {
-    if (found === undefined && element.tag === tag && (element.children.includes(text) || element.props['aria-label'] === text || element.props.placeholder === text)) found = element
+    if (found !== undefined) return
+    if (element.tag === tag && (hasText(element, text) || element.props['aria-label'] === text || element.props.placeholder === text)) found = element
   })
   if (found === undefined) throw new Error(`no ${tag} labelled ${text}`)
   return found
@@ -147,45 +159,118 @@ describe('buildPage layout branches', () => {
     expect(input?.props.disabled).toBe(true)
   })
 
-  it('renders the community board with both tables and the filters', () => {
+  it('renders the PR board on its own, defaulting to the open state', () => {
     const actions = recordingActions()
     const tree = buildPage(h, inputOf(FULL), translate, actions)
-    expect(findByText(tree, `Community · PR`, 'h3')).toBeDefined()
-    expect(findByText(tree, `Community · Issue`, 'h3')).toBeDefined()
+    expect(findByText(tree, en['tab.communityPr'], 'h3')).toBeDefined()
     expect(findByText(tree, 'PR one', 'td')).toBeDefined()
-    expect(findByText(tree, 'bug, ui, p2 +1', 'td')).toBeDefined()
-    expect(findByText(tree, '2026-12-03 08:00', 'td')).toBeDefined()
-    findByText(tree, en['tab.fleet']).props.onClick?.()
+    expect(findByText(tree, 'GH o/r#1', 'td')).toBeDefined()
+    // the cell is a deep link to the PR itself
+    let href = ''
     walk(tree, (element) => {
-      if (element.tag === 'select' && element.props.value === 'all' && typeof element.props.onChange === 'function') {
-        (element.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'github' } })
-      }
+      if (element.tag === 'a' && element.children.includes('GH o/r#1')) href = String(element.props.href ?? '')
     })
-    expect(actions.calls).toContain('tab:fleet')
-    expect(actions.calls).toContain('filter:platform=github')
+    expect(href).toBe('https://github.com/o/r/pull/1')
+    // the merged PR stays hidden under the default 待修 filter
+    let merged = false
+    walk(tree, (element) => {
+      if (element.tag === 'td' && element.children.includes('GC o/r#9')) merged = true
+    })
+    expect(merged).toBe(false)
+    // only this board's own filters exist: platform + prState
+    const selects: El[] = []
+    walk(tree, (element) => {
+      if (element.tag === 'select') selects.push(element)
+    })
+    expect(selects.map((select) => select.props.value)).toEqual(['all', 'open'])
+    ;(selects[1]!.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'merged' } })
+    expect(actions.calls).toContain('filter:prState=merged')
+    const mergedOnly = buildPage(h, inputOf(FULL, { prState: 'merged' }), translate, recordingActions())
+    expect(findByText(mergedOnly, 'GC o/r#9', 'td')).toBeDefined()
   })
 
-  it('renders the empty community state when the filters match nothing', () => {
+  it('labels draft, review and CI so a 无/0 answer explains itself', () => {
+    const gitcodeOpen = {
+      ...PR_ROW,
+      key: 'gitcode/o/r/7',
+      platform: 'gitcode',
+      number: 7,
+      title: 'GC open',
+      draft: false,
+      reviewDecision: 'none',
+      checksRollup: 'none',
+    }
+    const snapshot: UiSnapshot = { ...FULL, community: { pr: [gitcodeOpen, PR_ROW], issue: [] } }
+    const tree = buildPage(h, inputOf(snapshot), translate, recordingActions())
+    expect(findByText(tree, 'GC o/r#7', 'td')).toBeDefined()
+    // GitCode has no CI endpoint of its own (measured 404 on api/v5): the cell
+    // says so and points at the private CI command, instead of blaming the user
+    // with "not configured".
+    expect(findByText(tree, en['ci.noEndpoint'], 'td')).toBeDefined()
+    // A submitted PR reads 待合入; a draft reads 草稿中 — never the old "待修".
+    expect(findByText(tree, en['pr.statePendingMerge'], 'td')).toBeDefined()
+    // A PR with no pending reviewer says so in words, with the comment count.
+    expect(findByText(tree, en['pr.reviewerNone'], 'td')).toBeDefined()
+    // The GitHub row keeps its real readings.
+    expect(findByText(tree, en['pr.stateDraft'], 'td')).toBeDefined()
+    // GitHub reads its checks: the CI cell says passing, in words.
+    expect(findByText(tree, en['ci.success'], 'td')).toBeDefined()
+    expect(findByText(tree, en['pr.hint'], 'p')).toBeDefined()
+  })
+
+  it('renders the issue board on its own, with its own state filter', () => {
+    const tree = buildPage(h, inputOf(FULL, { tab: 'community-issue' }), translate, recordingActions())
+    expect(findByText(tree, en['tab.communityIssue'], 'h3')).toBeDefined()
+    expect(findByText(tree, 'bug, ui, p2 +1', 'td')).toBeDefined()
+    const selects: El[] = []
+    walk(tree, (element) => {
+      if (element.tag === 'select') selects.push(element)
+    })
+    expect(selects.map((select) => select.props.value)).toEqual(['all', 'open'])
+    expect(findByText(tree, 'GC o/r#2', 'td')).toBeDefined()
+  })
+
+  it('renders the per-board empty states when the filters match nothing', () => {
     const tree = buildPage(h, inputOf(EMPTY), translate, recordingActions())
-    expect(findByText(tree, en['empty.community'], 'p')).toBeDefined()
+    expect(findByText(tree, en['empty.pr'], 'p')).toBeDefined()
+    const issue = buildPage(h, inputOf(EMPTY, { tab: 'community-issue' }), translate, recordingActions())
+    expect(findByText(issue, en['empty.issue'], 'p')).toBeDefined()
   })
 
-  it('renders the fleet board with health, jobs and the unresolved ledger', () => {
+  it('renders the inspect room with health, the collab graph and the unresolved ledger', () => {
     const actions = recordingActions()
     const tree = buildPage(h, inputOf(FULL, { tab: 'fleet', level: 'high' }), translate, actions)
     expect(findByText(tree, 'nas', 'td')).toBeDefined()
-    expect(findByText(tree, 'nas/cron-1', 'td')).toBeDefined()
-    expect(findByText(tree, '4×', 'td')).toBeDefined()
+    expect(findByText(tree, en['health.legend'], 'p')).toBeDefined()
+    expect(findByText(tree, en['empty.collabActive'], 'p')).toBeDefined()
+    // Every colour is explained in words, not left to the reader.
+    for (const key of ['collab.color.running', 'collab.color.completed', 'collab.color.error', 'collab.color.idle']) {
+      expect(findByText(tree, en[key], 'span')).toBeDefined()
+    }
     expect(findByText(tree, en['filters.level'], 'p')).toBeDefined()
     findByText(tree, '● rec-1').props.onClick?.()
     expect(actions.calls).toContain('open:rec-1')
   })
 
-  it('renders the three fleet empty states', () => {
-    const tree = buildPage(h, inputOf(EMPTY, { tab: 'fleet' }), translate, recordingActions())
-    expect(findByText(tree, en['empty.health'], 'p')).toBeDefined()
-    expect(findByText(tree, en['empty.jobs'], 'p')).toBeDefined()
-    expect(findByText(tree, en['empty.ledger'], 'p')).toBeDefined()
+  it('renders the job board with its filters and the matched counter', () => {
+    const tree = buildPage(h, inputOf(FULL, { tab: 'jobs' }), translate, recordingActions())
+    // The job cell carries the name and, under it, what the job actually does.
+    expect(findByText(tree, 'backup', 'td')).toBeDefined()
+    expect(findByText(tree, 'backup', 'strong')).toBeDefined()
+    expect(findByText(tree, '4 runs', 'td')).toBeDefined()
+    // The ten-run tally is drawn per run, and the schedule is a sentence.
+    expect(findByText(tree, '每天 03:00', 'td')).toBeDefined()
+    expect(findByText(tree, 'Matched: 1 / 1', 'p')).toBeDefined()
+    const filtered = buildPage(h, inputOf(FULL, { tab: 'jobs', jobQuery: 'zzz' }), translate, recordingActions())
+    expect(findByText(filtered, en['empty.jobsFiltered'], 'p')).toBeDefined()
+  })
+
+  it('renders the inspect and job empty states', () => {
+    const inspect = buildPage(h, inputOf(EMPTY, { tab: 'fleet' }), translate, recordingActions())
+    expect(findByText(inspect, en['empty.health'], 'p')).toBeDefined()
+    expect(findByText(inspect, en['empty.ledger'], 'p')).toBeDefined()
+    const jobs = buildPage(h, inputOf(EMPTY, { tab: 'jobs' }), translate, recordingActions())
+    expect(findByText(jobs, en['empty.jobs'], 'p')).toBeDefined()
   })
 
   it('renders the truncated mark and the missing-domain list', () => {
@@ -294,7 +379,7 @@ describe('the page component', () => {
     expect((stub.values[3] as ViewState).recordId).toBeNull()
   })
 
-  it('starts the 30s refresh timer and stops it on unmount', async () => {
+  it('starts the 15s refresh timer and stops it on unmount', async () => {
     stubClipboard(() => Promise.resolve())
     vi.useFakeTimers()
     const stub = stubReact()
@@ -302,7 +387,7 @@ describe('the page component', () => {
     const page = createPage({ React: stub.React, fetchSnapshot: () => (fetches.push(1), Promise.resolve(FULL)), translate })
     stub.reset()
     page()
-    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.advanceTimersByTimeAsync(15_000)
     expect(fetches).toHaveLength(2)
     stub.effects[0]?.()
     await vi.advanceTimersByTimeAsync(60_000)

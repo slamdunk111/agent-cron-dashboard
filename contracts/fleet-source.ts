@@ -61,6 +61,10 @@ export interface FleetJob {
   readonly schedule: string | null
   /** Script/entry path when exposed. */
   readonly script: string | null
+  /** What the job actually does, in the source's own words (prompt head). */
+  readonly description?: string | null
+  /** Newest-first outcome of the last runs, at most 10 (the 近十次 tally). */
+  readonly recentRuns?: readonly { readonly at: string; readonly status: FleetRunStatus }[]
   /** ISO 8601 of the most recent run start known to the source, or null when never run. */
   readonly lastRunAt: string | null
   /** Status of the most recent run, or null when unknown. */
