@@ -324,14 +324,16 @@ STAGE_EVIDENCE_DIRS = ("project/report", "reports", "report", "project/docs", "d
 STAGE_EVIDENCE_DEPTH = 2
 
 
-def lead_stage_evidence(cwd, at_ms):
+def lead_stage_evidence(cwd, at_ms, since_ms=None):
     """What this session's own workspace has dropped, per step of the six.
 
     Not a guess: every step listed here has a file behind it, with its newest
     modification time. Returns "plan:3:1759...|review:1:..." or None.
+    since_ms: 会话开工时刻；比它早 30 分钟以上的文件属于上一轮，不计入本次走位。
     """
     if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
         return None
+    floor = (float(since_ms) - 30 * 60 * 1000) if isinstance(since_ms, (int, float)) and since_ms > 0 else None
     seen = {}
     for sub in STAGE_EVIDENCE_DIRS:
         base = os.path.join(cwd, sub)
@@ -346,6 +348,8 @@ def lead_stage_evidence(cwd, at_ms):
                 try:
                     mtime = os.path.getmtime(path)
                 except OSError:
+                    continue
+                if floor is not None and mtime * 1000 < floor:
                     continue
                 if (at_ms - mtime * 1000) / 3600000.0 > STAGE_EVIDENCE_HOURS:
                     continue
@@ -397,7 +401,17 @@ def _plan_title(path):
     return picked
 
 
-def stage_digest(cwd, home, at_ms):
+def _ms_of_iso(text):
+    """ISO 文本 -> 毫秒；解析不了返回 None（不猜）。"""
+    if not isinstance(text, str) or len(text) < 10:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000
+    except ValueError:
+        return None
+
+
+def stage_digest(cwd, home, at_ms, since_ms=None):
     """What this session's own batch left on disk, step by step.
 
     Reads the shapes the discipline actually writes:
@@ -405,6 +419,8 @@ def stage_digest(cwd, home, at_ms):
       .omo/plans/<batch>.review.json     -> 双精度两条腿 + 外审 的判定和笔记路径
       .omo/evidence/<batch>/wo*-receipt  -> 实施回执
       .omo/evidence/<batch>/batch-report -> 批报告
+    since_ms: 会话开工时刻。早于它 30 分钟以上的产物属于上一轮会话，不能拿来当
+    「这批走到第几步」——新会话刚开工还没落盘时，宁可显示「刚开工」，也不拿旧批顶替。
     Returns a JSON string or None.
     """
     if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
@@ -432,24 +448,33 @@ def stage_digest(cwd, home, at_ms):
         return stem.strip("-_ ")
 
     candidates = []
+    floor_ms = None
+    if isinstance(since_ms, (int, float)) and since_ms > 0:
+        floor_ms = float(since_ms) - 30 * 60 * 1000  # 开工前 30 分钟的产物仍可能属于本批
     if os.path.isdir(plans_dir):
         for name in os.listdir(plans_dir):
             if not (name.endswith(".md") or name.endswith(".review.json")):
                 continue
             path = os.path.join(plans_dir, name)
             try:
-                candidates.append((os.path.getmtime(path), _batch_of(name)))
+                mt = os.path.getmtime(path)
             except OSError:
                 continue
+            if floor_ms is not None and mt * 1000 < floor_ms:
+                continue
+            candidates.append((mt, _batch_of(name)))
     if os.path.isdir(evidence_dir):
         for name in os.listdir(evidence_dir):
             path = os.path.join(evidence_dir, name)
             if not os.path.isdir(path):
                 continue
             try:
-                candidates.append((os.path.getmtime(path), name))
+                mt = os.path.getmtime(path)
             except OSError:
                 continue
+            if floor_ms is not None and mt * 1000 < floor_ms:
+                continue
+            candidates.append((mt, name))
     candidates.sort(reverse=True)
     if candidates:
         batch = candidates[0][1]
@@ -488,7 +513,10 @@ def stage_digest(cwd, home, at_ms):
         break
     if picked is not None:
         mtime, path, data = picked
-        batch = str(data.get("batch") or "")
+        # review.json 里常是短名（m-w131），plans 里是全名；不拿短名覆盖已归一化的批次，
+        # 否则 plan 这一步永远对不上文件、显示「没留记录」。
+        if batch == "":
+            batch = str(data.get("batch") or "")
         gates = data.get("gates") if isinstance(data.get("gates"), dict) else {}
         for leg, step in (("momus", "dual"), ("oracle", "dual"), ("plan_review", "review")):
             gate = gates.get(leg)
@@ -539,43 +567,58 @@ def stage_digest(cwd, home, at_ms):
                 steps["plan"].append({"name": name, "at": _rel_time(os.path.getmtime(path) * 1000, at_ms), "who": "主控", "verdict": None})
                 break
 
-    if batch == "" and os.path.isdir(evidence_dir):
-        dirs = []
-        for name in os.listdir(evidence_dir):
-            path = os.path.join(evidence_dir, name)
-            if not os.path.isdir(path):
-                continue
-            try:
-                dirs.append((os.path.getmtime(path), name))
-            except OSError:
-                continue
-        dirs.sort(reverse=True)
-        if len(dirs) > 0:
-            batch = dirs[0][1]
+    # 批次为空就是「这条会话还没落盘」，不再拿仓里最新的 evidence 目录兜底——
+    # 那正是新会话被旧批顶替的来源。
 
-    if os.path.isdir(evidence_dir):
+    if batch != "" and os.path.isdir(evidence_dir):
         cutoff = at_ms - 72 * 3600 * 1000
-        for root, subdirs, files in os.walk(evidence_dir):
-            if root[len(evidence_dir):].count(os.sep) >= 2:
-                subdirs[:] = []
-            for name in files:
-                low = name.lower()
-                if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
-                    step = "pr"
-                elif "receipt" in low or low.startswith("wo-") or low.startswith("wo_") or "exec-report" in low or "impl-exec" in low:
-                    step = "impl"
-                elif "report" in low or "quality" in low or "质量" in name:
-                    step = "report"
-                else:
-                    continue
-                path = os.path.join(root, name)
-                try:
-                    stamp = os.path.getmtime(path)
-                except OSError:
-                    continue
-                if stamp * 1000 < cutoff:
-                    continue
-                steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": "主控", "verdict": None})
+        # 只认这一批自己的 evidence 目录：全库扫会把上一批的 pr/report 算到新批头上，
+        # 新批刚开工就显示「走到第 6 步」，比读不到更糟。批次名与目录名互为前缀时认。
+        roots = []
+        exact = os.path.join(evidence_dir, batch)
+        if os.path.isdir(exact):
+            roots.append(exact)
+        else:
+            matches = []
+            for name in os.listdir(evidence_dir):
+                path = os.path.join(evidence_dir, name)
+                if os.path.isdir(path) and (batch.startswith(name) or name.startswith(batch)):
+                    try:
+                        matches.append((os.path.getmtime(path), path))
+                    except OSError:
+                        continue
+            if matches:
+                roots.append(max(matches)[1])
+        for base in roots:
+            for root, subdirs, files in os.walk(base):
+                if root[len(base):].count(os.sep) >= 2:
+                    subdirs[:] = []
+                for name in files:
+                    low = name.lower()
+                    if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
+                        step = "pr"
+                    elif "wo-dual" in low or "dual" in low or "双精度" in name:
+                        # 派单回执 wo-dual1.txt 属于双精度，不是实施。
+                        step = "dual"
+                    elif "plan-review" in low or "wo-review" in low or "外审" in name:
+                        step = "review"
+                    elif ("receipt" in low or low.startswith("wo-impl") or low.startswith("wo-exec")
+                          or "exec-report" in low or "impl-exec" in low):
+                        step = "impl"
+                    elif "wo-report" in low or "batch-report" in low or "report" in low or "quality" in low or "质量" in name:
+                        step = "report"
+                    elif low.startswith("wo-") or low.startswith("wo_"):
+                        step = "impl"
+                    else:
+                        continue
+                    path = os.path.join(root, name)
+                    try:
+                        stamp = os.path.getmtime(path)
+                    except OSError:
+                        continue
+                    if stamp * 1000 < cutoff:
+                        continue
+                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": "主控", "verdict": None})
 
     for key in steps:
         steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
@@ -796,6 +839,8 @@ def collab_section(home, at_ms):
         # ago (the last write is often the terminal transition itself).
         if state in ("done", "completed", "exited", "archived"):
             active_now = False
+        started_iso = iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None
+        started_ms = _ms_of_iso(started_iso)
         leads.append(
             {
                 "active": active_now,
@@ -812,8 +857,8 @@ def collab_section(home, at_ms):
                 "firstPrompt": detail["firstPrompt"],
                 "lastSay": detail.get("lastSay"),
                 "stageText": detail.get("stageText"),
-                "stageEvidence": lead_stage_evidence(lead_cwd, at_ms),
-                "digest": stage_digest(lead_cwd, home, at_ms),
+                "stageEvidence": lead_stage_evidence(lead_cwd, at_ms, since_ms=started_ms),
+                "digest": stage_digest(lead_cwd, home, at_ms, since_ms=started_ms),
                 "lastUser": detail.get("lastUser"),
                 "waitingOn": waiting_on,
                 "workers": [],

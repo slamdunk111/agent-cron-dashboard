@@ -506,12 +506,21 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   const STEP_ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
   const walked = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'running')
   const walkedLast = walked[walked.length - 1]
-  const baseStep = walkedLast === undefined ? 0 : batch.stages.indexOf(walkedLast) + 1
+  // 步数只认「从头连续走下来」：中间缺一格就停在那之前。
+  // 第 5 步没留记录、第 6 步却有 pr.md 时，对外说「走到第 4 步」，第 6 格单独标有产物。
+  let contiguous = 0
+  for (const stage of batch.stages) {
+    if (stage.status === 'done' || stage.status === 'running') contiguous += 1
+    else break
+  }
+  const baseStep = contiguous > 0 ? contiguous : 0
   // 它嘴上已经说到下一步（那一格标「按最后一句」），步数就得跟着走到那一步，
   // 否则会出现“走到第 5 步”配一个蓝色的第 6 格，自己打自己。
-  const hintedStep = signal !== null && signal === batch.current
+  const hintedRaw = signal !== null && signal === batch.current
     ? batch.stages.findIndex((stage) => stage.id === signal) + 1
     : 0
+  // 只能往下一步跳一格；文本里说到第 6 步但第 5 步没产物时，不跟着跳。
+  const hintedStep = hintedRaw > 0 && hintedRaw <= baseStep + 1 ? hintedRaw : 0
   const stepNo = Math.max(baseStep, hintedStep)
   // 主控自己的状态: it is doing something only while a stage runs; a rejected
   // stage means the run is blocked waiting for 整改; nothing started is idle.
@@ -616,7 +625,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       ? (stage.evidence === null ? 56 : 66)
       : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(shown)
-    const isCurrent = stage.id === batch.current
+    // 「当前」只标在还没走完的那一步；第 6 格已有产物但前面缺步时，它是 done，不再标当前。
+    const isCurrent = stage.id === batch.current && stage.status !== 'done'
     const issues: string[] = []
     if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
     if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
@@ -743,7 +753,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   shapes.push(
     h('rect', { x: NODE_X, y: endY, width: NODE_W, height: 52, rx: 8, fill: endTone.background, stroke: endTone.color, 'stroke-width': 1.6 }),
     h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : tr('campaign.endOpen')),
-    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : stepNo >= 6 ? tr('campaign.endWaitMerge') : tr('campaign.endOpenNote'), textRoom, 11.5)),
+    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : allDone ? tr('campaign.endWaitMerge') : tr('campaign.endOpenNote'), textRoom, 11.5)),
   )
   const height = endY + 52 + 12
 
@@ -917,9 +927,12 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         const idx = ORDER.indexOf(entry.id)
         const stale = furthestIdx >= 0 && idx > furthestIdx
         const hasAfter = ORDER.slice(idx + 1).some((later) => has(later))
+        // 前面缺了一格还往后走，后面的产物只能算「有东西」，不能算「当前这一步」。
+        const gapIdx = ORDER.findIndex((id) => !has(id))
+        const afterGap = gapIdx >= 0 && idx > gapIdx
         const status = !has(entry.id)
           ? (hasAfter ? 'skipped' : 'pending')
-          : stale ? 'pending' : entry.id === newest ? 'running' : 'done'
+          : stale || afterGap ? (afterGap ? 'done' : 'pending') : entry.id === newest ? 'running' : 'done'
         return {
           id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
           p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,
@@ -982,7 +995,12 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       // 会话已经收口、又过了六小时还没动，说明这条线被放下了（关掉或作废），不占版面。
       const at = lead.leadLastActivityAt
       const stale = at === null || Date.now() - Date.parse(at) > 6 * 3600 * 1000
-      return closed && stale
+      if (closed && stale) return true
+      // 没标 closed 但两天没写过一个字、也不在跑：两个月前留下的旧会话，
+      // 不是「停在这」，是早就散了，直接撤下，别拿它冒充当前主控。
+      const running = /^(running|active|working|busy)$/i.test(lead.leadState ?? '')
+      const veryStale = at === null || Date.now() - Date.parse(at) > 48 * 3600 * 1000
+      return !running && veryStale
     }
     const kept = leads.filter((lead) => !home(lead) && !finished(lead))
     // 同一个工作目录可能有好几个会话（重启、重开），只画最近活动的那一个。
@@ -1006,10 +1024,27 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const hit = rows.find((row) => row.inferred !== true && row.batch.length >= 4 && recent.includes(row.batch.toLowerCase()))
       const stage = sessionStageOf(lead, tr)
       const cwd = (lead.leadCwd ?? '').replace(/\/+$/, '')
+      // 有盘上证据（digest）就按证据画；台账行只在盘上什么都没有时才用。
+      // 台账是旧的、状态常缺，拿它顶替盘证就会出现「第 1 步」配「台账没写状态」。
+      const campaignRow = hit !== undefined && digestOf(lead) === null
+        ? hit
+        : blankRow(lead, STAGE_HINT[stage.key] ?? null)
+      // 徽标步数与图内一致：从头数连续的 done/running，缺口就停。
+      let stepIndex = 0
+      for (const s of campaignRow.stages) {
+        if (s.status === 'done' || s.status === 'running') stepIndex += 1
+        else break
+      }
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
       const liteText = `${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`
       const lite = /lite|打包|npm|publish|双包|发码/i.test(liteText)
         || /(^|[-_])ut[-_]?fix($|[-_/])/i.test((lead.leadCwd ?? '').split('/').pop() ?? '')
+      const badgeStepId = campaignRow.stages[stepIndex - 1]?.id ?? campaignRow.current
+      const stageBadge = lite
+        ? tr('campaign.liteTag')
+        : stepIndex === 0
+          ? tr('campaign.notStarted')
+          : `${tr('campaign.stepWord')} ${String(stepIndex)} ${tr('campaign.stepUnit')}${badgeStepId === '' ? '' : ` · ${tr(`campaign.stageName.${badgeStepId}`)}`}`
       const quiet = (row: CollabRow): boolean => {
         const stamp = row.leadLastActivityAt
         return stamp === null || Date.now() - Date.parse(stamp) > 10 * 60 * 1000
@@ -1017,7 +1052,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const head = h('div', { style: { marginTop: index === 0 ? 6 : 20 } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
           h('span', { style: { fontSize: 12, fontWeight: 600, color: C_TEXT } }, `${tr('campaign.lead')} ${String(index + 1)}`),
-          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, lite ? tr('campaign.liteTag') : `${stepLabelOf(lead, stage.key)}${stage.key === 'stuck' ? '' : ` · ${stage.label}`}`),
+          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, stageBadge),
           h('span', { style: { fontSize: 11.5, color: C_SOFT, flex: '1 1 auto' } }, at),
           null),
         lite ? h('div', { style: { marginTop: 4, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '10px 14px' } },
@@ -1030,8 +1065,8 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       }
       return h('div', null, head,
         h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto', marginTop: 4 } },
-          campaignSvgOf(h, hit ?? blankRow(lead, STAGE_HINT[stage.key] ?? null), tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
-            hit === undefined ? STAGE_HINT[stage.key] ?? null : null,
+          campaignSvgOf(h, campaignRow, tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
+            hit !== undefined && digestOf(lead) === null ? STAGE_HINT[stage.key] ?? null : null,
             { cwd, summary: digestOf(lead)?.title ?? sessionSummaryOf(lead, hit === undefined ? null : hit.batch) },
             digestOf(lead))))
     })
