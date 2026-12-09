@@ -645,8 +645,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
     // 三行照旧摆着：谁干的、判成什么、交付件是哪几个。有文件才说，没有才写「没记」。
     const items: DigestItem[] = digest === null ? [] : (digest.steps[stage.id] ?? [])
-    const who = [...new Set(items.map((entry) => entry.who).filter((part): part is string => part !== null))].join('、')
-    const verdicts = [...new Set(items.map((entry) => entry.verdict).filter((part): part is string => part !== null))].join('、')
+    // 只认这一轮最新的那件：旧的上一轮产物（11 小时前的 doubao-cli）不能混进「谁执行」。
+    const primary = items.length > 0 ? items[0] : null
+    const who = primary?.who ?? ''
+    const verdicts = primary?.verdict ?? ''
     const files = items.map((entry) => entry.name).slice(0, 2).join('、')
     const execLine = who !== ''
       ? `${tr('campaign.executor')}：${who}`

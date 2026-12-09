@@ -379,9 +379,10 @@ def _plan_title(path):
     wins because that is the sentence a person wrote about the job.
     """
     picked = None
+    junk = re.compile(r"^(baseline|sha|commit|branch|version|tag|origin/|```|---|> )", re.I)
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            for _ in range(40):
+            for _ in range(200):
                 line = handle.readline()
                 if line == "":
                     break
@@ -389,7 +390,9 @@ def _plan_title(path):
                 if text == "" or text == "---" or text.startswith("```") or text.startswith("|"):
                     continue
                 text = re.sub(r"^(name|title|batch|方案名)\s*[:：]\s*", "", text, flags=re.I)
-                if len(text) < 6:
+                if len(text) < 6 or junk.match(text) or "origin/" in text:
+                    continue
+                if re.match(r"^[0-9a-f]{7,40}\b", text):
                     continue
                 cjk = any("\u4e00" <= ch <= "\u9fff" for ch in text)
                 if cjk:
@@ -399,6 +402,52 @@ def _plan_title(path):
     except OSError:
         return None
     return picked
+
+
+ENGINE_WORDS = (
+    ("momus", "momus"), ("oracle", "oracle"), ("doubao", "doubao-cli"),
+    ("codebuddy", "codebuddy"), ("haiku", "haiku"), ("droid", "droid"),
+    ("gemini", "gemini"), ("gpt", "gpt"), ("claude", "claude"),
+)
+VERDICT_RE = re.compile(
+    r"(?:VERDICT|判词|结论)\s*[:：]\s*\**\s*(GO|NO_GO|NO-GO|REJECT|CONDITIONAL_GO|CONDITIONAL-GO)",
+    re.I,
+)
+
+
+def _who_of_name(name):
+    """文件名里写了谁干的就用谁；没写就留空（空着比写「主控」诚实）。"""
+    low = name.lower()
+    for key, who in ENGINE_WORDS:
+        if key in low:
+            return who
+    return None
+
+
+def _verdict_of(path):
+    """产物的末段判词（GO/REJECT…）；非标准判词（如「未定谳」）原样截 16 字。只看尾部 8KB。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as handle:
+            if size > 8192:
+                handle.seek(size - 8192)
+            chunk = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    hits = VERDICT_RE.findall(chunk)
+    if hits:
+        word = hits[-1].upper().replace("-", "_")
+        return {"NO_GO": "NO_GO", "CONDITIONAL_GO": "CONDITIONAL_GO"}.get(word, word)
+    loose = re.findall(r"(?im)^\s*(?:verdict|判词|结论)\s*[:：=]\s*\**\s*([^\n]{1,60})", chunk)
+    if not loose:
+        return None
+    raw = loose[-1].strip().strip("*").strip()
+    for word in ("NO_GO", "REJECT", "CONDITIONAL_GO", "GO"):
+        if raw.upper().startswith(word):
+            return word
+    # 非标准判词只留结论词，括号里的论证留给交付件本身。
+    head = re.split(r"[（(；;，,]", raw, 1)[0].strip()
+    return head[:12] if head else None
 
 
 def _ms_of_iso(text):
@@ -597,15 +646,19 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     low = name.lower()
                     if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
                         step = "pr"
-                    elif "wo-dual" in low or "dual" in low or "双精度" in name:
-                        # 派单回执 wo-dual1.txt 属于双精度，不是实施。
+                    elif ((("dual" in low) or ("双精度" in name) or re.search(r"(^|[-_])leg\d+[-_]", low))
+                          and not re.search(r"directive|prompt|watcher|dispatch|chain|readme|plan|pre\.txt|err\.txt|reply|send\.txt|hooks", low)):
+                        # 双精度两条腿：wo-dual1.txt / dual-*-snapshot / leg4-verdict 都算；
+                        # 指令、提示词、看门狗脚本、派单失败日志不算产物。
                         step = "dual"
-                    elif "plan-review" in low or "wo-review" in low or "外审" in name:
+                    elif "plan-review" in low or "wo-review" in low or "wo-rev" in low or "外审" in name:
                         step = "review"
                     elif ("receipt" in low or low.startswith("wo-impl") or low.startswith("wo-exec")
                           or "exec-report" in low or "impl-exec" in low):
                         step = "impl"
-                    elif "wo-report" in low or "batch-report" in low or "report" in low or "quality" in low or "质量" in name:
+                    elif ("wo-report" in low or "batch-report" in low
+                          or (("report" in low or "quality" in low or "质量" in name)
+                              and not re.search(r"prompt|directive|watcher|readme", low))):
                         step = "report"
                     elif low.startswith("wo-") or low.startswith("wo_"):
                         step = "impl"
@@ -618,7 +671,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                         continue
                     if stamp * 1000 < cutoff:
                         continue
-                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": "主控", "verdict": None})
+                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": _who_of_name(name), "verdict": _verdict_of(path)})
 
     for key in steps:
         steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
