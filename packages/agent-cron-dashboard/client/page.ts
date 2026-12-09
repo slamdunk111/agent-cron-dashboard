@@ -595,7 +595,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const shown = hinted ? 'running' : stage.status
     const stageH = shown === 'pending' ? 56 : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(shown)
-    const isCurrent = stage.id === batch.current || hinted
+    const isCurrent = stage.id === batch.current
     const issues: string[] = []
     if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
     if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
@@ -865,8 +865,12 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const has = (id: string): boolean => ev.has(id) || (dig !== null && (dig.steps[id]?.length ?? 0) > 0)
     let furthest = ''
     for (const id of ORDER) {
-      if (has(id)) furthest = id
+      if (!has(id)) break
+      furthest = id
     }
+    // 中间断了（比如 plan、PR 有东西，双精度/外审/实施/批报告都没留）就停在断点前，
+    // 不能因为最后一步有个旧文件就说它走到第 6 步。
+    if (furthest === '' && ORDER.some((id) => has(id))) furthest = ORDER.find((id) => has(id)) ?? ''
     // 它自己说在走第 6 步，但第 4、5 步一个文件都没有，那就是「说到第 6 步」而已：
     // 走位最多只能比已有产物多一格，不能跳过没留下东西的步。
     const furthestIdx = ORDER.indexOf(furthest)
