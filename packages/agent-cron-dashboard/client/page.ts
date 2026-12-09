@@ -595,7 +595,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     // 一张图只许有一个「当前」：它嘴上说到第几步，走位也最多停在那格，不能两格都亮。
     const hinted = signal !== null && stage.id === signal && stage.status === 'pending' && stage.id === batch.current
     const shown = hinted ? 'running' : stage.status
-    const stageH = shown === 'pending' ? 56 : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
+    // 没开始的格子高度按行数给，别让底下一行「旧件」跑出框外面去压住下一格。
+    const stageH = shown === 'pending'
+      ? (stage.evidence === null ? 56 : 66)
+      : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(shown)
     const isCurrent = stage.id === batch.current
     const issues: string[] = []
@@ -639,10 +642,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       // 没开始的段只留状态，不铺三行「台账未记」。
       shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(execLine, textRoom, 12.5)),
       shown === 'pending' || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(issueLine, textRoom, 12.5)),
-      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(
+      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 48 : 88), 'font-size': 11, fill: plain }, clipPx(
         items.length > 0
           ? `${tr('campaign.deliverable')} ${items.map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
-          : stage.evidence === null ? meta : `${meta}${meta === '' ? '' : ' · '}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
+          : stage.evidence === null ? meta : `${shown === 'pending' ? '' : `${meta}${meta === '' ? '' : ' · '}`}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
     )
 
     // The PR links ride on the last state, with their state and conflict.
