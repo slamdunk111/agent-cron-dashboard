@@ -498,8 +498,9 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   const current = batch.stages.find((stage) => stage.id === batch.current)
   const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
+  const STEP_ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
   const currentIndex = batch.stages.findIndex((stage) => stage.id === batch.current)
-  const stepNo = currentIndex < 0 ? 0 : currentIndex + 1
+  const stepNo = currentIndex >= 0 ? currentIndex + 1 : Math.max(STEP_ORDER.indexOf(batch.current) + 1, 0)
   // 主控自己的状态: it is doing something only while a stage runs; a rejected
   // stage means the run is blocked waiting for 整改; nothing started is idle.
   const allDone = batch.stages.length > 0 && batch.stages.every((stage) => stage.status === 'done')
