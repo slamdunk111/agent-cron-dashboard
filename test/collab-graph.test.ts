@@ -129,6 +129,7 @@ describe('collab board tree', () => {
     leadLastSay: null,
     leadStageText: null,
     leadStageEvidence: null,
+    leadDigest: null,
     leadLastUser: null,
     leadLastActivityAt: ISO,
     waitingChildren: 2,

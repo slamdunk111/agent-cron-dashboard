@@ -394,6 +394,22 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
 }
 
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
+/** 一个会话自己那一批的交付件：每一步有哪些文件，谁判的，判成什么。 */
+interface DigestItem { name: string; at: string; who: string | null; verdict: string | null }
+interface Digest { batch: string; title: string | null; steps: Record<string, DigestItem[]> }
+
+function digestOf(lead: CollabRow): Digest | null {
+  const raw = lead.leadDigest
+  if (raw === null || raw === undefined || raw === '') return null
+  try {
+    const parsed = JSON.parse(raw) as Digest
+    if (parsed === null || typeof parsed !== 'object' || typeof parsed.steps !== 'object') return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
 function sessionSummaryOf(lead: CollabRow, batch: string | null = null): string {
   // 概要要一句话看懂在干什么：挑第一句有中文、又不只是路径的话，砍到 22 字。
   const raw = `${lead.leadLastUser ?? ''}\n${lead.leadFirstPrompt ?? ''}\n${lead.leadTitle ?? ''}`
@@ -465,7 +481,7 @@ const STAGE_STUCK_BG = 'rgba(214,140,0,0.14)'
 const STAGE_IDLE = '#8a919c'
 const STAGE_IDLE_BG = 'rgba(138,145,156,0.10)'
 
-function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null, heading: { cwd: string; summary: string } | null = null): unknown {
+function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null, heading: { cwd: string; summary: string } | null = null, digest: Digest | null = null): unknown {
   const W = 1020
   const PAD = 22
   const LANE = 34
@@ -596,13 +612,18 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
-    // 三行照旧摆着：谁干的、几个问题、起止和证据。没有的就写「没记」，不藏起来。
-    const execLine = stage.executors.length > 0
-      ? `${tr('campaign.executor')}：${executor}`
-      : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
-    const issueLine = total > 0
-      ? `${tr('campaign.issues')}：${findings}`
-      : `${tr('campaign.issues')}：${tr('campaign.notRecorded')}`
+    // 三行照旧摆着：谁干的、判成什么、交付件是哪几个。有文件才说，没有才写「没记」。
+    const items: DigestItem[] = digest === null ? [] : (digest.steps[stage.id] ?? [])
+    const who = [...new Set(items.map((entry) => entry.who).filter((part): part is string => part !== null))].join('、')
+    const verdicts = [...new Set(items.map((entry) => entry.verdict).filter((part): part is string => part !== null))].join('、')
+    const files = items.map((entry) => entry.name).slice(0, 2).join('、')
+    const execLine = who !== ''
+      ? `${tr('campaign.executor')}：${who}`
+      : stage.executors.length > 0 ? `${tr('campaign.executor')}：${executor}` : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
+    const issueLine = verdicts !== ''
+      ? `${tr('campaign.verdict')}：${verdicts}`
+      : items.length > 0 ? null
+        : total > 0 ? `${tr('campaign.issues')}：${findings}` : `${tr('campaign.issues')}：${tr('campaign.notRecorded')}`
 
     shapes.push(
       h('rect', {
@@ -615,8 +636,11 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted') : tr(`campaign.status.${stage.status}`)),
       // 没开始的段只留状态，不铺三行「台账未记」。
       shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(execLine, textRoom, 12.5)),
-      shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(issueLine, textRoom, 12.5)),
-      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(stage.evidence === null ? meta : `${meta}${meta === '' ? '' : ' · '}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
+      shown === 'pending' || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(issueLine, textRoom, 12.5)),
+      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(
+        items.length > 0
+          ? `${tr('campaign.deliverable')} ${items.map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
+          : stage.evidence === null ? meta : `${meta}${meta === '' ? '' : ' · '}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
     )
 
     // The PR links ride on the last state, with their state and conflict.
@@ -836,15 +860,18 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   const ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
   const blankRow = (lead: CollabRow, hint: string | null): CampaignRow => {
     const ev = evidenceOf(lead)
+    const dig = digestOf(lead)
+    // 有交付件才算走过这一步：台账产物、.omo 里的 plan/评审笔记/回执都算。
+    const has = (id: string): boolean => ev.has(id) || (dig !== null && (dig.steps[id]?.length ?? 0) > 0)
     let furthest = ''
-    ev.forEach((_entry, id) => {
-      if (ORDER.indexOf(id) > ORDER.indexOf(furthest)) furthest = id
-    })
+    for (const id of ORDER) {
+      if (has(id)) furthest = id
+    }
     const newest = hint ?? furthest
     return {
       sourceId: lead.sourceId,
       machine: lead.machine,
-      batch: (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
+      batch: dig !== null && dig.batch !== '' ? dig.batch : (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
       file: lead.leadCwd ?? '',
       current: newest,
       updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
@@ -852,12 +879,15 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       rows: 0,
       stages: stageLabels.map((entry) => {
         const found = ev.get(entry.id)
-        const status = found === undefined ? 'pending' : entry.id === newest ? 'running' : 'done'
+        const items = dig === null ? [] : (dig.steps[entry.id] ?? [])
+        const status = !has(entry.id) ? 'pending' : entry.id === newest ? 'running' : 'done'
         return {
           id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
           p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,
           spentSec: null,
-          evidence: found === undefined ? null : `${String(found.n)} ${tr('campaign.evidenceUnit')} · ${formatTime(found.at)}`,
+          evidence: items.length > 0
+            ? `${String(items.length)} ${tr('campaign.evidenceUnit')} · ${items[0].at}`
+            : found === undefined ? null : `${String(found.n)} ${tr('campaign.evidenceUnit')} · ${formatTime(found.at)}`,
           ownerGo: false,
         }
       }),
@@ -932,7 +962,8 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto', marginTop: 4 } },
           campaignSvgOf(h, hit ?? blankRow(lead, STAGE_HINT[stage.key] ?? null), tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
             hit === undefined ? STAGE_HINT[stage.key] ?? null : null,
-            { cwd, summary: sessionSummaryOf(lead, hit === undefined ? null : hit.batch) })))
+            { cwd, summary: digestOf(lead)?.title ?? sessionSummaryOf(lead, hit === undefined ? null : hit.batch) },
+            digestOf(lead))))
     })
 
     // 按台账看批次：只列真有台账的批。推断出来的批在上面每个会话里已经画过一遍了。

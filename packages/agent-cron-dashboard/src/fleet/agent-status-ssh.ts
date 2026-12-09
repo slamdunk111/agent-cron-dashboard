@@ -89,6 +89,7 @@ export interface ProbeCollabLead {
   readonly lastSay?: string | null
   readonly stageText?: string | null
   readonly stageEvidence?: string | null
+  readonly digest?: string | null
   /** Newest human text in the session (what it was told). */
   readonly lastUser?: string | null
   readonly waitingOn?: { readonly children?: number; readonly background?: number; readonly human?: number }
@@ -527,6 +528,7 @@ export class AgentStatusSshAdapter implements FleetSource {
         leadLastSay: lead.lastSay === null || lead.lastSay === undefined ? null : this.mask(lead.lastSay),
         leadStageText: lead.stageText === null || lead.stageText === undefined ? null : this.mask(lead.stageText),
         leadStageEvidence: lead.stageEvidence === null || lead.stageEvidence === undefined ? null : lead.stageEvidence,
+        leadDigest: lead.digest === null || lead.digest === undefined ? null : lead.digest,
         leadLastUser: lead.lastUser === null || lead.lastUser === undefined ? null : this.mask(lead.lastUser),
         leadLastActivityAt: lead.lastActivityAt ?? null,
         leadActive: lead.active === true,

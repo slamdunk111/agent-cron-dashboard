@@ -61,6 +61,8 @@
   "campaign.hintOnly": "its own words only, no file behind it",
   "campaign.notRecorded": "not recorded",
   "campaign.summaryNone": "no one-line summary",
+  "campaign.verdict": "verdict",
+  "campaign.deliverable": "files",
   "campaign.lead": "lead",
   "campaign.leadUnit": "leads in play",
   "campaign.leadNoLedger": "this session keeps no ledger, so the six steps cannot be read; time and directory are all there is",

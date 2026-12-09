@@ -22,6 +22,7 @@ function row(over: Partial<CollabRow> & { readonly leadId: string }): CollabRow 
     leadLastSay: null,
     leadStageText: null,
     leadStageEvidence: null,
+    leadDigest: null,
     leadLastUser: null,
     leadLastActivityAt: '2026-12-08T04:00:00.000Z',
     waitingChildren: null,

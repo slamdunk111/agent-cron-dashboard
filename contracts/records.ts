@@ -274,6 +274,7 @@ export interface AgentCollabRecord {
   readonly leadLastSay?: string | null
   readonly leadStageText?: string | null
   readonly leadStageEvidence?: string | null
+  readonly leadDigest?: string | null
   /** Newest human text in the session. */
   readonly leadLastUser?: string | null
   /** ISO 8601 of the lead's last observed activity, or null. */

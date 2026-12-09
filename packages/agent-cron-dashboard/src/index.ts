@@ -175,6 +175,7 @@ const agentCollabRecord = z.object({
   leadLastSay: z.string().nullish(),
   leadStageText: z.string().nullish(),
   leadStageEvidence: z.string().nullish(),
+  leadDigest: z.string().nullish(),
   leadLastUser: z.string().nullish(),
   leadLastActivityAt: iso.nullable(),
   leadActive: z.boolean().nullish(),

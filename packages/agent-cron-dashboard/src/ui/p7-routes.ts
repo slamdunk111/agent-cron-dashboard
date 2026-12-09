@@ -209,6 +209,7 @@ export interface CollabRow {
   readonly leadLastSay: string | null
   readonly leadStageText: string | null
   readonly leadStageEvidence: string | null
+  readonly leadDigest: string | null
   readonly leadLastUser: string | null
   readonly leadLastActivityAt: string | null
   /** Written inside the active window: this session is running right now. */
@@ -398,6 +399,7 @@ export function snapshotOf(
     leadLastSay: row.leadLastSay === null || row.leadLastSay === undefined ? null : maskSecrets(row.leadLastSay),
     leadStageText: row.leadStageText === null || row.leadStageText === undefined ? null : maskSecrets(row.leadStageText),
     leadStageEvidence: row.leadStageEvidence === null || row.leadStageEvidence === undefined ? null : row.leadStageEvidence,
+    leadDigest: row.leadDigest === null || row.leadDigest === undefined ? null : row.leadDigest,
     leadLastUser: row.leadLastUser === null || row.leadLastUser === undefined ? null : maskSecrets(row.leadLastUser),
     leadLastActivityAt: row.leadLastActivityAt,
     // The probe's heartbeat, straight through: the client hides what is idle.

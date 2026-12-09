@@ -363,6 +363,154 @@ def lead_stage_evidence(cwd, at_ms):
     return "|".join(parts)
 
 
+def _rel_time(ms, at_ms):
+    stamp = time.localtime(ms / 1000.0)
+    return time.strftime("%m-%d %H:%M", stamp)
+
+
+def _plan_title(path):
+    """The plan's own heading: what this batch is about, in words.
+
+    Skips frontmatter fences, tables and pure-ASCII slugs; a line with Chinese
+    wins because that is the sentence a person wrote about the job.
+    """
+    picked = None
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for _ in range(40):
+                line = handle.readline()
+                if line == "":
+                    break
+                text = line.strip().lstrip("#").strip().strip("*").strip()
+                if text == "" or text == "---" or text.startswith("```") or text.startswith("|"):
+                    continue
+                text = re.sub(r"^(name|title|batch|方案名)\s*[:：]\s*", "", text, flags=re.I)
+                if len(text) < 6:
+                    continue
+                cjk = any("\u4e00" <= ch <= "\u9fff" for ch in text)
+                if cjk:
+                    return text[:60]
+                if picked is None and " " in text:
+                    picked = text[:60]
+    except OSError:
+        return None
+    return picked
+
+
+def stage_digest(cwd, home, at_ms):
+    """What this session's own batch left on disk, step by step.
+
+    Reads the shapes the discipline actually writes:
+      .omo/plans/<batch>.md              -> 写 plan
+      .omo/plans/<batch>.review.json     -> 双精度两条腿 + 外审 的判定和笔记路径
+      .omo/evidence/<batch>/wo*-receipt  -> 实施回执
+      .omo/evidence/<batch>/batch-report -> 批报告
+    Returns a JSON string or None.
+    """
+    if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
+        return None
+    plans_dir = os.path.join(cwd, ".omo", "plans")
+    evidence_dir = os.path.join(cwd, ".omo", "evidence")
+    steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": []}
+    batch = ""
+    title = None
+    best_ms = 0.0
+
+    # 最新的一批：plans 里最新的 review.json 说了算，没有就看 evidence 目录。
+    reviews = []
+    if os.path.isdir(plans_dir):
+        for name in os.listdir(plans_dir):
+            if not name.endswith(".review.json"):
+                continue
+            path = os.path.join(plans_dir, name)
+            try:
+                reviews.append((os.path.getmtime(path), path))
+            except OSError:
+                continue
+    reviews.sort(reverse=True)
+    picked = None
+    for mtime, path in reviews:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        picked = (mtime, path, data)
+        break
+    if picked is not None:
+        mtime, path, data = picked
+        batch = str(data.get("batch") or "")
+        gates = data.get("gates") if isinstance(data.get("gates"), dict) else {}
+        for leg, step in (("momus", "dual"), ("oracle", "dual"), ("plan_review", "review")):
+            gate = gates.get(leg)
+            if not isinstance(gate, dict):
+                continue
+            verdict = gate.get("verdict")
+            note = gate.get("note") or gate.get("report")
+            name = os.path.basename(str(note)) if note else leg
+            stamp = mtime
+            if isinstance(note, str) and note != "" and os.path.isfile(note):
+                try:
+                    stamp = os.path.getmtime(note)
+                except OSError:
+                    pass
+            steps[step].append({
+                "name": name,
+                "at": _rel_time(stamp * 1000, at_ms),
+                "who": str(gate.get("engine") or leg),
+                "verdict": str(verdict) if isinstance(verdict, str) else None,
+            })
+        if batch == "":
+            batch = os.path.basename(path).replace(".review.json", "")
+        plan_path = os.path.join(plans_dir, "%s.md" % batch)
+        if os.path.isfile(plan_path):
+            title = _plan_title(plan_path)
+            steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": None, "verdict": None})
+
+    if batch == "" and os.path.isdir(evidence_dir):
+        dirs = []
+        for name in os.listdir(evidence_dir):
+            path = os.path.join(evidence_dir, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                dirs.append((os.path.getmtime(path), name))
+            except OSError:
+                continue
+        dirs.sort(reverse=True)
+        if len(dirs) > 0:
+            batch = dirs[0][1]
+
+    if batch != "":
+        base = os.path.join(evidence_dir, batch)
+        if os.path.isdir(base):
+            for root, subdirs, files in os.walk(base):
+                if root[len(base):].count(os.sep) >= 2:
+                    subdirs[:] = []
+                for name in files:
+                    low = name.lower()
+                    if "receipt" in low:
+                        step = "impl"
+                    elif "report" in low or "quality" in low or "质量" in name:
+                        step = "report"
+                    else:
+                        continue
+                    path = os.path.join(root, name)
+                    try:
+                        stamp = os.path.getmtime(path)
+                    except OSError:
+                        continue
+                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": None, "verdict": None})
+
+    for key in steps:
+        steps[key] = steps[key][:3]
+    if batch == "" and all(len(steps[key]) == 0 for key in steps):
+        return None
+    if title is None and batch != "":
+        title = batch
+    return json.dumps({"batch": batch, "title": title, "steps": steps}, ensure_ascii=False)
+
+
 def collab_lead_detail(path):
     """Detail of one session jsonl from its head+tail windows.
 
@@ -589,6 +737,7 @@ def collab_section(home, at_ms):
                 "lastSay": detail.get("lastSay"),
                 "stageText": detail.get("stageText"),
                 "stageEvidence": lead_stage_evidence(lead_cwd, at_ms),
+                "digest": stage_digest(lead_cwd, home, at_ms),
                 "lastUser": detail.get("lastUser"),
                 "waitingOn": waiting_on,
                 "workers": [],
