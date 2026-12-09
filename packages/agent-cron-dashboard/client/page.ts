@@ -506,7 +506,13 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   const STEP_ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
   const walked = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'running')
   const walkedLast = walked[walked.length - 1]
-  const stepNo = walkedLast === undefined ? 0 : batch.stages.indexOf(walkedLast) + 1
+  const baseStep = walkedLast === undefined ? 0 : batch.stages.indexOf(walkedLast) + 1
+  // 它嘴上已经说到下一步（那一格标「按最后一句」），步数就得跟着走到那一步，
+  // 否则会出现“走到第 5 步”配一个蓝色的第 6 格，自己打自己。
+  const hintedStep = signal !== null && signal === batch.current
+    ? batch.stages.findIndex((stage) => stage.id === signal) + 1
+    : 0
+  const stepNo = Math.max(baseStep, hintedStep)
   // 主控自己的状态: it is doing something only while a stage runs; a rejected
   // stage means the run is blocked waiting for 整改; nothing started is idle.
   const allDone = batch.stages.length > 0 && batch.stages.every((stage) => stage.status === 'done')
@@ -527,7 +533,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     edges.push(h('line', {
       x1, y1, x2, y2, stroke: color, 'stroke-width': 1.6,
       ...(dashed ? { 'stroke-dasharray': '5 4' } : {}),
-      'marker-end': color === warnColor ? 'url(#campaign-arrow-warn)' : 'url(#campaign-arrow)',
+      'marker-end': color === warnColor ? 'url(#campaign-arrow-warn)'
+        : color === okColor ? 'url(#campaign-arrow-ok)'
+          : color === curColor ? 'url(#campaign-arrow-run)'
+            : 'url(#campaign-arrow)',
     }))
   }
   const edgeLabel = (x: number, y: number, text: string, color: string, anchor = 'start'): void => {
@@ -778,7 +787,11 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     h('marker', { id: 'campaign-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
       h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: plain })),
     h('marker', { id: 'campaign-arrow-warn', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
-      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: warnColor }))),
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: warnColor })),
+    h('marker', { id: 'campaign-arrow-ok', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: okColor })),
+    h('marker', { id: 'campaign-arrow-run', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: curColor }))),
   ...leadShapes,
   h('g', { transform: `translate(0 ${String(pad)})` }, ...edges, ...shapes, ...labels))
 }
@@ -929,7 +942,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   }
 
   // 这条会话走到第几步：按六步顺序数连续的产物，中间断了就停在断点前。
-  const stepLabelOf = (lead: CollabRow): string => {
+  const stepLabelOf = (lead: CollabRow, stageKey: string): string => {
     const dig = digestOf(lead)
     const ev = evidenceOf(lead)
     let index = 0
@@ -937,7 +950,11 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const has = ev.has(id) || (dig !== null && (dig.steps[id]?.length ?? 0) > 0)
       if (has) index = ORDER.indexOf(id) + 1
     }
-    return index === 0 ? tr('campaign.notStarted') : `${tr('campaign.stepWord')} ${String(index)} ${tr('campaign.stepUnit')}`
+    // 它最后一句已经说到下一步，徽标也跟着走，别和图里那个蓝格错位。
+    const hint = STAGE_HINT[stageKey]
+    const hintIndex = hint === undefined || hint === null ? 0 : ORDER.indexOf(hint) + 1
+    const shown = Math.max(index, hintIndex)
+    return shown === 0 ? tr('campaign.notStarted') : `${tr('campaign.stepWord')} ${String(shown)} ${tr('campaign.stepUnit')}`
   }
 
   const sections = machines.map((machine) => {
@@ -990,7 +1007,9 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const stage = sessionStageOf(lead, tr)
       const cwd = (lead.leadCwd ?? '').replace(/\/+$/, '')
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
-      const lite = /lite|打包|npm|publish|双包|发码/i.test(`${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`)
+      const liteText = `${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`
+      const lite = /lite|打包|npm|publish|双包|发码/i.test(liteText)
+        || /(^|[-_])ut[-_]?fix($|[-_/])/i.test((lead.leadCwd ?? '').split('/').pop() ?? '')
       const quiet = (row: CollabRow): boolean => {
         const stamp = row.leadLastActivityAt
         return stamp === null || Date.now() - Date.parse(stamp) > 10 * 60 * 1000
@@ -998,9 +1017,9 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const head = h('div', { style: { marginTop: index === 0 ? 6 : 20 } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
           h('span', { style: { fontSize: 12, fontWeight: 600, color: C_TEXT } }, `${tr('campaign.lead')} ${String(index + 1)}`),
-          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, `${stepLabelOf(lead)}${stage.key === 'stuck' ? '' : ` · ${stage.label}`}`),
+          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, `${stepLabelOf(lead, stage.key)}${stage.key === 'stuck' ? '' : ` · ${stage.label}`}`),
           h('span', { style: { fontSize: 11.5, color: C_SOFT, flex: '1 1 auto' } }, at),
-          quiet(lead) ? h('span', { style: { fontSize: 11.5, color: STAGE_STUCK } }, tr('campaign.sessionStall')) : null),
+          null),
         lite ? h('div', { style: { marginTop: 4, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '10px 14px' } },
           h('div', { style: { fontSize: 14, fontWeight: 700, color: C_TEXT } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
           h('div', { style: { fontSize: 12.5, color: C_TEXT, marginTop: 3 } }, sessionSummaryOf(lead)),

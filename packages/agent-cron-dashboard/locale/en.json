@@ -80,7 +80,7 @@
   "campaign.sessionDone": "closed out",
   "campaign.sessionStall": "quiet 10m",
   "campaign.legend": "One block per host. The top box is the 主控: batch, host, which stage it is on. Six boxes below are the six steps: green done, blue running, orange bounced back or stuck, grey not started. Each box says who did it, how many findings (P0/P1/P2), rounds, time. The orange dashed line is a bounce back to plan. Blue text in the last box is the PR.",
-  "campaign.hint": "Straight off each host's 主控台账. Six stages, the order you work in: plan, 双精度, 外审 GO, implement, batch report, PR. Whatever the ledger did not write says 没记; nothing gets filled in. Who ran it, rounds and findings come from the ledger as written.",
+  "campaign.hint": "One block per host, one diagram per live session. Green = that step left a file, blue = this is the current step, amber = sent back, gray = no record (that artifact was never written; add the file and it turns green).",
   "campaign.empty": "No 主控台账 on this machine yet (~/project/report/*主控台账*.md).",
   "campaign.machine": "machine {machine}",
   "campaign.progress": "step",
