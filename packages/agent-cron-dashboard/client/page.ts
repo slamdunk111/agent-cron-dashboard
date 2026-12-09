@@ -403,12 +403,12 @@ function sessionSummaryOf(lead: CollabRow, batch: string | null = null): string 
     .map((part) => part.replace(/^(交接卡|下批提示词已就绪|查看历史会话|接续卡|omo 主控启动令|启动令|Ask|For you)[：:]\s*/iu, '').trim())
     .filter((part) => part !== '')
   const cjk = (part: string): boolean => /[\u4e00-\u9fff]/u.test(part)
-  const pathy = (part: string): boolean => /^[~\/.\w-]+$|^\S*\/\S*$|\.[a-z]{2,4}$/iu.test(part)
+  const pathy = (part: string): boolean => part.includes('/') || part.startsWith('~') || /\.[a-z]{2,4}$/iu.test(part)
   const title = (lead.leadTitle ?? '').replace(/[`*_]/gu, '').trim()
   const cwdTail = (lead.leadCwd ?? '').replace(/\/+$/, '').split('/').slice(-2).join('/')
   const line = lines.find((part) => cjk(part) && !pathy(part))
-    ?? lines.find((part) => cjk(part))
-    ?? (title !== '' && !pathy(title) ? title : '')
+    ?? lines.find((part) => !pathy(part) && part.length > 4)
+    ?? (title !== '' && !title.includes('/') && !title.startsWith('~') ? title : '')
     ?? cwdTail
     ?? ''
   const clean = (line === '' ? cwdTail : line).replace(/^[—\-·:：\s]+/u, '').trim()
