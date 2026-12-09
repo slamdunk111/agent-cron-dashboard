@@ -666,7 +666,9 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
       h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
       isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, tr('campaign.current')) : null,
-      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted') : tr(`campaign.status.${stage.status}`)),
+      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted')
+        : stage.status === 'skipped' && index >= stepNo ? tr('campaign.status.pending')
+          : tr(`campaign.status.${stage.status}`)),
       // 没开始的段只留状态，不铺三行「台账未记」。
       thin ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: C_TEXT }, clipPx(execLine, textRoom, 12.5)),
       thin || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: C_TEXT }, clipPx(issueLine, textRoom, 12.5)),
@@ -749,13 +751,16 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   // 终态
   const endY = lastBottom + GAP
+  // 到了 PR 且 PR 有东西 = 这批活干完了、只剩合并；不能因为第 6 格还在跑就说「六步没走完」。
   const delivered = allDone
+  const reachedEnd = batch.stages.length > 0
+    && batch.stages[batch.stages.length - 1].status !== 'skipped'
   const endTone = delivered ? { color: okColor, background: 'rgba(30,142,62,0.14)' } : { color: plain, background: 'rgba(138,145,156,0.10)' }
   arrow(SPINE, lastSolid ? lastBottom + 2 : lastBottom, SPINE, endY - 4, delivered ? okColor : lastColor, !lastSolid)
   shapes.push(
     h('rect', { x: NODE_X, y: endY, width: NODE_W, height: 52, rx: 8, fill: endTone.background, stroke: endTone.color, 'stroke-width': 1.6 }),
-    h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : tr('campaign.endOpen')),
-    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : allDone ? tr('campaign.endWaitMerge') : tr('campaign.endOpenNote'), textRoom, 11.5)),
+    h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : reachedEnd ? tr('campaign.endMerge') : tr('campaign.endOpen')),
+    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : reachedEnd || allDone ? tr('campaign.endWaitMerge') : tr('campaign.endOpenNote'), textRoom, 11.5)),
   )
   const height = endY + 52 + 12
 

@@ -416,20 +416,40 @@ VERDICT_RE = re.compile(
 
 
 WHO_RE = re.compile(
-    r"(?:^|[\s;|,，])(?:engine|model|who|executor|执行者|执行引擎|执行模型)\s*[:=：]\s*([\w.@/-]{2,24})",
+    r"(?:engine|model|who|executor|执行者|执行引擎|执行模型|引擎|撰写)\s*[:=：]\s*([^\s,，;；)）|]{1,24})",
     re.I,
 )
+# 「引擎 codebuddy hy4flash」这种不带冒号的写法
+WHO_PLAIN_RE = re.compile(r"(?:^|[^\w])(?:引擎|执行引擎)\s*[:：]?\s+([A-Za-z][\w.\-]{1,20})", re.I)
+
+
+def _clean_who(value):
+    """执行者名必须像个名字：不以符号开头、不跨行、不像路径片段。"""
+    if not value:
+        return None
+    text = value.strip().strip("：:，,;；()（）\"'")
+    text = text.split("\n")[0].strip()
+    if len(text) < 2 or text[0] in "-_/.":
+        return None
+    if re.fullmatch(r"[a-z0-9._\-]{4,}", text) and not re.search(
+        r"doubao|oracle|momus|codebuddy|gemini|claude|gpt|haiku|droid|kimi|qwen|glm|deepseek|hy4flash", text
+    ):
+        return None
+    return text[:16]
 
 
 def _who_of_file(path):
-    """产物正文里写的执行者（engine=/model=/执行者：…）；只看头部 4KB。"""
+    """产物正文里写的执行者；只看头部 4KB，取第一个像名字的。"""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             head = handle.read(4096)
     except OSError:
         return None
-    hits = WHO_RE.findall(head)
-    return hits[0].strip() if hits else None
+    for hit in WHO_RE.findall(head) + WHO_PLAIN_RE.findall(head):
+        who = _clean_who(hit)
+        if who:
+            return who
+    return None
 
 
 def _who_of_name(name):
@@ -636,6 +656,47 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
     # 批次为空就是「这条会话还没落盘」，不再拿仓里最新的 evidence 目录兜底——
     # 那正是新会话被旧批顶替的来源。
 
+    # v10：先读机器台账 steps.json —— 有它就直取执行者/判词/交付件，不再猜文件名。
+    if os.path.isdir(evidence_dir):
+        ledger_path = ""
+        ledger_mtime = 0.0
+        floor_ms = (since_ms - 3600 * 1000) if since_ms else 0
+        for name in os.listdir(evidence_dir):
+            cand = os.path.join(evidence_dir, name, "steps.json")
+            if not os.path.isfile(cand):
+                continue
+            try:
+                mtime = os.path.getmtime(cand) * 1000
+            except OSError:
+                continue
+            if mtime < floor_ms:
+                continue
+            if mtime > ledger_mtime:
+                ledger_mtime = mtime
+                ledger_path = cand
+        if ledger_path:
+            try:
+                ledger = json.loads(open(ledger_path, encoding="utf-8", errors="replace").read())
+            except (OSError, ValueError):
+                ledger = {}
+            named = str(ledger.get("batch") or "").strip()
+            if named:
+                batch = named
+            for row in ledger.get("steps") or []:
+                if not isinstance(row, dict):
+                    continue
+                sid = str(row.get("id") or "")
+                if sid not in steps:
+                    continue
+                outs = [str(x) for x in (row.get("outputs") or []) if str(x).strip()]
+                stamp_ms = _ms_of_iso(str(row.get("finished_at") or row.get("started_at") or "")) or int(ledger_mtime)
+                steps[sid].append({
+                    "name": (os.path.basename(outs[0]) if outs else sid),
+                    "at": _rel_time(stamp_ms, at_ms) if stamp_ms else "",
+                    "who": _clean_who(row.get("who")) or _clean_who(row.get("model")),
+                    "verdict": row.get("verdict") if isinstance(row.get("verdict"), str) else None,
+                })
+
     if batch != "" and os.path.isdir(evidence_dir):
         cutoff = at_ms - 72 * 3600 * 1000
         # 只认这一批自己的 evidence 目录：全库扫会把上一批的 pr/report 算到新批头上，
@@ -668,7 +729,10 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                         # 双精度两条腿：wo-dual1.txt / dual-*-snapshot / leg4-verdict 都算；
                         # 指令、提示词、看门狗脚本、派单失败日志不算产物。
                         step = "dual"
-                    elif "plan-review" in low or "wo-review" in low or "wo-rev" in low or "外审" in name:
+                    elif ("plan-review" in low or "wo-review" in low or "wo-rev" in low
+                          or "ext-review" in low or "外审" in name
+                          or re.search(r"plan[-_]?r\d", low)):
+                        # 外审产物常叫 plan-r1-r1-codebuddy-xxx.log / ext-review-r1.log，也认。
                         step = "review"
                     elif ("receipt" in low or low.startswith("wo-impl") or low.startswith("wo-exec")
                           or "exec-report" in low or "impl-exec" in low):
@@ -689,12 +753,21 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     if stamp * 1000 < cutoff:
                         continue
                     steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms),
-                                        "who": _who_of_name(name) or _who_of_file(path),
+                                        "who": _who_of_name(name) or _who_of_file(path) or ("主控" if step == "pr" else None),
                                         "verdict": _verdict_of(path)})
 
     for key in steps:
         steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
-        steps[key] = steps[key][:3]
+        # 台账条目与文件扫描会撞同一件：同名的留时间新的那条（台账带执行者）。
+        seen_names = set()
+        kept = []
+        for item in steps[key]:
+            name = item.get("name") or ""
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            kept.append(item)
+        steps[key] = kept[:3]
     if batch == "" and all(len(steps[key]) == 0 for key in steps):
         return None
     if title is None and batch != "":
