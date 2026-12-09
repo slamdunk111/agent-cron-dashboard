@@ -455,6 +455,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   const current = batch.stages.find((stage) => stage.id === batch.current)
   const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
+  const currentIndex = batch.stages.findIndex((stage) => stage.id === batch.current)
+  const stepNo = currentIndex < 0 ? 0 : currentIndex + 1
   // 主控自己的状态: it is doing something only while a stage runs; a rejected
   // stage means the run is blocked waiting for 整改; nothing started is idle.
   const allDone = batch.stages.length > 0 && batch.stages.every((stage) => stage.status === 'done')
@@ -515,7 +517,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
-    h('text', { x: NODE_X + 26, y: 38, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.progress')} ${String(doneCount)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`, textRoom - 130, 14)),
+    h('text', { x: NODE_X + 26, y: 38, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`, textRoom - 130, 14)),
     h('text', { x: NODE_X + 26, y: 60, 'font-size': 12, fill: 'inherit' }, clipPx(`${tr('campaign.startNode')}`, textRoom - 130, 12)),
     h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.rows === 0
       ? `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${batch.file}`
@@ -565,11 +567,13 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
-    // 没台账的会话：有产物就写产物，别再铺「台账未记」。
-    const bare = stage.executors.length === 0 && (stage.evidence !== null || hinted)
-    const execLine = stage.evidence !== null
-      ? `${tr('campaign.evidence')}：${stage.evidence}`
-      : hinted ? `${tr('campaign.hinted')}：${tr('campaign.hintOnly')}` : `${tr('campaign.executor')}：${executor}`
+    // 三行照旧摆着：谁干的、几个问题、起止和证据。没有的就写「没记」，不藏起来。
+    const execLine = stage.executors.length > 0
+      ? `${tr('campaign.executor')}：${executor}`
+      : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
+    const issueLine = total > 0
+      ? `${tr('campaign.issues')}：${findings}`
+      : `${tr('campaign.issues')}：${tr('campaign.notRecorded')}`
 
     shapes.push(
       h('rect', {
@@ -582,8 +586,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted') : tr(`campaign.status.${stage.status}`)),
       // 没开始的段只留状态，不铺三行「台账未记」。
       shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(execLine, textRoom, 12.5)),
-      shown === 'pending' || bare ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
-      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(meta, NODE_W - 36, 11)),
+      shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(issueLine, textRoom, 12.5)),
+      h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(stage.evidence === null ? meta : `${meta}${meta === '' ? '' : ' · '}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
     )
 
     // The PR links ride on the last state, with their state and conflict.
@@ -842,13 +846,33 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       return at !== null && Date.now() - Date.parse(at) < 6 * 3600 * 1000
     }
     const home = (lead: CollabRow): boolean => /^\/(home|Users)\/[^/]+$/u.test((lead.leadCwd ?? '').replace(/\/+$/, ''))
-    const live = leads.filter((lead) =>
-      !home(lead) && (collabIsActive(lead) || (recent(lead) && !/^(done|completed)$/i.test(lead.leadState))))
+    // 在场 = 没按执行纪律走完。在跑、等外部、卡住、停止心跳的，一律算在场；
+    // 只有已经收口（六步都走完或会话 done 且走到提交 PR）的才撤下去。
+    const finished = (lead: CollabRow): boolean => {
+      const ev = evidenceOf(lead)
+      let furthest = ''
+      ev.forEach((_entry, id) => {
+        if (ORDER.indexOf(id) > ORDER.indexOf(furthest)) furthest = id
+      })
+      const closed = /^(done|completed|archived)$/i.test(lead.leadState ?? '')
+      return closed && furthest === 'pr'
+    }
+    const kept = leads.filter((lead) => !home(lead) && !finished(lead))
+    // 同一个工作目录可能有好几个会话（重启、重开），只画最近活动的那一个。
+    const byCwd = new Map<string, CollabRow>()
+    for (const lead of kept) {
+      const key = (lead.leadCwd ?? lead.leadId).replace(/\/+$/, '')
+      const seen = byCwd.get(key)
+      if (seen === undefined) byCwd.set(key, lead)
+      else if (Date.parse(lead.leadLastActivityAt ?? '') > Date.parse(seen.leadLastActivityAt ?? '')) byCwd.set(key, lead)
+    }
+    const live = [...byCwd.values()]
+      .sort((a, b) => Date.parse(b.leadLastActivityAt ?? '') - Date.parse(a.leadLastActivityAt ?? ''))
     const head = h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', margin: '22px 0 6px', flexWrap: 'wrap' } },
       h('strong', { style: { fontSize: 15 } }, machine),
       h('span', { style: { color: C_SOFT, fontSize: 12 } },
         `${String(live.length)} ${tr('campaign.leadUnit')} · ${String(rows.length)} ${tr('campaign.batchUnit')}`),
-      rows.length > 0 && rows[0].inferred === true ? h('span', { style: { color: STAGE_STUCK, fontSize: 12 } }, tr('campaign.noLedger')) : null)
+      null)
 
     const graphs = live.map((lead, index) => {
       const recent = `${lead.leadLastSay ?? ''} ${lead.leadLastUser ?? ''}`.toLowerCase()
@@ -857,12 +881,16 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const cwd = (lead.leadCwd ?? '').replace(/\/+$/, '')
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
       const lite = /lite|打包|npm|publish|双包|发码/i.test(`${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`)
+      const quiet = (row: CollabRow): boolean => {
+        const stamp = row.leadLastActivityAt
+        return stamp === null || Date.now() - Date.parse(stamp) > 10 * 60 * 1000
+      }
       const head = h('div', { style: { marginTop: index === 0 ? 6 : 20 } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
           h('span', { style: { fontSize: 12, fontWeight: 600, color: C_TEXT } }, `${tr('campaign.lead')} ${String(index + 1)}`),
           h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, stage.label),
           h('span', { style: { fontSize: 11.5, color: C_SOFT, flex: '1 1 auto' } }, at),
-          collabIsActive(lead) ? null : h('span', { style: { fontSize: 11.5, color: STAGE_STUCK } }, tr('campaign.sessionStall'))),
+          quiet(lead) ? h('span', { style: { fontSize: 11.5, color: STAGE_STUCK } }, tr('campaign.sessionStall')) : null),
         h('div', { style: { fontSize: 12, color: C_TEXT, marginTop: 2 } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
         h('div', { style: { fontSize: 12, color: C_SOFT, marginTop: 1 } }, sessionSummaryOf(lead)),
         lead.leadLastSay === null ? null : h('div', { title: lead.leadLastSay, style: { fontSize: 11, color: C_SOFT, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${tr('campaign.lastSay')} ${lead.leadLastSay.slice(0, 78)}`))
