@@ -206,6 +206,10 @@ export interface CollabRow {
   readonly leadOrigin: string | null
   /** Clipped first human prompt of the session (who started it and why), or null. */
   readonly leadFirstPrompt: string | null
+  readonly leadLastSay: string | null
+  readonly leadStageText: string | null
+  readonly leadStageEvidence: string | null
+  readonly leadLastUser: string | null
   readonly leadLastActivityAt: string | null
   /** Written inside the active window: this session is running right now. */
   readonly leadActive?: boolean | null
@@ -391,6 +395,10 @@ export function snapshotOf(
     leadStartedAt: row.leadStartedAt ?? null,
     leadOrigin: row.leadOrigin ?? null,
     leadFirstPrompt: row.leadFirstPrompt === null || row.leadFirstPrompt === undefined ? null : maskSecrets(row.leadFirstPrompt),
+    leadLastSay: row.leadLastSay === null || row.leadLastSay === undefined ? null : maskSecrets(row.leadLastSay),
+    leadStageText: row.leadStageText === null || row.leadStageText === undefined ? null : maskSecrets(row.leadStageText),
+    leadStageEvidence: row.leadStageEvidence === null || row.leadStageEvidence === undefined ? null : row.leadStageEvidence,
+    leadLastUser: row.leadLastUser === null || row.leadLastUser === undefined ? null : maskSecrets(row.leadLastUser),
     leadLastActivityAt: row.leadLastActivityAt,
     // The probe's heartbeat, straight through: the client hides what is idle.
     leadActive: row.leadActive ?? null,

@@ -334,6 +334,62 @@ const C_FAINT = 'inherit'
 const C_LINE = 'rgba(128, 128, 128, 0.35)'
 const C_FILL = 'var(--dsw-alias-bg-secondary, transparent)'
 
+/** 猜出来的阶段落到六步里的哪一格。 */
+const STAGE_HINT: Readonly<Record<string, string | null>> = {
+  merge: 'pr',
+  commit: 'pr',
+  reportReview: 'report',
+  reportAudit: 'report',
+  dual: 'dual',
+  review: 'review',
+  impl: 'impl',
+  nextBatch: 'plan',
+  wrapup: null,
+  stuck: null,
+  lite: 'impl',
+}
+
+/** 会话最后几句话里能认出来的阶段，按出现位置取最后提到的那个。 */
+const STAGE_RULES: readonly (readonly [string, RegExp])[] = [
+  ['merge', /待合入|合入窗|等你合|等合|合入|已合入|merged|merge_requests|PR #|merge/iu],
+  ['reportReview', /批报告[^。]{0,12}外审|报告外审|四读回|读回|复核|勘正|重派/u],
+  ['reportAudit', /批报告|报告链/u],
+  ['dual', /双精度|修订腿|两条腿|两腿|双腿/u],
+  ['review', /外审|审核/u],
+  ['impl', /实施|落码|写代码|改代码|动手|修复/u],
+  ['nextBatch', /下一批|选批|收官|销账/u],
+  ['wrapup', /候终态|在役|轮询|收尾段|链路在跑|等终态/u],
+  ['stuck', /阻塞|卡住|卡了|怎么这么卡|被卡/u],
+  ['commit', /提交|commit|push/iu],
+  ['lite', /lite|打包|发码|OTP|包1|包2/iu],
+]
+
+/** What this session is doing right now, read off its own last words. */
+function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string } {
+  const text = `${lead.leadStageText ?? lead.leadLastSay ?? ''} ${lead.leadLastUser ?? ''}`.toLowerCase()
+  let best = -1
+  let key = ''
+  for (const [name, re] of STAGE_RULES) {
+    const flags = re.flags.includes('i') ? 'gi' : 'g'
+    const hits = [...text.matchAll(new RegExp(re.source, flags))]
+    if (hits.length === 0) continue
+    const at = hits[hits.length - 1].index ?? -1
+    if (at > best) {
+      best = at
+      key = name
+    }
+  }
+  return key === '' ? { key: 'unknown', label: tr('campaign.stageUnknown') } : { key, label: tr(`campaign.stage.${key}`) }
+}
+
+/** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
+function sessionSummaryOf(lead: CollabRow): string {
+  const raw = lead.leadFirstPrompt ?? lead.leadLastUser ?? lead.leadTitle ?? ''
+  const line = raw.split('\n').map((part) => part.trim()).find((part) => part !== '') ?? ''
+  const clean = line.replace(/^[#>*\-\s]+/u, '').replace(/[`*_]/gu, '').trim()
+  return clean.length <= 26 ? clean : `${clean.slice(0, 26)}…`
+}
+
 /** The colour of one discipline stage (its own verdict, not a guess). */
 function stageTone(status: string): { color: string; background: string } {
   // 四种状态色，一种状态一个颜色，全页通用：绿=完成，蓝=在跑，橙=被退回/卡住，
@@ -382,7 +438,7 @@ const STAGE_STUCK_BG = 'rgba(214,140,0,0.14)'
 const STAGE_IDLE = '#8a919c'
 const STAGE_IDLE_BG = 'rgba(138,145,156,0.10)'
 
-function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null): unknown {
+function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null): unknown {
   const W = 1020
   const PAD = 22
   const LANE = 34
@@ -459,8 +515,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
-    h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.batch}`),
-    h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.startNode')} · ${tr('campaign.machine').replace('{machine}', batch.machine)} · ${tr('campaign.progress')} ${String(doneCount)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${batch.current === '' ? tr('campaign.nowUnknown') : current === undefined ? batch.current : current.label}`, textRoom - 120, 12.5)),
+    h('text', { x: NODE_X + 26, y: 38, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.progress')} ${String(doneCount)}/${String(batch.stages.length)} · ${tr('campaign.now')}：${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`, textRoom - 130, 14)),
+    h('text', { x: NODE_X + 26, y: 60, 'font-size': 12, fill: 'inherit' }, clipPx(`${tr('campaign.startNode')}`, textRoom - 130, 12)),
     h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.rows === 0
       ? `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${batch.file}`
       : `${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）· ${tr('campaign.rows')} ${String(batch.rows)} ${tr('campaign.rowsUnit')} · ${batch.file}`, textRoom - 120, 11.5)),
@@ -487,10 +543,12 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   }
 
   batch.stages.forEach((stage, index) => {
-    // 没开始的格子只放一行，别拿空盒子撑高度；PR 那格要放链接，比别的格子高一点。
-    const stageH = stage.status === 'pending' ? 56 : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
-    const tone = stageTone(stage.status)
-    const isCurrent = stage.id === batch.current
+    // 没台账的会话，只能按它最后一句指到的那一格：那一格标「按最后一句」，其余照旧没记。
+    const hinted = signal !== null && stage.id === signal && stage.status === 'pending'
+    const shown = hinted ? 'running' : stage.status
+    const stageH = shown === 'pending' ? 56 : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
+    const tone = stageTone(shown)
+    const isCurrent = stage.id === batch.current || hinted
     const issues: string[] = []
     if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
     if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
@@ -507,18 +565,22 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
+    // 没台账的会话：有产物就写产物，别再铺「台账未记」。
+    const bare = stage.executors.length === 0 && stage.evidence !== null
+    const execLine = bare ? `${tr('campaign.evidence')}：${stage.evidence}` : `${tr('campaign.executor')}：${executor}`
+
     shapes.push(
       h('rect', {
         x: NODE_X, y, width: NODE_W, height: stageH, rx: 10,
         fill: tone.background, stroke: tone.color, 'stroke-width': isCurrent ? 2.6 : 1.2,
       },
       h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
-      h('text', { x: NODE_X + 16, y: y + (stage.status === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
+      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
       isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, tr('campaign.current')) : null,
-      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, tr(`campaign.status.${stage.status}`)),
+      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted') : tr(`campaign.status.${stage.status}`)),
       // 没开始的段只留状态，不铺三行「台账未记」。
-      stage.status === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.executor')}：${executor}`, textRoom, 12.5)),
-      stage.status === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
+      shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(execLine, textRoom, 12.5)),
+      shown === 'pending' || bare ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.issues')}：${findings}`, textRoom, 12.5)),
       h('text', { x: NODE_X + 16, y: y + 88, 'font-size': 11, fill: plain }, clipPx(meta, NODE_W - 36, 11)),
     )
 
@@ -710,23 +772,64 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
 
   // 会话没有台账时，照样把六步画出来，只是每格都是「没记」：图在，位置在，
   // 谁在跑、跑到哪一步说不出来就说不知道。
-  const stageLabels = (ordered[0]?.stages ?? []).map((stage) => ({ id: stage.id, label: stage.label }))
-  const blankRow = (lead: CollabRow): CampaignRow => ({
-    sourceId: lead.sourceId,
-    machine: lead.machine,
-    batch: (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
-    file: lead.leadCwd ?? '',
-    current: '',
-    updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
-    ageHours: null,
-    rows: 0,
-    stages: stageLabels.map((entry) => ({
-      id: entry.id, label: entry.label, status: 'pending', rows: 0, rounds: 0,
-      p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: null, spentSec: null, evidence: null, ownerGo: false,
-    })),
-    revise: [],
-    prs: [],
-  })
+  // 六步的名字从任何一条有台账的批里拿；一条都没有就用固定的六步。
+  const labelSource = ordered.find((row) => row.stages.length > 0)
+  const stageLabels = labelSource !== undefined
+    ? labelSource.stages.map((stage) => ({ id: stage.id, label: stage.label }))
+    : [
+        { id: 'plan', label: tr('campaign.stageName.plan') },
+        { id: 'dual', label: tr('campaign.stageName.dual') },
+        { id: 'review', label: tr('campaign.stageName.review') },
+        { id: 'impl', label: tr('campaign.stageName.impl') },
+        { id: 'report', label: tr('campaign.stageName.report') },
+        { id: 'pr', label: tr('campaign.stageName.pr') },
+      ]
+  // 会话自己盘里落下的东西，按六步归类：不是猜的，每一步背后都有文件和时间。
+  const evidenceOf = (lead: CollabRow): Map<string, { n: number; at: string }> => {
+    const out = new Map<string, { n: number; at: string }>()
+    const raw = lead.leadStageEvidence
+    if (raw === null || raw === undefined || raw === '') return out
+    for (const part of raw.split('|')) {
+      const [id, count, ms] = part.split(':')
+      const stamp = Number(ms)
+      if (id === undefined || count === undefined || !Number.isFinite(stamp)) continue
+      out.set(id, { n: Number(count), at: new Date(stamp).toISOString() })
+    }
+    return out
+  }
+  // 走位优先认会话自己说的话；它不说，就认盘里走到最远的那一步（有文件为证）。
+  const ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
+  const blankRow = (lead: CollabRow, hint: string | null): CampaignRow => {
+    const ev = evidenceOf(lead)
+    let furthest = ''
+    ev.forEach((_entry, id) => {
+      if (ORDER.indexOf(id) > ORDER.indexOf(furthest)) furthest = id
+    })
+    const newest = hint ?? furthest
+    return {
+      sourceId: lead.sourceId,
+      machine: lead.machine,
+      batch: (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
+      file: lead.leadCwd ?? '',
+      current: newest,
+      updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
+      ageHours: null,
+      rows: 0,
+      stages: stageLabels.map((entry) => {
+        const found = ev.get(entry.id)
+        const status = found === undefined ? 'pending' : entry.id === newest ? 'running' : 'done'
+        return {
+          id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
+          p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,
+          spentSec: null,
+          evidence: found === undefined ? null : `${String(found.n)} ${tr('campaign.evidenceUnit')} · ${formatTime(found.at)}`,
+          ownerGo: false,
+        }
+      }),
+      revise: [],
+      prs: [],
+    }
+  }
 
   const sections = machines.map((machine) => {
     const rows = ordered.filter((row) => row.machine.trim() === machine)
@@ -736,7 +839,9 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const at = lead.leadLastActivityAt
       return at !== null && Date.now() - Date.parse(at) < 6 * 3600 * 1000
     }
-    const live = leads.filter((lead) => collabIsActive(lead) || (recent(lead) && !/^(done|completed)$/i.test(lead.leadState)))
+    const home = (lead: CollabRow): boolean => /^\/(home|Users)\/[^/]+$/u.test((lead.leadCwd ?? '').replace(/\/+$/, ''))
+    const live = leads.filter((lead) =>
+      !home(lead) && (collabIsActive(lead) || (recent(lead) && !/^(done|completed)$/i.test(lead.leadState))))
     const head = h('div', { style: { display: 'flex', gap: 10, alignItems: 'baseline', margin: '22px 0 6px', flexWrap: 'wrap' } },
       h('strong', { style: { fontSize: 15 } }, machine),
       h('span', { style: { color: C_SOFT, fontSize: 12 } },
@@ -744,24 +849,38 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       rows.length > 0 && rows[0].inferred === true ? h('span', { style: { color: STAGE_STUCK, fontSize: 12 } }, tr('campaign.noLedger')) : null)
 
     const graphs = live.map((lead, index) => {
-      const hay = `${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadCwd ?? ''}`.toLowerCase()
-      const hit = rows.find((row) => row.inferred !== true && row.batch.length >= 4 && hay.includes(row.batch.toLowerCase()))
-      const tone = collabIsActive(lead) ? STAGE_RUN : STAGE_STUCK
+      const recent = `${lead.leadLastSay ?? ''} ${lead.leadLastUser ?? ''}`.toLowerCase()
+      const hit = rows.find((row) => row.inferred !== true && row.batch.length >= 4 && recent.includes(row.batch.toLowerCase()))
+      const stage = sessionStageOf(lead, tr)
+      const cwd = (lead.leadCwd ?? '').replace(/\/+$/, '')
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
-      return h('div', { style: { marginTop: index === 0 ? 6 : 16 } },
-        h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 4 } },
+      const lite = /lite|打包|npm|publish|双包|发码/i.test(`${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`)
+      const head = h('div', { style: { marginTop: index === 0 ? 6 : 20 } },
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
           h('span', { style: { fontSize: 12, fontWeight: 600, color: C_TEXT } }, `${tr('campaign.lead')} ${String(index + 1)}`),
+          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, stage.label),
           h('span', { style: { fontSize: 11.5, color: C_SOFT, flex: '1 1 auto' } }, at),
-          h('span', { style: { fontSize: 11.5, color: tone } }, collabIsActive(lead) ? tr('campaign.sessionRunning') : tr('campaign.sessionStall'))),
-        h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto' } },
-          campaignSvgOf(h, hit ?? blankRow(lead), tr, snapshot, [], hit === undefined ? tr('campaign.leadNoLedger') : `${tr('campaign.leadOnBatch')} ${hit.batch}`)))
+          collabIsActive(lead) ? null : h('span', { style: { fontSize: 11.5, color: STAGE_STUCK } }, tr('campaign.sessionStall'))),
+        h('div', { style: { fontSize: 12, color: C_TEXT, marginTop: 2 } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
+        h('div', { style: { fontSize: 12, color: C_SOFT, marginTop: 1 } }, sessionSummaryOf(lead)),
+        lead.leadLastSay === null ? null : h('div', { title: lead.leadLastSay, style: { fontSize: 11, color: C_SOFT, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${tr('campaign.lastSay')} ${lead.leadLastSay.slice(0, 78)}`))
+      if (lite) {
+        return h('div', null, head,
+          h('div', { style: { marginTop: 4, fontSize: 11.5, color: C_SOFT } }, tr('campaign.liteSkip')))
+      }
+      return h('div', null, head,
+        h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto', marginTop: 4 } },
+          campaignSvgOf(h, hit ?? blankRow(lead, STAGE_HINT[stage.key] ?? null), tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
+            hit === undefined ? STAGE_HINT[stage.key] ?? null : null)))
     })
 
-    const rest = rows.length === 0
+    // 按台账看批次：只列真有台账的批。推断出来的批在上面每个会话里已经画过一遍了。
+    const ledgerRows = rows.filter((row) => row.inferred !== true)
+    const rest = ledgerRows.length === 0
       ? null
       : h('details', { style: { marginTop: 12, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
-        h('summary', { style: { cursor: 'pointer', fontSize: 12.5, color: C_TEXT } }, `${tr('campaign.byLedger')} ${String(rows.length)} ${tr('campaign.batchUnit')}`),
-        h('div', { style: { marginTop: 8 } }, rows.map((row) => h('div', { style: { marginBottom: 10 } }, blockOf(row)))))
+        h('summary', { style: { cursor: 'pointer', fontSize: 12.5, color: C_TEXT } }, `${tr('campaign.byLedger')} ${String(ledgerRows.length)} ${tr('campaign.batchUnit')}`),
+        h('div', { style: { marginTop: 8 } }, ledgerRows.map((row) => h('div', { style: { marginBottom: 10 } }, blockOf(row)))))
 
     return h('div', null, head, graphs.length === 0 ? txt(h, 'p', STYLES.muted, tr('campaign.noLead')) : null, ...graphs, rest)
   })

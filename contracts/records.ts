@@ -270,6 +270,12 @@ export interface AgentCollabRecord {
   readonly leadOrigin?: string | null
   /** Clipped copy of the session's first human prompt (who started it, why), or null. */
   readonly leadFirstPrompt?: string | null
+  /** Newest assistant text in the session (what it just said / did). */
+  readonly leadLastSay?: string | null
+  readonly leadStageText?: string | null
+  readonly leadStageEvidence?: string | null
+  /** Newest human text in the session. */
+  readonly leadLastUser?: string | null
   /** ISO 8601 of the lead's last observed activity, or null. */
   readonly leadLastActivityAt: string | null
   /** The session file was written inside the probe's active window (running now). */

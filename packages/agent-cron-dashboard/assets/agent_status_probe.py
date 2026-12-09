@@ -259,6 +259,110 @@ def first_user_prompt(records):
     return None, None
 
 
+def text_of_record(record):
+    """The plain text a record carries, message body or tool result."""
+    if not isinstance(record, dict):
+        return ""
+    body = record.get("message") if isinstance(record.get("message"), dict) else record
+    content = body.get("content")
+    text = ""
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+            elif isinstance(part, dict) and isinstance(part.get("content"), str):
+                parts.append(part["content"])
+        text = " ".join(parts)
+    return " ".join(text.split())
+
+
+def last_say_of(records, role):
+    """Newest non-empty text written by `role` in this window."""
+    for record in reversed(records):
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else record
+        if body.get("role") != role:
+            continue
+        text = text_of_record(record)
+        if text != "":
+            return text
+    return None
+
+
+def recent_says_of(records, role, take):
+    """Newest up to `take` non-empty texts written by `role`, oldest first."""
+    said = []
+    for record in reversed(records):
+        if not isinstance(record, dict):
+            continue
+        body = record.get("message") if isinstance(record.get("message"), dict) else record
+        if body.get("role") != role:
+            continue
+        text = text_of_record(record)
+        if text != "":
+            said.append(text)
+        if len(said) >= take:
+            break
+    said.reverse()
+    return " | ".join(said)
+
+
+STAGE_EVIDENCE_RULES = (
+    ("plan", ("plan", "方案", "设计", "提示词")),
+    ("dual", ("双精度", "dual", "复审")),
+    ("review", ("外审", "review", "判词", "findings", "notes")),
+    ("impl", ("实施", "改动", "patch", "diff", "commit", "改动单")),
+    ("report", ("质量报告", "批报告", "测试报告", "验证", "qa")),
+    ("pr", ("pr", "合入", "merge", "pull")),
+)
+STAGE_EVIDENCE_HOURS = 72
+STAGE_EVIDENCE_DIRS = ("project/report", "reports", "report", "project/docs", "docs")
+STAGE_EVIDENCE_DEPTH = 2
+
+
+def lead_stage_evidence(cwd, at_ms):
+    """What this session's own workspace has dropped, per step of the six.
+
+    Not a guess: every step listed here has a file behind it, with its newest
+    modification time. Returns "plan:3:1759...|review:1:..." or None.
+    """
+    if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
+        return None
+    seen = {}
+    for sub in STAGE_EVIDENCE_DIRS:
+        base = os.path.join(cwd, sub)
+        if not os.path.isdir(base):
+            continue
+        for root, dirs, files in os.walk(base):
+            depth = root[len(base):].count(os.sep)
+            if depth >= STAGE_EVIDENCE_DEPTH:
+                dirs[:] = []
+            for name in files:
+                path = os.path.join(root, name)
+                try:
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if (at_ms - mtime * 1000) / 3600000.0 > STAGE_EVIDENCE_HOURS:
+                    continue
+                low = name.lower()
+                for step, keys in STAGE_EVIDENCE_RULES:
+                    if any(key in low for key in keys):
+                        count, newest = seen.get(step, (0, 0.0))
+                        seen[step] = (count + 1, max(newest, mtime))
+                        break
+    if len(seen) == 0:
+        return None
+    parts = []
+    for step, (count, newest) in seen.items():
+        parts.append("%s:%d:%d" % (step, count, int(newest * 1000)))
+    return "|".join(parts)
+
+
 def collab_lead_detail(path):
     """Detail of one session jsonl from its head+tail windows.
 
@@ -271,6 +375,9 @@ def collab_lead_detail(path):
         "lastActivityAt": None,
         "origin": None,
         "firstPrompt": None,
+        "lastSay": None,
+        "stageText": None,
+        "lastUser": None,
     }
     try:
         head, tail = read_head_and_tail(path)
@@ -316,6 +423,9 @@ def collab_lead_detail(path):
         elif isinstance(stamp, str):
             last_activity = iso_of_text(stamp) or last_activity
     origin, first_prompt = first_user_prompt(head_records)
+    detail["lastSay"] = clip(last_say_of(tail_records, "assistant"), 300)
+    detail["stageText"] = clip(recent_says_of(tail_records, "assistant", 6), 900)
+    detail["lastUser"] = clip(last_say_of(tail_records, "user"), 220)
     detail["lifecycle"] = lifecycle
     detail["model"] = clip(model, 80)
     detail["lastActivityAt"] = last_activity
@@ -424,6 +534,7 @@ def collab_section(home, at_ms):
             "firstPrompt": None,
         }
         header = detail["header"]
+        lead_cwd = clip(header.get("cwd"), 160) if isinstance(header, dict) else None
         lifecycle = detail["lifecycle"]
         model = detail["model"]
         last_activity = detail["lastActivityAt"]
@@ -470,11 +581,15 @@ def collab_section(home, at_ms):
                 "title": session_title(header, detail["firstPrompt"]),
                 "model": model,
                 "state": state,
-                "cwd": clip(header.get("cwd"), 160) if isinstance(header, dict) else None,
+                "cwd": lead_cwd,
                 "startedAt": iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None,
                 "lastActivityAt": last_activity or (iso_of_ms(mtime_ms) if mtime_ms is not None else None),
                 "origin": detail["origin"],
                 "firstPrompt": detail["firstPrompt"],
+                "lastSay": detail.get("lastSay"),
+                "stageText": detail.get("stageText"),
+                "stageEvidence": lead_stage_evidence(lead_cwd, at_ms),
+                "lastUser": detail.get("lastUser"),
                 "waitingOn": waiting_on,
                 "workers": [],
             }
