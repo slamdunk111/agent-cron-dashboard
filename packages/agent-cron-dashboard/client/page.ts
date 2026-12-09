@@ -626,7 +626,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(shown)
     // 「当前」只标在还没走完的那一步；第 6 格已有产物但前面缺步时，它是 done，不再标当前。
-    const isCurrent = stage.id === batch.current && stage.status !== 'done'
+    const isCurrent = stage.id === batch.current && stage.status === 'running'
     const issues: string[] = []
     if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
     if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
