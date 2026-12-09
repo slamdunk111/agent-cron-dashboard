@@ -592,7 +592,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   batch.stages.forEach((stage, index) => {
     // 没台账的会话，只能按它最后一句指到的那一格：那一格标「按最后一句」，其余照旧没记。
-    const hinted = signal !== null && stage.id === signal && stage.status === 'pending'
+    // 一张图只许有一个「当前」：它嘴上说到第几步，走位也最多停在那格，不能两格都亮。
+    const hinted = signal !== null && stage.id === signal && stage.status === 'pending' && stage.id === batch.current
     const shown = hinted ? 'running' : stage.status
     const stageH = shown === 'pending' ? 56 : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(shown)
@@ -833,17 +834,16 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   // 会话没有台账时，照样把六步画出来，只是每格都是「没记」：图在，位置在，
   // 谁在跑、跑到哪一步说不出来就说不知道。
   // 六步的名字从任何一条有台账的批里拿；一条都没有就用固定的六步。
-  const labelSource = ordered.find((row) => row.stages.length > 0)
-  const stageLabels = labelSource !== undefined
-    ? labelSource.stages.map((stage) => ({ id: stage.id, label: stage.label }))
-    : [
+  // 六步的 id 是固定的，名字也只用自己的：台账里那套 S0-S6 编号跟这里对不上，
+  // 混用会让「走到第几步」和格子对不起来。
+  const stageLabels = [
         { id: 'plan', label: tr('campaign.stageName.plan') },
         { id: 'dual', label: tr('campaign.stageName.dual') },
         { id: 'review', label: tr('campaign.stageName.review') },
         { id: 'impl', label: tr('campaign.stageName.impl') },
         { id: 'report', label: tr('campaign.stageName.report') },
         { id: 'pr', label: tr('campaign.stageName.pr') },
-      ]
+  ]
   // 会话自己盘里落下的东西，按六步归类：不是猜的，每一步背后都有文件和时间。
   const evidenceOf = (lead: CollabRow): Map<string, { n: number; at: string }> => {
     const out = new Map<string, { n: number; at: string }>()
@@ -891,14 +891,22 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       stages: stageLabels.map((entry) => {
         const found = ev.get(entry.id)
         const items = dig === null ? [] : (dig.steps[entry.id] ?? [])
-        const status = !has(entry.id) ? 'pending' : entry.id === newest ? 'running' : 'done'
+        const idx = ORDER.indexOf(entry.id)
+        const stale = furthestIdx >= 0 && idx > furthestIdx
+        const status = stale || !has(entry.id) ? 'pending' : entry.id === newest ? 'running' : 'done'
         return {
           id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
           p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,
           spentSec: null,
-          evidence: items.length > 0
+          evidence: (items.length > 0
             ? `${String(items.length)} ${tr('campaign.evidenceUnit')} · ${items[0].at}`
-            : found === undefined ? null : `${String(found.n)} ${tr('campaign.evidenceUnit')} · ${formatTime(found.at)}`,
+            : found === undefined ? null : `${String(found.n)} ${tr('campaign.evidenceUnit')} · ${formatTime(found.at)}`) === null
+            ? null
+            : `${stale ? `${tr('campaign.priorPiece')} · ` : ''}${
+              items.length > 0
+                ? `${String(items.length)} ${tr('campaign.evidenceUnit')} · ${items[0].at}`
+                : found === undefined ? '' : `${String(found.n)} ${tr('campaign.evidenceUnit')} · ${formatTime(found.at)}`
+            }`,
           ownerGo: false,
         }
       }),

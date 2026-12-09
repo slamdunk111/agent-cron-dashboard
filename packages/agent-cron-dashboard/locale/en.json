@@ -58,6 +58,7 @@
   "campaign.stageName.pr": "submit PR",
   "campaign.stage.wrapup": "wrapping up",
   "campaign.evidenceUnit": "artifacts",
+  "campaign.priorPiece": "earlier",
   "campaign.hintOnly": "its own words only, no file behind it",
   "campaign.notRecorded": "not recorded",
   "campaign.summaryNone": "no one-line summary",
