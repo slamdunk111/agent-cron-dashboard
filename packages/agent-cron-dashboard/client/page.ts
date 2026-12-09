@@ -867,7 +867,13 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     for (const id of ORDER) {
       if (has(id)) furthest = id
     }
-    const newest = hint ?? furthest
+    // 它自己说在走第 6 步，但第 4、5 步一个文件都没有，那就是「说到第 6 步」而已：
+    // 走位最多只能比已有产物多一格，不能跳过没留下东西的步。
+    const furthestIdx = ORDER.indexOf(furthest)
+    const hintIdx = hint === null ? -1 : ORDER.indexOf(hint)
+    const newest = hintIdx < 0
+      ? furthest
+      : furthestIdx < 0 ? (hint as string) : ORDER[Math.min(Math.max(hintIdx, furthestIdx), furthestIdx + 1)] ?? (hint as string)
     return {
       sourceId: lead.sourceId,
       machine: lead.machine,
