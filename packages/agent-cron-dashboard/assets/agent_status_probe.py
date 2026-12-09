@@ -411,16 +411,65 @@ def stage_digest(cwd, home, at_ms):
         return None
     plans_dir = os.path.join(cwd, ".omo", "plans")
     evidence_dir = os.path.join(cwd, ".omo", "evidence")
-    steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": []}
+    steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": [], "pr": []}
     batch = ""
     title = None
     best_ms = 0.0
 
-    # 最新的一批：plans 里最新的 review.json 说了算，没有就看 evidence 目录。
+    # 当前批次不能只看最新的 review.json：有的仓 12-09 的 plan 和 evidence 都落地了，
+    # review.json 还停在 11-28 那批，只看它就会把整张图钉在旧批上。
+    # 这里把 plans 里的 plan、review.json、evidence 目录放一起比时间，谁最新认谁。
+    def _batch_of(name):
+        stem = name
+        for suffix in (".review.json", ".md"):
+            if stem.endswith(suffix):
+                stem = stem[: -len(suffix)]
+                break
+        for tail in ("-审核台账", "-立项卡", "-验收台账"):
+            pos = stem.find(tail)
+            if pos > 0:
+                stem = stem[:pos]
+        return stem.strip("-_ ")
+
+    candidates = []
+    if os.path.isdir(plans_dir):
+        for name in os.listdir(plans_dir):
+            if not (name.endswith(".md") or name.endswith(".review.json")):
+                continue
+            path = os.path.join(plans_dir, name)
+            try:
+                candidates.append((os.path.getmtime(path), _batch_of(name)))
+            except OSError:
+                continue
+    if os.path.isdir(evidence_dir):
+        for name in os.listdir(evidence_dir):
+            path = os.path.join(evidence_dir, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                candidates.append((os.path.getmtime(path), name))
+            except OSError:
+                continue
+    candidates.sort(reverse=True)
+    if candidates:
+        batch = candidates[0][1]
+    # evidence 目录常用短名（m-w131、w8-impl），plan 是全名；两边互为前缀就认全名那个。
+    if batch != "" and candidates:
+        best = ""
+        for _mtime, name in candidates:
+            if name == batch or name.startswith(batch):
+                if len(name) > len(best):
+                    best = name
+        if best != "":
+            batch = best
+
+    # review.json 只认这个批次的，别拿旧批的判定冒充这一批。
     reviews = []
     if os.path.isdir(plans_dir):
         for name in os.listdir(plans_dir):
             if not name.endswith(".review.json"):
+                continue
+            if batch != "" and _batch_of(name) != batch:
                 continue
             path = os.path.join(plans_dir, name)
             try:
@@ -457,15 +506,29 @@ def stage_digest(cwd, home, at_ms):
             steps[step].append({
                 "name": name,
                 "at": _rel_time(stamp * 1000, at_ms),
-                "who": str(gate.get("engine") or leg),
+                "who": "plan-review 引擎" if str(gate.get("engine") or leg) == "plan-review" else str(gate.get("engine") or leg),
                 "verdict": str(verdict) if isinstance(verdict, str) else None,
             })
         if batch == "":
-            batch = os.path.basename(path).replace(".review.json", "")
+            batch = _batch_of(os.path.basename(path))
         plan_path = os.path.join(plans_dir, "%s.md" % batch)
+        if not os.path.isfile(plan_path) and os.path.isdir(plans_dir):
+            for name in sorted(os.listdir(plans_dir), reverse=True):
+                if name.endswith(".md") and _batch_of(name) == batch:
+                    plan_path = os.path.join(plans_dir, name)
+                    break
         if os.path.isfile(plan_path):
             title = _plan_title(plan_path)
-            steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": None, "verdict": None})
+            # 写 plan 的是坐在这条会话里的主控自己，没别的执行者。
+            steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": "主控", "verdict": None})
+
+    if not steps["plan"] and batch != "" and os.path.isdir(plans_dir):
+        for name in sorted(os.listdir(plans_dir), reverse=True):
+            if name.endswith(".md") and _batch_of(name) == batch:
+                path = os.path.join(plans_dir, name)
+                title = _plan_title(path)
+                steps["plan"].append({"name": name, "at": _rel_time(os.path.getmtime(path) * 1000, at_ms), "who": "主控", "verdict": None})
+                break
 
     if batch == "" and os.path.isdir(evidence_dir):
         dirs = []
@@ -481,28 +544,32 @@ def stage_digest(cwd, home, at_ms):
         if len(dirs) > 0:
             batch = dirs[0][1]
 
-    if batch != "":
-        base = os.path.join(evidence_dir, batch)
-        if os.path.isdir(base):
-            for root, subdirs, files in os.walk(base):
-                if root[len(base):].count(os.sep) >= 2:
-                    subdirs[:] = []
-                for name in files:
-                    low = name.lower()
-                    if "receipt" in low:
-                        step = "impl"
-                    elif "report" in low or "quality" in low or "质量" in name:
-                        step = "report"
-                    else:
-                        continue
-                    path = os.path.join(root, name)
-                    try:
-                        stamp = os.path.getmtime(path)
-                    except OSError:
-                        continue
-                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": None, "verdict": None})
+    if os.path.isdir(evidence_dir):
+        cutoff = at_ms - 72 * 3600 * 1000
+        for root, subdirs, files in os.walk(evidence_dir):
+            if root[len(evidence_dir):].count(os.sep) >= 2:
+                subdirs[:] = []
+            for name in files:
+                low = name.lower()
+                if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
+                    step = "pr"
+                elif "receipt" in low or low.startswith("wo-") or low.startswith("wo_") or "exec-report" in low or "impl-exec" in low:
+                    step = "impl"
+                elif "report" in low or "quality" in low or "质量" in name:
+                    step = "report"
+                else:
+                    continue
+                path = os.path.join(root, name)
+                try:
+                    stamp = os.path.getmtime(path)
+                except OSError:
+                    continue
+                if stamp * 1000 < cutoff:
+                    continue
+                steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": "主控", "verdict": None})
 
     for key in steps:
+        steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
         steps[key] = steps[key][:3]
     if batch == "" and all(len(steps[key]) == 0 for key in steps):
         return None
