@@ -755,6 +755,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                 stamp_ms = _ms_of_iso(str(row.get("finished_at") or row.get("started_at") or "")) or int(ledger_mtime)
                 steps[sid].append({
                     "src": "ledger",
+                    "st": str(row.get("status") or ""),
                     "name": _out_name(outs[0]) if outs else "",
                     "at": _rel_time(stamp_ms, at_ms) if stamp_ms else "",
                     "who": _clean_who(row.get("who")) or _clean_who(row.get("model")),

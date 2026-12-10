@@ -398,7 +398,7 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
 
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
 /** 一个会话自己那一批的交付件：每一步有哪些文件，谁判的，判成什么。 */
-interface DigestItem { name: string; at: string; who: string | null; verdict: string | null }
+interface DigestItem { name: string; at: string; who: string | null; verdict: string | null; st?: string }
 interface Digest { batch: string; title: string | null; summary?: string; steps: Record<string, DigestItem[]> }
 
 function digestOf(lead: CollabRow): Digest | null {
@@ -987,7 +987,11 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         const latest = items.length > 0 ? String(items[0].verdict ?? '') : ''
         const judged = entry.id === 'dual' || entry.id === 'review' || entry.id === 'report'
         // 未定谳是「审了但没给结论」，不是「审出问题」：两件事不能共用一句话和一个颜色。
-        const status = raw === 'done' && judged && latest.includes('未定谳')
+        // 台账说「停线」就是停线：不能因为格子有件就画成绿色已完成。
+        const declared = String(items[0]?.st ?? '')
+        const status = declared === 'stopped' && raw !== 'pending'
+          ? 'stopped'
+          : raw === 'done' && judged && latest.includes('未定谳')
           ? 'undecided'
           : raw === 'done' && judged && /reject|驳回|不通过/i.test(latest) ? 'rejected' : raw
         return {
