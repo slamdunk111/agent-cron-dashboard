@@ -585,7 +585,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   }
 
   // 头三行就是这张图的标题：先报工作目录，再一句话说它在做什么，最后才是走到第几步。
-  const headCwd = heading === null ? batch.file : heading.cwd
+  // 台账批没记工作目录时，别把台账文件名当目录往标题上贴。
+  const headCwd = heading === null
+    ? (batch.file.includes('/') ? batch.file : `${tr('campaign.batchLabel')} ${batch.batch}`)
+    : heading.cwd
   const headSummary = heading === null ? batch.batch : heading.summary
   const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${walkedLast === undefined ? tr('campaign.notStarted') : walkedLast.label}`
   shapes.push(
@@ -1105,7 +1108,14 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     })
 
     // 按台账看批次：只列真有台账的批。推断出来的批在上面每个会话里已经画过一遍了。
-    const ledgerRows = rows.filter((row) => row.inferred !== true)
+    // 会话已经画过的批不要再按台账画一遍：同一批出现两次，还带一份没有工作目录的副本。
+    const covered: string[] = (snapshot.collab ?? [])
+      .filter((row) => row.machine.trim().toLowerCase() === machine.trim().toLowerCase())
+      .map((row) => {
+        const dg = digestOf(row)
+        return dg === null ? '' : dg.batch
+      })
+    const ledgerRows = rows.filter((row) => row.inferred !== true && !covered.includes(row.batch))
     const rest = ledgerRows.length === 0
       ? null
       : h('details', { style: { marginTop: 12, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },

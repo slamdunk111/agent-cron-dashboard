@@ -26,6 +26,7 @@
   "campaign.current": "当前",
   "campaign.endDone": "终态：交付完了",
   "campaign.endOpen": "终态：还没交付",
+  "campaign.batchLabel": "批次",
   "campaign.stageOwner": "主控",
   "campaign.endMerge": "终态：等 PR 合入",
   "campaign.endDoneNote": "PR 提了，六步走完。",

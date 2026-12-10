@@ -26,6 +26,7 @@
   "campaign.current": "current",
   "campaign.endDone": "End: delivered",
   "campaign.endOpen": "End: not delivered yet",
+  "campaign.batchLabel": "batch",
   "campaign.stageOwner": "master",
   "campaign.endMerge": "End: waiting on merge",
   "campaign.endDoneNote": "PR is in, all six steps done.",
