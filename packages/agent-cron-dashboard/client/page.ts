@@ -650,7 +650,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     // 三行照旧摆着：谁干的、判成什么、交付件是哪几个。有文件才说，没有才写「没记」。
     const items: DigestItem[] = digest === null ? [] : (digest.steps[stage.id] ?? [])
     // 只认这一轮最新的那件：旧的上一轮产物（11 小时前的 doubao-cli）不能混进「谁执行」。
-    const primary = items.length > 0 ? items[0] : null
+    // 主证据优先取「带判词」的那件：主控自己写的追踪日志更新，会把 REJECT 顶掉。
+    const primary = items.find((entry) => String(entry.verdict ?? '') !== '') ?? (items.length > 0 ? items[0] : null)
     const who = primary?.who ?? ''
     const verdicts = primary?.verdict ?? ''
     const files = items.map((entry) => entry.name).slice(0, 2).join('、')
@@ -1115,7 +1116,15 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         const dg = digestOf(row)
         return dg === null ? '' : dg.batch
       })
-    const ledgerRows = rows.filter((row) => row.inferred !== true && !covered.includes(row.batch))
+    const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '')
+    const seenBatch = (name: string): boolean => {
+      const key = flat(name)
+      return key !== '' && covered.some((other) => {
+        const otherKey = flat(other)
+        return otherKey !== '' && (key === otherKey || key.startsWith(otherKey) || otherKey.startsWith(key))
+      })
+    }
+    const ledgerRows = rows.filter((row) => row.inferred !== true && !seenBatch(row.batch))
     const rest = ledgerRows.length === 0
       ? null
       : h('details', { style: { marginTop: 12, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
