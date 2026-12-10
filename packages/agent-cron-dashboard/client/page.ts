@@ -328,9 +328,11 @@ function communityPiesOf(
 }
 
 /** Theme-safe text colours for the campaign board (light and dark both read). */
-const C_TEXT = 'inherit'
-const C_SOFT = 'inherit'
-const C_FAINT = 'inherit'
+// 这里原本写 inherit，但 SVG 的 fill:inherit 继承的是 svg 元素的 fill（默认黑），
+// 深色主题下整张图等于黑字黑底。改成显式取主题文字色。
+const C_TEXT = 'var(--dsw-alias-font-primary, light-dark(#1b1f27, #e6e8ec))'
+const C_SOFT = 'var(--dsw-alias-font-secondary, light-dark(#5b6472, #9aa4b2))'
+const C_FAINT = 'var(--dsw-alias-font-tertiary, light-dark(#8a919c, #8b949e))'
 const C_LINE = 'rgba(128, 128, 128, 0.35)'
 const C_FILL = 'var(--dsw-alias-bg-secondary, transparent)'
 
@@ -396,8 +398,8 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
 
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
 /** 一个会话自己那一批的交付件：每一步有哪些文件，谁判的，判成什么。 */
-interface DigestItem { name: string; at: string; who: string | null; verdict: string | null }
-interface Digest { batch: string; title: string | null; steps: Record<string, DigestItem[]> }
+interface DigestItem { name: string; at: string; who: string | null; verdict: string | null; st?: string }
+interface Digest { batch: string; title: string | null; summary?: string; kind?: string; steps: Record<string, DigestItem[]> }
 
 function digestOf(lead: CollabRow): Digest | null {
   const raw = lead.leadDigest
@@ -440,6 +442,7 @@ function stageTone(status: string): { color: string; background: string } {
   // 灰=没开始或看不出来。不要再给每种状态单独调一个色。
   if (status === 'done') return { color: STAGE_DONE, background: STAGE_DONE_BG }
   if (status === 'running') return { color: STAGE_RUN, background: STAGE_RUN_BG }
+  if (status === 'undecided') return { color: STAGE_STUCK, background: STAGE_STUCK_BG }
   if (status === 'rejected' || status === 'stopped') return { color: STAGE_STUCK, background: STAGE_STUCK_BG }
   return { color: STAGE_IDLE, background: STAGE_IDLE_BG }
 }
@@ -473,14 +476,19 @@ function clipPx(text: string, max: number, size: number): string {
  * 状态 → 三个判定菱形（P0 清零？/ GO？/ 批报告过？），判定不过就从左侧报批道
  * 退回写 plan，走过的边走实线，没走的边虚线，当前状态加一圈高亮。
  */
-const STAGE_DONE = '#1e8e3e'
-const STAGE_DONE_BG = 'rgba(30,142,62,0.12)'
-const STAGE_RUN = '#247bbf'
-const STAGE_RUN_BG = 'rgba(36,123,191,0.14)'
-const STAGE_STUCK = '#b06000'
-const STAGE_STUCK_BG = 'rgba(214,140,0,0.14)'
-const STAGE_IDLE = '#8a919c'
-const STAGE_IDLE_BG = 'rgba(138,145,156,0.10)'
+// 四色各走主题 token：浅色下的深绿/深蓝在黑底上糊成一片，交给 dsh 自己按主题取亮一点的值。
+// 底色不再写死 rgba，用 color-mix 从前景色兑出来，深浅两边都跟着变。
+const STAGE_DONE = 'var(--dsw-alias-state-success-primary, #1e8e3e)'
+const STAGE_DONE_BG = 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #1e8e3e) 9%, transparent)'
+const WALKED = new Set(['done', 'running', 'rejected', 'undecided'])
+// 这些是占位词，不是执行者。写进「谁执行」等于撒谎。
+const PLACEHOLDER_WHO = /^(待派|待定|未派|待派单|TBD|tbd|pending|PENDING)$/u
+const STAGE_RUN = 'var(--dsw-alias-state-business-primary, #247bbf)'
+const STAGE_RUN_BG = 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #247bbf) 12%, transparent)'
+const STAGE_STUCK = 'var(--dsw-alias-state-warning-primary, #b06000)'
+const STAGE_STUCK_BG = 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #b06000) 12%, transparent)'
+const STAGE_IDLE = 'var(--dsw-alias-font-tertiary, #8a919c)'
+const STAGE_IDLE_BG = 'color-mix(in srgb, var(--dsw-alias-font-tertiary, #8a919c) 8%, transparent)'
 
 function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, leads: CollabRow[] = [], note: string | null = null, signal: string | null = null, heading: { cwd: string; summary: string } | null = null, digest: Digest | null = null): unknown {
   const W = 1020
@@ -500,8 +508,25 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   const current = batch.stages.find((stage) => stage.id === batch.current)
   const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
   const STEP_ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
-  const currentIndex = batch.stages.findIndex((stage) => stage.id === batch.current)
-  const stepNo = currentIndex >= 0 ? currentIndex + 1 : Math.max(STEP_ORDER.indexOf(batch.current) + 1, 0)
+  // 审出问题也算走到了这一步：双精度 REJECT 却报「第 1 步」，自己打自己。
+  const walked = batch.stages.filter((stage) => WALKED.has(stage.status))
+  const walkedLast = walked[walked.length - 1]
+  // 步数只认「从头连续走下来」：中间缺一格就停在那之前。
+  // 第 5 步没留记录、第 6 步却有 pr.md 时，对外说「走到第 4 步」，第 6 格单独标有产物。
+  let contiguous = 0
+  for (const stage of batch.stages) {
+    if (WALKED.has(stage.status)) contiguous += 1
+    else break
+  }
+  const baseStep = contiguous > 0 ? contiguous : 0
+  // 它嘴上已经说到下一步（那一格标「按最后一句」），步数就得跟着走到那一步，
+  // 否则会出现“走到第 5 步”配一个蓝色的第 6 格，自己打自己。
+  const hintedRaw = signal !== null && signal === batch.current
+    ? batch.stages.findIndex((stage) => stage.id === signal) + 1
+    : 0
+  // 只能往下一步跳一格；文本里说到第 6 步但第 5 步没产物时，不跟着跳。
+  const hintedStep = hintedRaw > 0 && hintedRaw <= baseStep + 1 ? hintedRaw : 0
+  const stepNo = typeof batch.stepNo === 'number' ? batch.stepNo : Math.max(baseStep, hintedStep)
   // 主控自己的状态: it is doing something only while a stage runs; a rejected
   // stage means the run is blocked waiting for 整改; nothing started is idle.
   const allDone = batch.stages.length > 0 && batch.stages.every((stage) => stage.status === 'done')
@@ -509,10 +534,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     : batch.stages.some((stage) => stage.status === 'running') ? 'running'
       : batch.stages.some((stage) => stage.status === 'rejected' || stage.status === 'stopped') ? 'blocked'
         : 'idle'
-  const masterTone = masterState === 'done' ? { color: okColor, background: 'rgba(30,142,62,0.12)' }
-    : masterState === 'running' ? { color: curColor, background: 'rgba(36,123,191,0.12)' }
-      : masterState === 'blocked' ? { color: warnColor, background: 'rgba(214,140,0,0.14)' }
-        : { color: plain, background: 'rgba(138,145,156,0.12)' }
+  const masterTone = masterState === 'done' ? { color: okColor, background: STAGE_DONE_BG }
+    : masterState === 'running' ? { color: curColor, background: STAGE_RUN_BG }
+      : masterState === 'blocked' ? { color: warnColor, background: STAGE_STUCK_BG }
+        : { color: plain, background: STAGE_IDLE_BG }
 
   const shapes: unknown[] = []
   const edges: unknown[] = []
@@ -522,7 +547,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     edges.push(h('line', {
       x1, y1, x2, y2, stroke: color, 'stroke-width': 1.6,
       ...(dashed ? { 'stroke-dasharray': '5 4' } : {}),
-      'marker-end': color === warnColor ? 'url(#campaign-arrow-warn)' : 'url(#campaign-arrow)',
+      'marker-end': color === warnColor ? 'url(#campaign-arrow-warn)'
+        : color === okColor ? 'url(#campaign-arrow-ok)'
+          : color === curColor ? 'url(#campaign-arrow-run)'
+            : 'url(#campaign-arrow)',
     }))
   }
   const edgeLabel = (x: number, y: number, text: string, color: string, anchor = 'start'): void => {
@@ -537,8 +565,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const height = 8 + 84 + GAP + boxH + 14
     shapes.push(
       h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE, 'stroke-width': 1.6 }),
-      h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: 'inherit' }, `OMO 主控 · ${batch.machine}`),
-      h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: 'inherit' }, clipPx(`${tr('campaign.noLedger')} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 12.5)),
+      h('text', { x: NODE_X + 26, y: 38, 'font-size': 15, 'font-weight': 700, fill: C_TEXT }, `OMO 主控 · ${batch.machine}`),
+      h('text', { x: NODE_X + 26, y: 60, 'font-size': 12.5, fill: C_TEXT }, clipPx(`${tr('campaign.noLedger')} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 12.5)),
       h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(batch.file, textRoom - 120, 11.5)),
       h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: STAGE_IDLE_BG, stroke: STAGE_IDLE }),
       h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: STAGE_IDLE }, tr('campaign.master.inferred')),
@@ -546,7 +574,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const boxY = 8 + 84 + GAP
     const boxShapes: unknown[] = [
       h('rect', { x: NODE_X, y: boxY, width: NODE_W, height: boxH, rx: 10, fill: 'none', stroke: STAGE_IDLE, 'stroke-width': 1.2, 'stroke-dasharray': '6 4' }),
-      h('text', { x: NODE_X + 16, y: boxY + 24, 'font-size': 13, 'font-weight': 700, fill: 'inherit' }, tr('campaign.evidenceTitle')),
+      h('text', { x: NODE_X + 16, y: boxY + 24, 'font-size': 13, 'font-weight': 700, fill: C_TEXT }, tr('campaign.evidenceTitle')),
     ]
     lines.forEach((line, index) => {
       boxShapes.push(h('text', { x: NODE_X + 16, y: boxY + 46 + index * 21, 'font-size': 11.5, fill: plain }, clipPx(line, textRoom, 11.5)))
@@ -561,16 +589,22 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   }
 
   // 头三行就是这张图的标题：先报工作目录，再一句话说它在做什么，最后才是走到第几步。
-  const headCwd = heading === null ? batch.file : heading.cwd
+  // 台账批没记工作目录时，别把台账文件名当目录往标题上贴。
+  const headCwd = heading === null
+    ? (batch.file.includes('/') ? batch.file : `${tr('campaign.batchLabel')} ${batch.batch}`)
+    : heading.cwd
   const headSummary = heading === null ? batch.batch : heading.summary
-  const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${batch.current === '' ? tr('campaign.nowUnknown') : (current === undefined ? batch.current : current.label)}`
+  // 这一步的名字就取第 stepNo 格，别再拿「最后一个有件的格子」——那会出现
+  // 「走到第 1 步 · 提交 PR」这种自己打自己的标题。
+  const stepName = stepNo > 0 ? batch.stages[stepNo - 1]?.label : undefined
+  const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${stepName === undefined ? tr('campaign.notStarted') : stepName}`
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
-    h('text', { x: NODE_X + 26, y: 36, 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, clipPx(`${tr('campaign.cwd')} ${headCwd === '' ? '—' : headCwd}`, textRoom - 130, 14)),
-    h('text', { x: NODE_X + 26, y: 58, 'font-size': 12.5, fill: 'inherit' }, clipPx(headSummary === '' ? tr('campaign.summaryNone') : headSummary, textRoom - 130, 12.5)),
+    h('text', { x: NODE_X + 26, y: 36, 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, clipPx(`${tr('campaign.cwd')} ${headCwd === '' ? '—' : headCwd}`, textRoom - 130, 14)),
+    h('text', { x: NODE_X + 26, y: 58, 'font-size': 12.5, fill: C_TEXT }, clipPx(headSummary === '' ? tr('campaign.summaryNone') : headSummary, textRoom - 130, 12.5)),
     h('text', { x: NODE_X + 26, y: 78, 'font-size': 11.5, fill: plain }, clipPx(`${stepLine} · ${tr('campaign.ledgerAge')} ${formatTime(batch.updatedAt)}（${formatAgo(batch.updatedAt)}）`, textRoom - 120, 11.5)),
     h('rect', { x: NODE_X + NODE_W - 128, y: 26, width: 112, height: 26, rx: 13, fill: masterTone.background, stroke: masterTone.color }),
-    h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: masterTone.color }, tr(`campaign.master.${masterState}`)),
+    h('text', { x: NODE_X + NODE_W - 72, y: 43, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: masterTone.color }, stepNo === 0 ? tr('campaign.notStarted') : `${tr('campaign.stepWord')} ${String(stepNo)} ${tr('campaign.stepUnit')}`),
   )
 
   if (note !== null) {
@@ -597,38 +631,48 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const hinted = signal !== null && stage.id === signal && stage.status === 'pending' && stage.id === batch.current
     const shown = hinted ? 'running' : stage.status
     // 没开始的格子高度按行数给，别让底下一行「旧件」跑出框外面去压住下一格。
-    const stageH = shown === 'pending'
+    const thin = shown === 'pending' || shown === 'skipped'
+    const stageH = thin
       ? (stage.evidence === null ? 56 : 66)
       : stage.id === 'pr' && batch.prs.length > 0 ? STAGE_H + 18 : STAGE_H
     const tone = stageTone(shown)
-    const isCurrent = stage.id === batch.current
+    // 「当前」只标在还没走完的那一步；第 6 格已有产物但前面缺步时，它是 done，不再标当前。
+    const isCurrent = stage.id === batch.current && stage.status === 'running'
     const issues: string[] = []
     if (stage.p0 > 0) issues.push(`P0 ${String(stage.p0)}`)
     if (stage.p1 > 0) issues.push(`P1 ${String(stage.p1)}`)
     if (stage.p2 > 0) issues.push(`P2 ${String(stage.p2)}`)
     if (stage.p3 > 0) issues.push(`P3 ${String(stage.p3)}`)
     const total = stage.p0 + stage.p1 + stage.p2 + stage.p3
-    const executor = stage.executors.length === 0 ? tr('campaign.unrecorded') : stage.executors.join('、')
+    const executors = stage.executors.filter((name) => !PLACEHOLDER_WHO.test(name))
+    const executor = executors.length === 0 ? tr('campaign.unrecorded') : executors.join('、')
     const findings = total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`
     const meta = [
       stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)}` : null,
       stage.rows > 0 ? `${tr('campaign.rows')} ${String(stage.rows)} 条` : null,
       stage.spentSec === null ? null : `${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`,
-      stage.at === null ? null : `${tr('campaign.firstAt')} ${stage.at}`,
-      stage.id === 'review' && stage.status !== 'pending' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
+      // 时间只在证据/交付件那行出现一次，同一格不摆两个时间。
+      null,
+      stage.id === 'review' && stage.status === 'done' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
     // 三行照旧摆着：谁干的、判成什么、交付件是哪几个。有文件才说，没有才写「没记」。
     const items: DigestItem[] = digest === null ? [] : (digest.steps[stage.id] ?? [])
-    const who = [...new Set(items.map((entry) => entry.who).filter((part): part is string => part !== null))].join('、')
-    const verdicts = [...new Set(items.map((entry) => entry.verdict).filter((part): part is string => part !== null))].join('、')
+    // 只认这一轮最新的那件：旧的上一轮产物（11 小时前的 doubao-cli）不能混进「谁执行」。
+    // 主证据优先取「带判词」的那件：主控自己写的追踪日志更新，会把 REJECT 顶掉。
+    const primary = items.find((entry) => String(entry.verdict ?? '') !== '') ?? (items.length > 0 ? items[0] : null)
+    const who = primary?.who ?? ''
+    const verdicts = primary?.verdict ?? ''
     const files = items.map((entry) => entry.name).slice(0, 2).join('、')
+    const planOwner = stage.id === 'plan' ? tr('campaign.stageOwner') : ''
     const execLine = who !== ''
       ? `${tr('campaign.executor')}：${who}`
-      : stage.executors.length > 0 ? `${tr('campaign.executor')}：${executor}` : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
+      : planOwner !== '' ? `${tr('campaign.executor')}：${planOwner}`
+        : stage.executors.length > 0 ? `${tr('campaign.executor')}：${executor}` : `${tr('campaign.executor')}：${tr('campaign.notRecorded')}`
+    const hasVerdictStep = stage.id === 'dual' || stage.id === 'review' || stage.id === 'report'
     const issueLine = verdicts !== ''
       ? `${tr('campaign.verdict')}：${verdicts}`
-      : items.length > 0 ? null
+      : items.length > 0 || !hasVerdictStep ? null
         : total > 0 ? `${tr('campaign.issues')}：${findings}` : `${tr('campaign.issues')}：${tr('campaign.notRecorded')}`
 
     shapes.push(
@@ -637,15 +681,17 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
         fill: tone.background, stroke: tone.color, 'stroke-width': isCurrent ? 2.6 : 1.2,
       },
       h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
-      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: 'inherit' }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
+      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
       isCurrent ? h('text', { x: NODE_X + NODE_W - 96, y: y + 27, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 700, fill: curColor }, tr('campaign.current')) : null,
-      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted') : tr(`campaign.status.${stage.status}`)),
+      h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted')
+        : stage.status === 'skipped' && index >= stepNo ? tr('campaign.status.pending')
+          : tr(`campaign.status.${stage.status}`)),
       // 没开始的段只留状态，不铺三行「台账未记」。
-      shown === 'pending' ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: 'inherit' }, clipPx(execLine, textRoom, 12.5)),
-      shown === 'pending' || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: 'inherit' }, clipPx(issueLine, textRoom, 12.5)),
-      h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 48 : 88), 'font-size': 11, fill: plain }, clipPx(
-        items.length > 0
-          ? `${tr('campaign.deliverable')} ${items.map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
+      thin ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: C_TEXT }, clipPx(execLine, textRoom, 12.5)),
+      thin || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: C_TEXT }, clipPx(issueLine, textRoom, 12.5)),
+      h('text', { x: NODE_X + 16, y: y + (thin ? 48 : 88), 'font-size': 11, fill: plain }, clipPx(
+        files !== ''
+          ? `${tr('campaign.deliverable')} ${items.filter((entry) => entry.name !== '').map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
           : stage.evidence === null ? meta : `${shown === 'pending' ? '' : `${meta}${meta === '' ? '' : ' · '}`}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
     )
 
@@ -722,13 +768,16 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 
   // 终态
   const endY = lastBottom + GAP
+  // 到了 PR 且 PR 有东西 = 这批活干完了、只剩合并；不能因为第 6 格还在跑就说「六步没走完」。
   const delivered = allDone
+  const reachedEnd = batch.stages.length > 0
+    && ['done', 'running'].includes(batch.stages[batch.stages.length - 1].status)
   const endTone = delivered ? { color: okColor, background: 'rgba(30,142,62,0.14)' } : { color: plain, background: 'rgba(138,145,156,0.10)' }
   arrow(SPINE, lastSolid ? lastBottom + 2 : lastBottom, SPINE, endY - 4, delivered ? okColor : lastColor, !lastSolid)
   shapes.push(
     h('rect', { x: NODE_X, y: endY, width: NODE_W, height: 52, rx: 8, fill: endTone.background, stroke: endTone.color, 'stroke-width': 1.6 }),
-    h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : tr('campaign.endOpen')),
-    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : tr('campaign.endOpenNote'), textRoom, 11.5)),
+    h('text', { x: NODE_X + 24, y: endY + 24, 'font-size': 13.5, 'font-weight': 700, fill: endTone.color }, delivered ? tr('campaign.endDone') : reachedEnd ? tr('campaign.endMerge') : tr('campaign.endOpen')),
+    h('text', { x: NODE_X + 24, y: endY + 42, 'font-size': 11.5, fill: plain }, clipPx(delivered ? tr('campaign.endDoneNote') : reachedEnd || allDone ? tr('campaign.endWaitMerge') : tr('campaign.endOpenNote'), textRoom, 11.5)),
   )
   const height = endY + 52 + 12
 
@@ -750,7 +799,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
         h('rect', { x: NODE_X, y: top, width: NODE_W, height: LEAD_H, rx: 8, fill: 'transparent', stroke: color, 'stroke-width': live ? 1.8 : 1.1 }),
         h('text', { x: SPINE - 12, y: top + 26, 'text-anchor': 'end', 'font-size': 11, fill: plain }, `主控 ${String(index + 1)}`),
         h('text', { x: SPINE - 12, y: top + 44, 'text-anchor': 'end', 'font-size': 11, fill: live ? STAGE_RUN : color }, live ? tr('campaign.sessionRunning') : stateWord),
-        h('text', { x: NODE_X + 14, y: top + 25, 'font-size': 12.5, 'font-weight': 600, fill: 'inherit' }, clipPx(title, NODE_W - 250, 12.5)),
+        h('text', { x: NODE_X + 14, y: top + 25, 'font-size': 12.5, 'font-weight': 600, fill: C_TEXT }, clipPx(title, NODE_W - 250, 12.5)),
         h('text', { x: NODE_X + 14, y: top + 45, 'font-size': 11, fill: plain }, clipPx(`${stateWord} · ${cwd === '' ? '—' : cwd}`, NODE_W - 250, 11)),
         h('text', { x: NODE_X + NODE_W - 14, y: top + 45, 'text-anchor': 'end', 'font-size': 11, fill: plain }, at),
         h('title', null, `${title}\n${stateWord} · ${cwd === '' ? '—' : cwd}\n${at}`),
@@ -772,7 +821,11 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     h('marker', { id: 'campaign-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
       h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: plain })),
     h('marker', { id: 'campaign-arrow-warn', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
-      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: warnColor }))),
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: warnColor })),
+    h('marker', { id: 'campaign-arrow-ok', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: okColor })),
+    h('marker', { id: 'campaign-arrow-run', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: curColor }))),
   ...leadShapes,
   h('g', { transform: `translate(0 ${String(pad)})` }, ...edges, ...shapes, ...labels))
 }
@@ -831,7 +884,24 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const open = rows.filter((row) => collabIsActive(row))
     const stopped = rows.filter((row) => !collabIsActive(row) && !/^(done|completed)$/i.test(row.leadState))
     const closed = rows.filter((row) => !collabIsActive(row) && /^(done|completed)$/i.test(row.leadState))
-    return [...open.sort((a, b) => String(b.leadLastActivityAt ?? '').localeCompare(String(a.leadLastActivityAt ?? ''))), ...stopped, ...closed]
+    const ordered = [...open.sort((a, b) => String(b.leadLastActivityAt ?? '').localeCompare(String(a.leadLastActivityAt ?? ''))), ...stopped, ...closed]
+    // 同一个工作目录只画一条：谁在跑留谁，都不在跑就留最后说话的那条。
+    // 上一批收口后被「到 PR 恒留」规则拽着，和新批并排出现，看着像两个仓在同时干。
+    const keyOf = (row: CollabRow): string => String(row.leadCwd ?? '').replace(/\/+$/, '')
+    const kept: CollabRow[] = []
+    for (const row of ordered) {
+      const at = kept.findIndex((other) => keyOf(other) === keyOf(row))
+      if (at === -1) {
+        kept.push(row)
+        continue
+      }
+      const old = kept[at]
+      const better = collabIsActive(row) !== collabIsActive(old)
+        ? collabIsActive(row)
+        : String(row.leadLastActivityAt ?? '') > String(old.leadLastActivityAt ?? '')
+      if (better) kept[at] = row
+    }
+    return kept
   }
 
 
@@ -870,7 +940,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const has = (id: string): boolean => ev.has(id) || (dig !== null && (dig.steps[id]?.length ?? 0) > 0)
     let furthest = ''
     for (const id of ORDER) {
-      if (!has(id)) break
+      if (!has(id)) continue
       furthest = id
     }
     // 中间断了（比如 plan、PR 有东西，双精度/外审/实施/批报告都没留）就停在断点前，
@@ -883,21 +953,30 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const newest = hintIdx < 0
       ? furthest
       : furthestIdx < 0 ? (hint as string) : ORDER[Math.min(Math.max(hintIdx, furthestIdx), furthestIdx + 1)] ?? (hint as string)
-    return {
-      sourceId: lead.sourceId,
-      machine: lead.machine,
-      batch: dig !== null && dig.batch !== '' ? dig.batch : (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
-      file: lead.leadCwd ?? '',
-      current: newest,
-      updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
-      ageHours: null,
-      rows: 0,
-      stages: stageLabels.map((entry) => {
+    const stages: CampaignStageRow[] = stageLabels.map((entry) => {
         const found = ev.get(entry.id)
         const items = dig === null ? [] : (dig.steps[entry.id] ?? [])
         const idx = ORDER.indexOf(entry.id)
         const stale = furthestIdx >= 0 && idx > furthestIdx
-        const status = stale || !has(entry.id) ? 'pending' : entry.id === newest ? 'running' : 'done'
+        const hasAfter = ORDER.slice(idx + 1).some((later) => has(later))
+        // 前面缺了一格还往后走，后面的产物只能算「有东西」，不能算「当前这一步」。
+        const gapIdx = ORDER.findIndex((id) => !has(id))
+        const afterGap = gapIdx >= 0 && idx > gapIdx
+        const raw = !has(entry.id)
+          ? (hasAfter ? 'skipped' : 'pending')
+          : stale || afterGap ? (afterGap ? 'done' : 'pending') : entry.id === newest ? 'running' : 'done'
+        // 有产物不等于过：双精度/外审/批报告的末轮判词是 REJECT，这一步就是「审出问题」，
+        // 不能画成绿色的「已完成」（2026-12-10 主控 1 外审 REJECT 却显示绿的）。
+        const latest = items.length > 0 ? String(items[0].verdict ?? '') : ''
+        const judged = entry.id === 'dual' || entry.id === 'review' || entry.id === 'report'
+        // 未定谳是「审了但没给结论」，不是「审出问题」：两件事不能共用一句话和一个颜色。
+        // 台账说「停线」就是停线：不能因为格子有件就画成绿色已完成。
+        const declared = String(items[0]?.st ?? '')
+        const status = declared === 'stopped' && raw !== 'pending'
+          ? 'stopped'
+          : raw === 'done' && judged && latest.includes('未定谳')
+          ? 'undecided'
+          : raw === 'done' && judged && /reject|驳回|不通过/i.test(latest) ? 'rejected' : raw
         return {
           id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
           p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,
@@ -913,10 +992,45 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
             }`,
           ownerGo: false,
         }
-      }),
+      })
+    // 连续走下来的步数：停线/未开工那格把后面截断，徽标和图不再各说各话。
+    let stepNo = 0
+    for (const row of stages) {
+      if (WALKED.has(row.status)) stepNo += 1
+      else break
+    }
+    const hopIdx = hint === null ? -1 : ORDER.indexOf(hint)
+    if (hopIdx >= 0 && hopIdx <= stepNo) stepNo = Math.max(stepNo, hopIdx + 1)
+    return {
+      sourceId: lead.sourceId,
+      machine: lead.machine,
+      batch: dig !== null && dig.batch !== '' ? dig.batch : (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
+      file: lead.leadCwd ?? '',
+      current: newest,
+      updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
+      ageHours: null,
+      rows: 0,
+      stages,
+      stepNo,
       revise: [],
       prs: [],
     }
+  }
+
+  // 这条会话走到第几步：按六步顺序数连续的产物，中间断了就停在断点前。
+  const stepLabelOf = (lead: CollabRow, stageKey: string): string => {
+    const dig = digestOf(lead)
+    const ev = evidenceOf(lead)
+    let index = 0
+    for (const id of ORDER) {
+      const has = ev.has(id) || (dig !== null && (dig.steps[id]?.length ?? 0) > 0)
+      if (has) index = ORDER.indexOf(id) + 1
+    }
+    // 它最后一句已经说到下一步，徽标也跟着走，别和图里那个蓝格错位。
+    const hint = STAGE_HINT[stageKey]
+    const hintIndex = hint === undefined || hint === null ? 0 : ORDER.indexOf(hint) + 1
+    const shown = Math.max(index, hintIndex)
+    return shown === 0 ? tr('campaign.notStarted') : `${tr('campaign.stepWord')} ${String(shown)} ${tr('campaign.stepUnit')}`
   }
 
   const sections = machines.map((machine) => {
@@ -932,12 +1046,24 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     // 只有已经收口（六步都走完或会话 done 且走到提交 PR）的才撤下去。
     const finished = (lead: CollabRow): boolean => {
       const ev = evidenceOf(lead)
+      const dig = digestOf(lead)
       let furthest = ''
-      ev.forEach((_entry, id) => {
-        if (ORDER.indexOf(id) > ORDER.indexOf(furthest)) furthest = id
-      })
+      for (const id of ORDER) {
+        const has = ev.has(id) || (dig !== null && (dig.steps[id]?.length ?? 0) > 0)
+        if (has) furthest = id
+      }
       const closed = /^(done|completed|archived)$/i.test(lead.leadState ?? '')
-      return closed && furthest === 'pr'
+      // 到了提交 PR 就是待合入，人还在等，一直是活的，别撤。
+      if (furthest === 'pr') return false
+      // 会话已经收口、又过了六小时还没动，说明这条线被放下了（关掉或作废），不占版面。
+      const at = lead.leadLastActivityAt
+      const stale = at === null || Date.now() - Date.parse(at) > 6 * 3600 * 1000
+      if (closed && stale) return true
+      // 没标 closed 但两天没写过一个字、也不在跑：两个月前留下的旧会话，
+      // 不是「停在这」，是早就散了，直接撤下，别拿它冒充当前主控。
+      const running = /^(running|active|working|busy)$/i.test(lead.leadState ?? '')
+      const veryStale = at === null || Date.now() - Date.parse(at) > 48 * 3600 * 1000
+      return !running && veryStale
     }
     const kept = leads.filter((lead) => !home(lead) && !finished(lead))
     // 同一个工作目录可能有好几个会话（重启、重开），只画最近活动的那一个。
@@ -961,8 +1087,30 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const hit = rows.find((row) => row.inferred !== true && row.batch.length >= 4 && recent.includes(row.batch.toLowerCase()))
       const stage = sessionStageOf(lead, tr)
       const cwd = (lead.leadCwd ?? '').replace(/\/+$/, '')
+      // 有盘上证据（digest）就按证据画；台账行只在盘上什么都没有时才用。
+      // 台账是旧的、状态常缺，拿它顶替盘证就会出现「第 1 步」配「台账没写状态」。
+      const campaignRow = hit !== undefined && digestOf(lead) === null
+        ? hit
+        : blankRow(lead, STAGE_HINT[stage.key] ?? null)
+      // 徽标步数与图内一致：从头数连续的 done/running，缺口就停。
+      const stepIndex = typeof campaignRow.stepNo === 'number' ? campaignRow.stepNo : 0
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
-      const lite = /lite|打包|npm|publish|双包|发码/i.test(`${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`)
+      const liteText = `${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`
+      // 轻派单还是重派单，先信台账写的 kind，没有台账才退回去猜目录名。
+      const declaredKind = (digestOf(lead)?.kind ?? '').toLowerCase()
+      const lite = declaredKind === 'light'
+        || (declaredKind === '' && (/lite|打包|npm|publish|双包|发码/i.test(liteText)
+          || /(^|[-_])ut[-_]?fix($|[-_/])/i.test((lead.leadCwd ?? '').split('/').pop() ?? '')))
+      const reachedId = [...campaignRow.stages].reverse().find((stage) => WALKED.has(stage.status))?.id
+      const liteReach = reachedId === undefined
+        ? tr('campaign.notStarted')
+        : `${tr('campaign.progress')} ${tr(`campaign.stageName.${reachedId}`)}`
+      const badgeStepId = campaignRow.stages[stepIndex - 1]?.id ?? campaignRow.current
+      const stageBadge = lite
+        ? tr('campaign.liteTag')
+        : stepIndex === 0
+          ? tr('campaign.notStarted')
+          : `${tr('campaign.stepWord')} ${String(stepIndex)} ${tr('campaign.stepUnit')}${badgeStepId === '' ? '' : ` · ${tr(`campaign.stageName.${badgeStepId}`)}`}`
       const quiet = (row: CollabRow): boolean => {
         const stamp = row.leadLastActivityAt
         return stamp === null || Date.now() - Date.parse(stamp) > 10 * 60 * 1000
@@ -970,27 +1118,46 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const head = h('div', { style: { marginTop: index === 0 ? 6 : 20 } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
           h('span', { style: { fontSize: 12, fontWeight: 600, color: C_TEXT } }, `${tr('campaign.lead')} ${String(index + 1)}`),
-          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, stage.label),
+          h('span', { style: { fontSize: 11, color: STAGE_RUN, border: `1px solid ${STAGE_RUN}`, borderRadius: 8, padding: '0 6px' } }, stageBadge),
           h('span', { style: { fontSize: 11.5, color: C_SOFT, flex: '1 1 auto' } }, at),
-          quiet(lead) ? h('span', { style: { fontSize: 11.5, color: STAGE_STUCK } }, tr('campaign.sessionStall')) : null),
+          null),
         lite ? h('div', { style: { marginTop: 4, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '10px 14px' } },
           h('div', { style: { fontSize: 14, fontWeight: 700, color: C_TEXT } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
           h('div', { style: { fontSize: 12.5, color: C_TEXT, marginTop: 3 } }, sessionSummaryOf(lead)),
-          h('div', { style: { fontSize: 11.5, color: C_SOFT, marginTop: 3 } }, tr('campaign.liteSkip'))) : null,
+          // 轻派单不画六步，但得说清它到哪了：只写「轻派单」等于什么都不说。
+          h('div', { style: { fontSize: 11.5, color: C_SOFT, marginTop: 3 } }, `${tr('campaign.liteSkip')} · ${tr('campaign.batchLabel')} ${digestOf(lead)?.batch ?? '—'} · ${liteReach}`)) : null,
         lead.leadLastSay === null ? null : h('div', { title: lead.leadLastSay, style: { fontSize: 11, color: C_SOFT, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${tr('campaign.lastSay')} ${lead.leadLastSay.slice(0, 78)}`))
       if (lite) {
         return h('div', null, head)
       }
       return h('div', null, head,
         h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto', marginTop: 4 } },
-          campaignSvgOf(h, hit ?? blankRow(lead, STAGE_HINT[stage.key] ?? null), tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
-            hit === undefined ? STAGE_HINT[stage.key] ?? null : null,
-            { cwd, summary: digestOf(lead)?.title ?? sessionSummaryOf(lead, hit === undefined ? null : hit.batch) },
+          campaignSvgOf(h, campaignRow, tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
+            hit !== undefined && digestOf(lead) === null ? STAGE_HINT[stage.key] ?? null : null,
+            { cwd, summary: (digestOf(lead)?.summary || '').trim() !== '' ? String(digestOf(lead)?.summary) : (digestOf(lead)?.title ?? sessionSummaryOf(lead, hit === undefined ? null : hit.batch)) },
             digestOf(lead))))
     })
 
     // 按台账看批次：只列真有台账的批。推断出来的批在上面每个会话里已经画过一遍了。
-    const ledgerRows = rows.filter((row) => row.inferred !== true)
+    // 会话已经画过的批不要再按台账画一遍：同一批出现两次，还带一份没有工作目录的副本。
+    const covered: string[] = (snapshot.collab ?? [])
+      .filter((row) => row.machine.trim().toLowerCase() === machine.trim().toLowerCase())
+      .map((row) => {
+        const dg = digestOf(row)
+        return dg === null ? '' : dg.batch
+      })
+    const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '')
+    const seenBatch = (name: string): boolean => {
+      const key = flat(name)
+      return key !== '' && covered.some((other) => {
+        const otherKey = flat(other)
+        return otherKey !== '' && (key === otherKey || key.startsWith(otherKey) || otherKey.startsWith(key))
+      })
+    }
+    // 这台机的会话已经逐条画过实时状态了：再画一遍旧台账批，只会多出「走到第 0/6」这种僵尸块。
+    const ledgerRows = graphs.length > 0
+      ? []
+      : rows.filter((row) => row.inferred !== true && !seenBatch(row.batch))
     const rest = ledgerRows.length === 0
       ? null
       : h('details', { style: { marginTop: 12, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },

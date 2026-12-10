@@ -324,14 +324,16 @@ STAGE_EVIDENCE_DIRS = ("project/report", "reports", "report", "project/docs", "d
 STAGE_EVIDENCE_DEPTH = 2
 
 
-def lead_stage_evidence(cwd, at_ms):
+def lead_stage_evidence(cwd, at_ms, since_ms=None):
     """What this session's own workspace has dropped, per step of the six.
 
     Not a guess: every step listed here has a file behind it, with its newest
     modification time. Returns "plan:3:1759...|review:1:..." or None.
+    since_ms: 会话开工时刻；比它早 30 分钟以上的文件属于上一轮，不计入本次走位。
     """
     if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
         return None
+    floor = (float(since_ms) - 30 * 60 * 1000) if isinstance(since_ms, (int, float)) and since_ms > 0 else None
     seen = {}
     for sub in STAGE_EVIDENCE_DIRS:
         base = os.path.join(cwd, sub)
@@ -346,6 +348,8 @@ def lead_stage_evidence(cwd, at_ms):
                 try:
                     mtime = os.path.getmtime(path)
                 except OSError:
+                    continue
+                if floor is not None and mtime * 1000 < floor:
                     continue
                 if (at_ms - mtime * 1000) / 3600000.0 > STAGE_EVIDENCE_HOURS:
                     continue
@@ -375,9 +379,10 @@ def _plan_title(path):
     wins because that is the sentence a person wrote about the job.
     """
     picked = None
+    junk = re.compile(r"^(baseline|sha|commit|branch|version|tag|origin/|```|---|> )", re.I)
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            for _ in range(40):
+            for _ in range(200):
                 line = handle.readline()
                 if line == "":
                     break
@@ -385,7 +390,9 @@ def _plan_title(path):
                 if text == "" or text == "---" or text.startswith("```") or text.startswith("|"):
                     continue
                 text = re.sub(r"^(name|title|batch|方案名)\s*[:：]\s*", "", text, flags=re.I)
-                if len(text) < 6:
+                if len(text) < 6 or junk.match(text) or "origin/" in text:
+                    continue
+                if re.match(r"^[0-9a-f]{7,40}\b", text):
                     continue
                 cjk = any("\u4e00" <= ch <= "\u9fff" for ch in text)
                 if cjk:
@@ -397,7 +404,144 @@ def _plan_title(path):
     return picked
 
 
-def stage_digest(cwd, home, at_ms):
+ENGINE_WORDS = (
+    ("momus", "momus"), ("oracle", "oracle"), ("doubao", "doubao-cli"),
+    ("codebuddy", "codebuddy"), ("haiku", "haiku"), ("droid", "droid"),
+    ("gemini", "gemini"), ("gpt", "gpt"), ("claude", "claude"),
+)
+VERDICT_RE = re.compile(
+    r"(?:VERDICT|判词|结论)\s*[:：]\s*\**\s*(GO|NO_GO|NO-GO|REJECT|CONDITIONAL_GO|CONDITIONAL-GO)",
+    re.I,
+)
+
+
+WHO_RE = re.compile(
+    r"(?:engine|model|who|executor|执行者|执行引擎|执行模型|引擎|撰写)\s*[:=：]\s*([^\s,，;；)）|]{1,24})",
+    re.I,
+)
+# 「引擎 codebuddy hy4flash」这种不带冒号的写法
+WHO_PLAIN_RE = re.compile(r"(?:^|[^\w])(?:引擎|执行引擎)\s*[:：]?\s+([A-Za-z][\w.\-]{1,20})", re.I)
+
+
+def _clean_who(value):
+    """执行者名必须像个名字：不以符号开头、不跨行、不像路径片段。"""
+    if not value:
+        return None
+    text = value.strip().strip("：:，,;；()（）\"'")
+    text = text.split("\n")[0].strip()
+    if len(text) < 2 or text[0] in "-_/.":
+        return None
+    # 「待派/待定/TBD」是占位词，不是人。当执行者写出来就是撒谎，宁可空着。
+    if text in ("待派", "待定", "未派", "TBD", "tbd", "PENDING", "pending", "待派单"):
+        return None
+    # 模板里的 {EXEC} / (EXEC) 被当成执行者抄进了台账，别原样显示。
+    if re.fullmatch(r"[\{（(]?\s*(EXEC|WHO|NAME|OWNER|TODO)\s*[\}）)]?", text, re.I):
+        return None
+    text = re.sub(r"[（(].*$", "", text).strip() or text
+    if len(text) > 16:
+        # “主控→ocx doubao（cascade-71 正向）”说的是谁在干：箭头后面那个才是执行者。
+        tail = text.split("→")[-1]
+        pat = (r"(doubao[\w.\-]*|codebuddy[\w.\-]*|claude[\w.\-]*|momus|oracle|hydrogen|mcode|gemini[\w.\-]*"
+               r"|本地独立子代理|豆包|主控)")
+        known = re.search(pat, tail, re.I) or re.search(pat, text, re.I)
+        if known:
+            return known.group(1)[:16]
+        # 「主控→看门狗 canon r1 链」里没有引擎名，但箭头后面才是干活的那条链。
+        if "→" in text and len(tail.strip()) >= 2:
+            return tail.strip()[:14]
+    if re.fullmatch(r"[a-z0-9._\-]{4,}", text) and not re.search(
+        r"doubao|oracle|momus|codebuddy|gemini|claude|gpt|haiku|droid|kimi|qwen|glm|deepseek|hy4flash", text
+    ):
+        return None
+    return text[:16]
+
+
+VERDICT_OK = ("GO", "GO(有条件)", "REJECT", "未定谳", "NO_GO")
+
+
+def _out_name(out):
+    """台账 outputs 有时写 PR 号或一句描述，那不是交付件名，宁可不显示。"""
+    base = os.path.basename(str(out or "").strip().rstrip("/"))
+    if not base or re.fullmatch(r"[0-9]+", base):
+        return ""
+    return base if "." in base else ""
+
+
+def _clean_verdict(value):
+    """判词只认那几个词。CREATED+MATCH、四判据全过这类是回执正文，不是判词。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text == "":
+        return None
+    for word in ("NO_GO", "GO(有条件)", "REJECT", "未定谳"):
+        if text.upper().startswith(word.upper()):
+            return word
+    if text.upper() == "GO" or text.upper().startswith("GO "):
+        return "GO"
+    return None
+
+
+def _who_of_file(path):
+    """产物正文里写的执行者；只看头部 4KB，取第一个像名字的。"""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return None
+    for hit in WHO_RE.findall(head) + WHO_PLAIN_RE.findall(head):
+        who = _clean_who(hit)
+        if who:
+            return who
+    return None
+
+
+def _who_of_name(name):
+    """文件名里写了谁干的就用谁；没写就留空（空着比写「主控」诚实）。"""
+    low = name.lower()
+    for key, who in ENGINE_WORDS:
+        if key in low:
+            return who
+    return None
+
+
+def _verdict_of(path):
+    """产物的末段判词（GO/REJECT…）；非标准判词（如「未定谳」）原样截 16 字。只看尾部 8KB。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as handle:
+            if size > 8192:
+                handle.seek(size - 8192)
+            chunk = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    hits = VERDICT_RE.findall(chunk)
+    if hits:
+        word = hits[-1].upper().replace("-", "_")
+        return {"NO_GO": "NO_GO", "CONDITIONAL_GO": "CONDITIONAL_GO"}.get(word, word)
+    loose = re.findall(r"(?im)^\s*(?:verdict|判词|结论)\s*[:：=]\s*\**\s*([^\n]{1,60})", chunk)
+    if not loose:
+        return None
+    raw = loose[-1].strip().strip("*").strip()
+    for word in ("NO_GO", "REJECT", "CONDITIONAL_GO", "GO"):
+        if raw.upper().startswith(word):
+            return word
+    # 非标准判词只留结论词，括号里的论证留给交付件本身。
+    head = re.split(r"[（(；;，,]", raw, 1)[0].strip()
+    return head[:12] if head else None
+
+
+def _ms_of_iso(text):
+    """ISO 文本 -> 毫秒；解析不了返回 None（不猜）。"""
+    if not isinstance(text, str) or len(text) < 10:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000
+    except ValueError:
+        return None
+
+
+def stage_digest(cwd, home, at_ms, since_ms=None):
     """What this session's own batch left on disk, step by step.
 
     Reads the shapes the discipline actually writes:
@@ -405,22 +549,83 @@ def stage_digest(cwd, home, at_ms):
       .omo/plans/<batch>.review.json     -> 双精度两条腿 + 外审 的判定和笔记路径
       .omo/evidence/<batch>/wo*-receipt  -> 实施回执
       .omo/evidence/<batch>/batch-report -> 批报告
+    since_ms: 会话开工时刻。早于它 30 分钟以上的产物属于上一轮会话，不能拿来当
+    「这批走到第几步」——新会话刚开工还没落盘时，宁可显示「刚开工」，也不拿旧批顶替。
     Returns a JSON string or None.
     """
     if not isinstance(cwd, str) or cwd == "" or not os.path.isdir(cwd):
         return None
     plans_dir = os.path.join(cwd, ".omo", "plans")
     evidence_dir = os.path.join(cwd, ".omo", "evidence")
-    steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": []}
+    steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": [], "pr": []}
+    ledger_pending = set()  # 台账明说 pending 的步：文件兜底不许把它画成完成
     batch = ""
     title = None
     best_ms = 0.0
 
-    # 最新的一批：plans 里最新的 review.json 说了算，没有就看 evidence 目录。
+    # 当前批次不能只看最新的 review.json：有的仓 12-09 的 plan 和 evidence 都落地了，
+    # review.json 还停在 11-28 那批，只看它就会把整张图钉在旧批上。
+    # 这里把 plans 里的 plan、review.json、evidence 目录放一起比时间，谁最新认谁。
+    def _batch_of(name):
+        stem = name
+        for suffix in (".review.json", ".md"):
+            if stem.endswith(suffix):
+                stem = stem[: -len(suffix)]
+                break
+        for tail in ("-审核台账", "-立项卡", "-验收台账"):
+            pos = stem.find(tail)
+            if pos > 0:
+                stem = stem[:pos]
+        return stem.strip("-_ ")
+
+    candidates = []
+    floor_ms = None
+    if isinstance(since_ms, (int, float)) and since_ms > 0:
+        floor_ms = float(since_ms) - 30 * 60 * 1000  # 开工前 30 分钟的产物仍可能属于本批
+    if os.path.isdir(plans_dir):
+        for name in os.listdir(plans_dir):
+            if not (name.endswith(".md") or name.endswith(".review.json")):
+                continue
+            path = os.path.join(plans_dir, name)
+            try:
+                mt = os.path.getmtime(path)
+            except OSError:
+                continue
+            if floor_ms is not None and mt * 1000 < floor_ms:
+                continue
+            candidates.append((mt, _batch_of(name)))
+    if os.path.isdir(evidence_dir):
+        for name in os.listdir(evidence_dir):
+            path = os.path.join(evidence_dir, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                mt = os.path.getmtime(path)
+            except OSError:
+                continue
+            if floor_ms is not None and mt * 1000 < floor_ms:
+                continue
+            candidates.append((mt, name))
+    candidates.sort(reverse=True)
+    if candidates:
+        batch = candidates[0][1]
+    # evidence 目录常用短名（m-w131、w8-impl），plan 是全名；两边互为前缀就认全名那个。
+    if batch != "" and candidates:
+        best = ""
+        for _mtime, name in candidates:
+            if name == batch or name.startswith(batch):
+                if len(name) > len(best):
+                    best = name
+        if best != "":
+            batch = best
+
+    # review.json 只认这个批次的，别拿旧批的判定冒充这一批。
     reviews = []
     if os.path.isdir(plans_dir):
         for name in os.listdir(plans_dir):
             if not name.endswith(".review.json"):
+                continue
+            if batch != "" and _batch_of(name) != batch:
                 continue
             path = os.path.join(plans_dir, name)
             try:
@@ -439,7 +644,10 @@ def stage_digest(cwd, home, at_ms):
         break
     if picked is not None:
         mtime, path, data = picked
-        batch = str(data.get("batch") or "")
+        # review.json 里常是短名（m-w131），plans 里是全名；不拿短名覆盖已归一化的批次，
+        # 否则 plan 这一步永远对不上文件、显示「没留记录」。
+        if batch == "":
+            batch = str(data.get("batch") or "")
         gates = data.get("gates") if isinstance(data.get("gates"), dict) else {}
         for leg, step in (("momus", "dual"), ("oracle", "dual"), ("plan_review", "review")):
             gate = gates.get(leg)
@@ -454,45 +662,172 @@ def stage_digest(cwd, home, at_ms):
                     stamp = os.path.getmtime(note)
                 except OSError:
                     pass
+            eng = str(gate.get("engine") or leg)
+            # v9：engine_source=declared 才是真实跑模型的引擎名；gate-name 是占位，
+            # 如实标注「未登记」，别让看板拿 gate 名冒充执行者。
+            if str(gate.get("engine_source") or "") == "declared":
+                who = eng
+            elif eng == "plan-review":
+                who = "plan-review 引擎（未登记）"
+            else:
+                who = eng + "（未登记）"
             steps[step].append({
+                "src": "review-json",
                 "name": name,
                 "at": _rel_time(stamp * 1000, at_ms),
-                "who": str(gate.get("engine") or leg),
-                "verdict": str(verdict) if isinstance(verdict, str) else None,
+                "who": who,
+                "verdict": _clean_verdict(verdict),
             })
         if batch == "":
-            batch = os.path.basename(path).replace(".review.json", "")
+            batch = _batch_of(os.path.basename(path))
         plan_path = os.path.join(plans_dir, "%s.md" % batch)
+        if not os.path.isfile(plan_path) and os.path.isdir(plans_dir):
+            for name in sorted(os.listdir(plans_dir), reverse=True):
+                if name.endswith(".md") and _batch_of(name) == batch:
+                    plan_path = os.path.join(plans_dir, name)
+                    break
         if os.path.isfile(plan_path):
             title = _plan_title(plan_path)
-            steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": None, "verdict": None})
+            # 写 plan 的是坐在这条会话里的主控自己，没别的执行者。
+            steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": "主控", "verdict": None})
 
-    if batch == "" and os.path.isdir(evidence_dir):
-        dirs = []
+    if not steps["plan"] and batch != "" and os.path.isdir(plans_dir) and "plan" not in ledger_pending:
+        for name in sorted(os.listdir(plans_dir), reverse=True):
+            if name.endswith(".md") and _batch_of(name) == batch:
+                path = os.path.join(plans_dir, name)
+                title = _plan_title(path)
+                steps["plan"].append({"name": name, "at": _rel_time(os.path.getmtime(path) * 1000, at_ms), "who": "主控", "verdict": None})
+                break
+
+    # 批次为空就是「这条会话还没落盘」，不再拿仓里最新的 evidence 目录兜底——
+    # 那正是新会话被旧批顶替的来源。
+
+    # v10：先读机器台账 steps.json —— 有它就直取执行者/判词/交付件，不再猜文件名。
+    if os.path.isdir(evidence_dir):
+        ledger_path = ""
+        ledger_mtime = 0.0
+        floor_ms = (since_ms - 3600 * 1000) if since_ms else 0
         for name in os.listdir(evidence_dir):
-            path = os.path.join(evidence_dir, name)
-            if not os.path.isdir(path):
+            cand = os.path.join(evidence_dir, name, "steps.json")
+            if not os.path.isfile(cand):
                 continue
             try:
-                dirs.append((os.path.getmtime(path), name))
+                mtime = os.path.getmtime(cand) * 1000
             except OSError:
                 continue
-        dirs.sort(reverse=True)
-        if len(dirs) > 0:
-            batch = dirs[0][1]
+            if mtime < floor_ms:
+                continue
+            if mtime > ledger_mtime:
+                ledger_mtime = mtime
+                ledger_path = cand
+        ledger_summary = ""
+        ledger_kind = ""
+        if ledger_path:
+            # 台账必须属于这条会话的仓：~ 下若有同名软链/副本，会拿别处的批冒充本批。
+            man = os.path.join(os.path.dirname(ledger_path), "manifest.json")
+            if os.path.isfile(man):
+                try:
+                    mdata = json.loads(open(man, encoding="utf-8", errors="replace").read())
+                except (OSError, ValueError):
+                    mdata = {}
+                mroot = str(mdata.get("cwd") or "").strip()
+                if mroot and os.path.realpath(mroot) != os.path.realpath(cwd):
+                    ledger_path = ""
+                else:
+                    ledger_summary = str(mdata.get("summary") or "").strip()[:40]
+                    # 轻派单 / 重派单是台账自己声明的：看板要据此决定画不画六步。
+                    ledger_kind = str(mdata.get("kind") or "").strip().lower()
+        if ledger_path:
+            try:
+                ledger = json.loads(open(ledger_path, encoding="utf-8", errors="replace").read())
+            except (OSError, ValueError):
+                ledger = {}
+            named = str(ledger.get("batch") or "").strip()
+            if named:
+                batch = named
+            for row in ledger.get("steps") or []:
+                if not isinstance(row, dict):
+                    continue
+                sid = str(row.get("id") or "")
+                if sid not in steps:
+                    continue
+                # pending 行是「这一格还没开工」的声明，不是走到的证据。
+                # 把它塞进 items，前端就会把第 5、6 步画成已完成，自己打自己。
+                # 同时要记住这一步是「台账明说没开工」，后面文件兜底不许再把它画成完成。
+                if str(row.get("status") or "") == "pending":
+                    ledger_pending.add(sid)
+                    continue
+                outs = [str(x) for x in (row.get("outputs") or []) if str(x).strip()]
+                stamp_ms = _ms_of_iso(str(row.get("finished_at") or row.get("started_at") or "")) or int(ledger_mtime)
+                steps[sid].append({
+                    "src": "ledger",
+                    "st": str(row.get("status") or ""),
+                    "name": _out_name(outs[0]) if outs else "",
+                    "at": _rel_time(stamp_ms, at_ms) if stamp_ms else "",
+                    "who": _clean_who(row.get("who")) or _clean_who(row.get("model")),
+                    "verdict": _clean_verdict(row.get("verdict")),
+                })
+            # 台账已判 pending 的步，文件兜底前面可能已经填过，这里回删：
+            # 看板宁可显示「刚开工」，也不许把草稿画成已完成。
+            for sid in list(ledger_pending):
+                steps[sid] = []
 
-    if batch != "":
-        base = os.path.join(evidence_dir, batch)
-        if os.path.isdir(base):
+    if batch != "" and os.path.isdir(evidence_dir):
+        cutoff = at_ms - 72 * 3600 * 1000
+        # 只认这一批自己的 evidence 目录：全库扫会把上一批的 pr/report 算到新批头上，
+        # 新批刚开工就显示「走到第 6 步」，比读不到更糟。批次名与目录名互为前缀时认。
+        roots = []
+        exact = os.path.join(evidence_dir, batch)
+        if os.path.isdir(exact):
+            roots.append(exact)
+        else:
+            matches = []
+            for name in os.listdir(evidence_dir):
+                path = os.path.join(evidence_dir, name)
+                if os.path.isdir(path) and (batch.startswith(name) or name.startswith(batch)):
+                    try:
+                        matches.append((os.path.getmtime(path), path))
+                    except OSError:
+                        continue
+            if matches:
+                roots.append(max(matches)[1])
+        for base in roots:
             for root, subdirs, files in os.walk(base):
                 if root[len(base):].count(os.sep) >= 2:
                     subdirs[:] = []
                 for name in files:
                     low = name.lower()
-                    if "receipt" in low:
+                    # wo-*.txt 是派单工单（指令），不是这一步的产物：拿它当交付件会把
+                    # 「派了单」说成「做完了」。工单里写了谁执行，去 steps.json 取。
+                    if low.startswith("wo-"):
+                        continue
+                    # 骨架/模板/提示词不是产物：把它们算成这一步，图上就会出现
+                    # 「批报告已完成」但下一步还是空白，还带着 (EXEC) 这种人名。
+                    if re.search(r"skeleton|template|\btpl\b|placeholder|prompt|dispatch|directive", low):
+                        continue
+                    if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
+                        step = "pr"
+                    elif not low.startswith("wo-") and ((("dual" in low) or ("双精度" in name) or re.search(r"(^|[-_])leg\d+[-_]", low))
+                          and not re.search(r"directive|prompt|watcher|dispatch|chain|readme|plan|pre\.txt|err\.txt|reply|send\.txt|hooks", low)):
+                        # 双精度两条腿：wo-dual1.txt / dual-*-snapshot / leg4-verdict 都算；
+                        # 指令、提示词、看门狗脚本、派单失败日志不算产物。
+                        step = "dual"
+                    elif not low.startswith("wo-") and (
+                          "plan-review" in low or "ext-review" in low or "外审" in name
+                          or re.search(r"(rev\d*|review)[-_]?result", low)
+                          or re.search(r"(result|verdict)[-_]?rev", low)
+                          or re.search(r"plan[-_]?r\d", low)):
+                        # 外审产物常叫 plan-r1-r1-codebuddy-xxx.log / ext-review-r1.log，也认。
+                        step = "review"
+                    elif ("receipt" in low or low.startswith("wo-impl") or low.startswith("wo-exec")
+                          or "exec-report" in low or "impl-exec" in low):
                         step = "impl"
-                    elif "report" in low or "quality" in low or "质量" in name:
+                    elif ("wo-report" in low or "batch-report" in low
+                          or (("report" in low or "quality" in low or "质量" in name)
+                              and not re.search(r"prompt|directive|watcher|readme", low))):
                         step = "report"
+                    elif low.startswith("wo-") or low.startswith("wo_"):
+                        step = "impl"
                     else:
                         continue
                     path = os.path.join(root, name)
@@ -500,15 +835,35 @@ def stage_digest(cwd, home, at_ms):
                         stamp = os.path.getmtime(path)
                     except OSError:
                         continue
-                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms), "who": None, "verdict": None})
+                    if stamp * 1000 < cutoff:
+                        continue
+                    # 台账说这一步还 pending，就别拿盘上的草稿/回执把它画成已完成。
+                    if step in ledger_pending:
+                        continue
+                    steps[step].append({"src": "file", "name": name, "at": _rel_time(stamp * 1000, at_ms),
+                                        "who": _who_of_name(name) or _who_of_file(path) or ("主控" if step == "pr" else None),
+                                        "verdict": _clean_verdict(_verdict_of(path))})
 
     for key in steps:
-        steps[key] = steps[key][:3]
+        # 台账是权威：同一批里台账条目永远排在前，扫描/旧 json 只补台账没覆盖的步。
+        steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
+        steps[key].sort(key=lambda item: item.get("src") != "ledger")
+        # 台账条目与文件扫描会撞同一件：同名的留时间新的那条（台账带执行者）。
+        seen_names = set()
+        kept = []
+        for item in steps[key]:
+            name = item.get("name") or ""
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            kept.append(item)
+        steps[key] = kept[:3]
     if batch == "" and all(len(steps[key]) == 0 for key in steps):
         return None
     if title is None and batch != "":
         title = batch
-    return json.dumps({"batch": batch, "title": title, "steps": steps}, ensure_ascii=False)
+    return json.dumps({"batch": batch, "title": title, "summary": ledger_summary or "",
+                       "kind": ledger_kind, "steps": steps}, ensure_ascii=False)
 
 
 def collab_lead_detail(path):
@@ -720,6 +1075,8 @@ def collab_section(home, at_ms):
         # ago (the last write is often the terminal transition itself).
         if state in ("done", "completed", "exited", "archived"):
             active_now = False
+        started_iso = iso_of_text(header.get("timestamp")) if isinstance(header, dict) else None
+        started_ms = _ms_of_iso(started_iso)
         leads.append(
             {
                 "active": active_now,
@@ -736,8 +1093,8 @@ def collab_section(home, at_ms):
                 "firstPrompt": detail["firstPrompt"],
                 "lastSay": detail.get("lastSay"),
                 "stageText": detail.get("stageText"),
-                "stageEvidence": lead_stage_evidence(lead_cwd, at_ms),
-                "digest": stage_digest(lead_cwd, home, at_ms),
+                "stageEvidence": lead_stage_evidence(lead_cwd, at_ms, since_ms=started_ms),
+                "digest": stage_digest(lead_cwd, home, at_ms, since_ms=started_ms),
                 "lastUser": detail.get("lastUser"),
                 "waitingOn": waiting_on,
                 "workers": [],
