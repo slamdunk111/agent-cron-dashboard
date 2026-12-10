@@ -558,6 +558,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
     plans_dir = os.path.join(cwd, ".omo", "plans")
     evidence_dir = os.path.join(cwd, ".omo", "evidence")
     steps = {"plan": [], "dual": [], "review": [], "impl": [], "report": [], "pr": []}
+    ledger_pending = set()  # 台账明说 pending 的步：文件兜底不许把它画成完成
     batch = ""
     title = None
     best_ms = 0.0
@@ -690,7 +691,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
             # 写 plan 的是坐在这条会话里的主控自己，没别的执行者。
             steps["plan"].append({"name": os.path.basename(plan_path), "at": _rel_time(os.path.getmtime(plan_path) * 1000, at_ms), "who": "主控", "verdict": None})
 
-    if not steps["plan"] and batch != "" and os.path.isdir(plans_dir):
+    if not steps["plan"] and batch != "" and os.path.isdir(plans_dir) and "plan" not in ledger_pending:
         for name in sorted(os.listdir(plans_dir), reverse=True):
             if name.endswith(".md") and _batch_of(name) == batch:
                 path = os.path.join(plans_dir, name)
@@ -752,7 +753,9 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     continue
                 # pending 行是「这一格还没开工」的声明，不是走到的证据。
                 # 把它塞进 items，前端就会把第 5、6 步画成已完成，自己打自己。
+                # 同时要记住这一步是「台账明说没开工」，后面文件兜底不许再把它画成完成。
                 if str(row.get("status") or "") == "pending":
+                    ledger_pending.add(sid)
                     continue
                 outs = [str(x) for x in (row.get("outputs") or []) if str(x).strip()]
                 stamp_ms = _ms_of_iso(str(row.get("finished_at") or row.get("started_at") or "")) or int(ledger_mtime)
@@ -764,6 +767,10 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     "who": _clean_who(row.get("who")) or _clean_who(row.get("model")),
                     "verdict": _clean_verdict(row.get("verdict")),
                 })
+            # 台账已判 pending 的步，文件兜底前面可能已经填过，这里回删：
+            # 看板宁可显示「刚开工」，也不许把草稿画成已完成。
+            for sid in list(ledger_pending):
+                steps[sid] = []
 
     if batch != "" and os.path.isdir(evidence_dir):
         cutoff = at_ms - 72 * 3600 * 1000
@@ -829,6 +836,9 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     except OSError:
                         continue
                     if stamp * 1000 < cutoff:
+                        continue
+                    # 台账说这一步还 pending，就别拿盘上的草稿/回执把它画成已完成。
+                    if step in ledger_pending:
                         continue
                     steps[step].append({"src": "file", "name": name, "at": _rel_time(stamp * 1000, at_ms),
                                         "who": _who_of_name(name) or _who_of_file(path) or ("主控" if step == "pr" else None),
