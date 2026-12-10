@@ -1124,7 +1124,10 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         return otherKey !== '' && (key === otherKey || key.startsWith(otherKey) || otherKey.startsWith(key))
       })
     }
-    const ledgerRows = rows.filter((row) => row.inferred !== true && !seenBatch(row.batch))
+    // 这台机的会话已经逐条画过实时状态了：再画一遍旧台账批，只会多出「走到第 0/6」这种僵尸块。
+    const ledgerRows = graphs.length > 0
+      ? []
+      : rows.filter((row) => row.inferred !== true && !seenBatch(row.batch))
     const rest = ledgerRows.length === 0
       ? null
       : h('details', { style: { marginTop: 12, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '8px 12px' } },
