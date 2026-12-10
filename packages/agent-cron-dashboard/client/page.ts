@@ -504,13 +504,14 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   const current = batch.stages.find((stage) => stage.id === batch.current)
   const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
   const STEP_ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
-  const walked = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'running')
+  // 审出问题也算走到了这一步：双精度 REJECT 却报「第 1 步」，自己打自己。
+  const walked = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'running' || stage.status === 'rejected')
   const walkedLast = walked[walked.length - 1]
   // 步数只认「从头连续走下来」：中间缺一格就停在那之前。
   // 第 5 步没留记录、第 6 步却有 pr.md 时，对外说「走到第 4 步」，第 6 格单独标有产物。
   let contiguous = 0
   for (const stage of batch.stages) {
-    if (stage.status === 'done' || stage.status === 'running') contiguous += 1
+    if (stage.status === 'done' || stage.status === 'running' || stage.status === 'rejected') contiguous += 1
     else break
   }
   const baseStep = contiguous > 0 ? contiguous : 0
