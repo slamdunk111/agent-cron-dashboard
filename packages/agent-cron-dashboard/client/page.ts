@@ -594,7 +594,10 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     ? (batch.file.includes('/') ? batch.file : `${tr('campaign.batchLabel')} ${batch.batch}`)
     : heading.cwd
   const headSummary = heading === null ? batch.batch : heading.summary
-  const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${walkedLast === undefined ? tr('campaign.notStarted') : walkedLast.label}`
+  // 这一步的名字就取第 stepNo 格，别再拿「最后一个有件的格子」——那会出现
+  // 「走到第 1 步 · 提交 PR」这种自己打自己的标题。
+  const stepName = stepNo > 0 ? batch.stages[stepNo - 1]?.label : undefined
+  const stepLine = `${tr('campaign.progress')} ${String(stepNo)} ${tr('campaign.stepUnit')} · ${stepName === undefined ? tr('campaign.notStarted') : stepName}`
   shapes.push(
     h('rect', { x: NODE_X, y: 8, width: NODE_W, height: 84, rx: 10, fill: masterTone.background, stroke: masterTone.color, 'stroke-width': 1.8 }),
     h('text', { x: NODE_X + 26, y: 36, 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, clipPx(`${tr('campaign.cwd')} ${headCwd === '' ? '—' : headCwd}`, textRoom - 130, 14)),
