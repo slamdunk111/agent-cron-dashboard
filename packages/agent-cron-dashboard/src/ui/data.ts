@@ -239,6 +239,8 @@ export interface CampaignRow {
   readonly batch: string
   readonly file: string
   readonly current: string
+  /** 走到第几步，一处算好三处用。 */
+  readonly stepNo?: number
   readonly updatedAt: string
   readonly ageHours: number | null
   readonly rows: number

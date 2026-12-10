@@ -442,6 +442,7 @@ function stageTone(status: string): { color: string; background: string } {
   // 灰=没开始或看不出来。不要再给每种状态单独调一个色。
   if (status === 'done') return { color: STAGE_DONE, background: STAGE_DONE_BG }
   if (status === 'running') return { color: STAGE_RUN, background: STAGE_RUN_BG }
+  if (status === 'undecided') return { color: STAGE_STUCK, background: STAGE_STUCK_BG }
   if (status === 'rejected' || status === 'stopped') return { color: STAGE_STUCK, background: STAGE_STUCK_BG }
   return { color: STAGE_IDLE, background: STAGE_IDLE_BG }
 }
@@ -479,6 +480,9 @@ function clipPx(text: string, max: number, size: number): string {
 // 底色不再写死 rgba，用 color-mix 从前景色兑出来，深浅两边都跟着变。
 const STAGE_DONE = 'var(--dsw-alias-state-success-primary, #1e8e3e)'
 const STAGE_DONE_BG = 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #1e8e3e) 9%, transparent)'
+const WALKED = new Set(['done', 'running', 'rejected', 'undecided'])
+// 这些是占位词，不是执行者。写进「谁执行」等于撒谎。
+const PLACEHOLDER_WHO = /^(待派|待定|未派|待派单|TBD|tbd|pending|PENDING)$/u
 const STAGE_RUN = 'var(--dsw-alias-state-business-primary, #247bbf)'
 const STAGE_RUN_BG = 'color-mix(in srgb, var(--dsw-alias-state-business-primary, #247bbf) 12%, transparent)'
 const STAGE_STUCK = 'var(--dsw-alias-state-warning-primary, #b06000)'
@@ -505,13 +509,13 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
   const doneCount = batch.stages.filter((stage) => stage.status === 'done').length
   const STEP_ORDER = ['plan', 'dual', 'review', 'impl', 'report', 'pr']
   // 审出问题也算走到了这一步：双精度 REJECT 却报「第 1 步」，自己打自己。
-  const walked = batch.stages.filter((stage) => stage.status === 'done' || stage.status === 'running' || stage.status === 'rejected')
+  const walked = batch.stages.filter((stage) => WALKED.has(stage.status))
   const walkedLast = walked[walked.length - 1]
   // 步数只认「从头连续走下来」：中间缺一格就停在那之前。
   // 第 5 步没留记录、第 6 步却有 pr.md 时，对外说「走到第 4 步」，第 6 格单独标有产物。
   let contiguous = 0
   for (const stage of batch.stages) {
-    if (stage.status === 'done' || stage.status === 'running' || stage.status === 'rejected') contiguous += 1
+    if (WALKED.has(stage.status)) contiguous += 1
     else break
   }
   const baseStep = contiguous > 0 ? contiguous : 0
@@ -522,7 +526,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     : 0
   // 只能往下一步跳一格；文本里说到第 6 步但第 5 步没产物时，不跟着跳。
   const hintedStep = hintedRaw > 0 && hintedRaw <= baseStep + 1 ? hintedRaw : 0
-  const stepNo = Math.max(baseStep, hintedStep)
+  const stepNo = typeof batch.stepNo === 'number' ? batch.stepNo : Math.max(baseStep, hintedStep)
   // 主控自己的状态: it is doing something only while a stage runs; a rejected
   // stage means the run is blocked waiting for 整改; nothing started is idle.
   const allDone = batch.stages.length > 0 && batch.stages.every((stage) => stage.status === 'done')
@@ -637,13 +641,14 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     if (stage.p2 > 0) issues.push(`P2 ${String(stage.p2)}`)
     if (stage.p3 > 0) issues.push(`P3 ${String(stage.p3)}`)
     const total = stage.p0 + stage.p1 + stage.p2 + stage.p3
-    const executor = stage.executors.length === 0 ? tr('campaign.unrecorded') : stage.executors.join('、')
+    const executors = stage.executors.filter((name) => !PLACEHOLDER_WHO.test(name))
+    const executor = executors.length === 0 ? tr('campaign.unrecorded') : executors.join('、')
     const findings = total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`
     const meta = [
       stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)}` : null,
       stage.rows > 0 ? `${tr('campaign.rows')} ${String(stage.rows)} 条` : null,
       stage.spentSec === null ? null : `${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`,
-      stage.at === null ? null : `${tr('campaign.firstAt')} ${stage.at}`,
+      stage.at === null ? null : `${tr('campaign.firstAt')} ${formatTime(stage.at)}`,
       stage.id === 'review' && stage.status === 'done' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
@@ -681,8 +686,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       thin ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: C_TEXT }, clipPx(execLine, textRoom, 12.5)),
       thin || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: C_TEXT }, clipPx(issueLine, textRoom, 12.5)),
       h('text', { x: NODE_X + 16, y: y + (thin ? 48 : 88), 'font-size': 11, fill: plain }, clipPx(
-        items.length > 0
-          ? `${tr('campaign.deliverable')} ${items.map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
+        files !== ''
+          ? `${tr('campaign.deliverable')} ${items.filter((entry) => entry.name !== '').map((entry) => `${entry.name}（${entry.at}）`).slice(0, 2).join('、')}`
           : stage.evidence === null ? meta : `${shown === 'pending' ? '' : `${meta}${meta === '' ? '' : ' · '}`}${tr('campaign.evidence')} ${stage.evidence}`, NODE_W - 36, 11)),
     )
 
@@ -944,7 +949,18 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const newest = hintIdx < 0
       ? furthest
       : furthestIdx < 0 ? (hint as string) : ORDER[Math.min(Math.max(hintIdx, furthestIdx), furthestIdx + 1)] ?? (hint as string)
+    // 步数只在一处算：徽标、标题、图里三处都读它，免得「第 1 步」配「第 6 格」。
+    const reachedIds = ORDER.filter((id) => has(id))
+    let walked = new Set<string>(reachedIds)
+    let contiguousIds = 0
+    for (const id of ORDER) {
+      if (walked.has(id)) contiguousIds += 1
+      else break
+    }
+    const hopIdx = hint === null ? -1 : ORDER.indexOf(hint)
+    const stepNo = hopIdx >= 0 && hopIdx <= contiguousIds ? Math.max(contiguousIds, hopIdx + 1) : contiguousIds
     return {
+      stepNo,
       sourceId: lead.sourceId,
       machine: lead.machine,
       batch: dig !== null && dig.batch !== '' ? dig.batch : (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
@@ -969,7 +985,10 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         // 不能画成绿色的「已完成」（2026-12-10 主控 1 外审 REJECT 却显示绿的）。
         const latest = items.length > 0 ? String(items[0].verdict ?? '') : ''
         const judged = entry.id === 'dual' || entry.id === 'review' || entry.id === 'report'
-        const status = raw === 'done' && judged && /reject|未定谳|驳回|不通过/i.test(latest) ? 'rejected' : raw
+        // 未定谳是「审了但没给结论」，不是「审出问题」：两件事不能共用一句话和一个颜色。
+        const status = raw === 'done' && judged && latest.includes('未定谳')
+          ? 'undecided'
+          : raw === 'done' && judged && /reject|驳回|不通过/i.test(latest) ? 'rejected' : raw
         return {
           id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
           p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,
@@ -1067,11 +1086,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         ? hit
         : blankRow(lead, STAGE_HINT[stage.key] ?? null)
       // 徽标步数与图内一致：从头数连续的 done/running，缺口就停。
-      let stepIndex = 0
-      for (const s of campaignRow.stages) {
-        if (s.status === 'done' || s.status === 'running') stepIndex += 1
-        else break
-      }
+      const stepIndex = typeof campaignRow.stepNo === 'number' ? campaignRow.stepNo : 0
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
       const liteText = `${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`
       const lite = /lite|打包|npm|publish|双包|发码/i.test(liteText)

@@ -431,11 +431,55 @@ def _clean_who(value):
     text = text.split("\n")[0].strip()
     if len(text) < 2 or text[0] in "-_/.":
         return None
+    # 「待派/待定/TBD」是占位词，不是人。当执行者写出来就是撒谎，宁可空着。
+    if text in ("待派", "待定", "未派", "TBD", "tbd", "PENDING", "pending", "待派单"):
+        return None
+    # 模板里的 {EXEC} / (EXEC) 被当成执行者抄进了台账，别原样显示。
+    if re.fullmatch(r"[\{（(]?\s*(EXEC|WHO|NAME|OWNER|TODO)\s*[\}）)]?", text, re.I):
+        return None
+    text = re.sub(r"[（(].*$", "", text).strip() or text
+    if len(text) > 16:
+        # “主控→ocx doubao（cascade-71 正向）”说的是谁在干：箭头后面那个才是执行者。
+        tail = text.split("→")[-1]
+        pat = (r"(doubao[\w.\-]*|codebuddy[\w.\-]*|claude[\w.\-]*|momus|oracle|hydrogen|mcode|gemini[\w.\-]*"
+               r"|本地独立子代理|豆包|主控)")
+        known = re.search(pat, tail, re.I) or re.search(pat, text, re.I)
+        if known:
+            return known.group(1)[:16]
+        # 「主控→看门狗 canon r1 链」里没有引擎名，但箭头后面才是干活的那条链。
+        if "→" in text and len(tail.strip()) >= 2:
+            return tail.strip()[:14]
     if re.fullmatch(r"[a-z0-9._\-]{4,}", text) and not re.search(
         r"doubao|oracle|momus|codebuddy|gemini|claude|gpt|haiku|droid|kimi|qwen|glm|deepseek|hy4flash", text
     ):
         return None
     return text[:16]
+
+
+VERDICT_OK = ("GO", "GO(有条件)", "REJECT", "未定谳", "NO_GO")
+
+
+def _out_name(out):
+    """台账 outputs 有时写 PR 号或一句描述，那不是交付件名，宁可不显示。"""
+    base = os.path.basename(str(out or "").strip().rstrip("/"))
+    if not base or re.fullmatch(r"[0-9]+", base):
+        return ""
+    return base if "." in base else ""
+
+
+def _clean_verdict(value):
+    """判词只认那几个词。CREATED+MATCH、四判据全过这类是回执正文，不是判词。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text == "":
+        return None
+    for word in ("NO_GO", "GO(有条件)", "REJECT", "未定谳"):
+        if text.upper().startswith(word.upper()):
+            return word
+    if text.upper() == "GO" or text.upper().startswith("GO "):
+        return "GO"
+    return None
 
 
 def _who_of_file(path):
@@ -627,10 +671,11 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
             else:
                 who = eng + "（未登记）"
             steps[step].append({
+                "src": "review-json",
                 "name": name,
                 "at": _rel_time(stamp * 1000, at_ms),
                 "who": who,
-                "verdict": str(verdict) if isinstance(verdict, str) else None,
+                "verdict": _clean_verdict(verdict),
             })
         if batch == "":
             batch = _batch_of(os.path.basename(path))
@@ -702,13 +747,18 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                 sid = str(row.get("id") or "")
                 if sid not in steps:
                     continue
+                # pending 行是「这一格还没开工」的声明，不是走到的证据。
+                # 把它塞进 items，前端就会把第 5、6 步画成已完成，自己打自己。
+                if str(row.get("status") or "") == "pending":
+                    continue
                 outs = [str(x) for x in (row.get("outputs") or []) if str(x).strip()]
                 stamp_ms = _ms_of_iso(str(row.get("finished_at") or row.get("started_at") or "")) or int(ledger_mtime)
                 steps[sid].append({
-                    "name": (os.path.basename(outs[0]) if outs else sid),
+                    "src": "ledger",
+                    "name": _out_name(outs[0]) if outs else "",
                     "at": _rel_time(stamp_ms, at_ms) if stamp_ms else "",
                     "who": _clean_who(row.get("who")) or _clean_who(row.get("model")),
-                    "verdict": row.get("verdict") if isinstance(row.get("verdict"), str) else None,
+                    "verdict": _clean_verdict(row.get("verdict")),
                 })
 
     if batch != "" and os.path.isdir(evidence_dir):
@@ -739,6 +789,10 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     # wo-*.txt 是派单工单（指令），不是这一步的产物：拿它当交付件会把
                     # 「派了单」说成「做完了」。工单里写了谁执行，去 steps.json 取。
                     if low.startswith("wo-"):
+                        continue
+                    # 骨架/模板/提示词不是产物：把它们算成这一步，图上就会出现
+                    # 「批报告已完成」但下一步还是空白，还带着 (EXEC) 这种人名。
+                    if re.search(r"skeleton|template|\btpl\b|placeholder|prompt|dispatch|directive", low):
                         continue
                     if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
                         step = "pr"
@@ -772,12 +826,14 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                         continue
                     if stamp * 1000 < cutoff:
                         continue
-                    steps[step].append({"name": name, "at": _rel_time(stamp * 1000, at_ms),
+                    steps[step].append({"src": "file", "name": name, "at": _rel_time(stamp * 1000, at_ms),
                                         "who": _who_of_name(name) or _who_of_file(path) or ("主控" if step == "pr" else None),
-                                        "verdict": _verdict_of(path)})
+                                        "verdict": _clean_verdict(_verdict_of(path))})
 
     for key in steps:
+        # 台账是权威：同一批里台账条目永远排在前，扫描/旧 json 只补台账没覆盖的步。
         steps[key].sort(key=lambda item: item.get("at") or "", reverse=True)
+        steps[key].sort(key=lambda item: item.get("src") != "ledger")
         # 台账条目与文件扫描会撞同一件：同名的留时间新的那条（台账带执行者）。
         seen_names = set()
         kept = []
