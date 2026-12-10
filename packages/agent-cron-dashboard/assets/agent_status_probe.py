@@ -674,6 +674,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
             if mtime > ledger_mtime:
                 ledger_mtime = mtime
                 ledger_path = cand
+        ledger_summary = ""
         if ledger_path:
             # 台账必须属于这条会话的仓：~ 下若有同名软链/副本，会拿别处的批冒充本批。
             man = os.path.join(os.path.dirname(ledger_path), "manifest.json")
@@ -685,6 +686,8 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                 mroot = str(mdata.get("cwd") or "").strip()
                 if mroot and os.path.realpath(mroot) != os.path.realpath(cwd):
                     ledger_path = ""
+                else:
+                    ledger_summary = str(mdata.get("summary") or "").strip()[:40]
         if ledger_path:
             try:
                 ledger = json.loads(open(ledger_path, encoding="utf-8", errors="replace").read())
@@ -789,7 +792,8 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
         return None
     if title is None and batch != "":
         title = batch
-    return json.dumps({"batch": batch, "title": title, "steps": steps}, ensure_ascii=False)
+    return json.dumps({"batch": batch, "title": title, "summary": ledger_summary or "",
+                       "steps": steps}, ensure_ascii=False)
 
 
 def collab_lead_detail(path):

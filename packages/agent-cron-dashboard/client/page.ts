@@ -399,7 +399,7 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
 /** 一个会话自己那一批的交付件：每一步有哪些文件，谁判的，判成什么。 */
 interface DigestItem { name: string; at: string; who: string | null; verdict: string | null }
-interface Digest { batch: string; title: string | null; steps: Record<string, DigestItem[]> }
+interface Digest { batch: string; title: string | null; summary?: string; steps: Record<string, DigestItem[]> }
 
 function digestOf(lead: CollabRow): Digest | null {
   const raw = lead.leadDigest
@@ -1104,7 +1104,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         h('div', { style: { border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '6px 8px', overflowX: 'auto', marginTop: 4 } },
           campaignSvgOf(h, campaignRow, tr, snapshot, [], hit === undefined ? null : `${tr('campaign.leadOnBatch')} ${hit.batch}`,
             hit !== undefined && digestOf(lead) === null ? STAGE_HINT[stage.key] ?? null : null,
-            { cwd, summary: digestOf(lead)?.title ?? sessionSummaryOf(lead, hit === undefined ? null : hit.batch) },
+            { cwd, summary: (digestOf(lead)?.summary || '').trim() !== '' ? String(digestOf(lead)?.summary) : (digestOf(lead)?.title ?? sessionSummaryOf(lead, hit === undefined ? null : hit.batch)) },
             digestOf(lead))))
     })
 
