@@ -733,15 +733,21 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                     subdirs[:] = []
                 for name in files:
                     low = name.lower()
+                    # wo-*.txt 是派单工单（指令），不是这一步的产物：拿它当交付件会把
+                    # 「派了单」说成「做完了」。工单里写了谁执行，去 steps.json 取。
+                    if low.startswith("wo-"):
+                        continue
                     if "pr-body" in low or low.startswith("pr.") or "pull-request" in low or "pr-link" in low:
                         step = "pr"
-                    elif ((("dual" in low) or ("双精度" in name) or re.search(r"(^|[-_])leg\d+[-_]", low))
+                    elif not low.startswith("wo-") and ((("dual" in low) or ("双精度" in name) or re.search(r"(^|[-_])leg\d+[-_]", low))
                           and not re.search(r"directive|prompt|watcher|dispatch|chain|readme|plan|pre\.txt|err\.txt|reply|send\.txt|hooks", low)):
                         # 双精度两条腿：wo-dual1.txt / dual-*-snapshot / leg4-verdict 都算；
                         # 指令、提示词、看门狗脚本、派单失败日志不算产物。
                         step = "dual"
-                    elif ("plan-review" in low or "wo-review" in low or "wo-rev" in low
-                          or "ext-review" in low or "外审" in name
+                    elif not low.startswith("wo-") and (
+                          "plan-review" in low or "ext-review" in low or "外审" in name
+                          or re.search(r"(rev\d*|review)[-_]?result", low)
+                          or re.search(r"(result|verdict)[-_]?rev", low)
                           or re.search(r"plan[-_]?r\d", low)):
                         # 外审产物常叫 plan-r1-r1-codebuddy-xxx.log / ext-review-r1.log，也认。
                         step = "review"
