@@ -648,7 +648,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)}` : null,
       stage.rows > 0 ? `${tr('campaign.rows')} ${String(stage.rows)} 条` : null,
       stage.spentSec === null ? null : `${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`,
-      stage.at === null ? null : `${tr('campaign.firstAt')} ${formatTime(stage.at)}`,
+      // 时间只在证据/交付件那行出现一次，同一格不摆两个时间。
+      null,
       stage.id === 'review' && stage.status === 'done' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
     ].filter((text): text is string => text !== null).join(' · ')
 
