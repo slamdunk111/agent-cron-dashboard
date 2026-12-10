@@ -950,27 +950,7 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const newest = hintIdx < 0
       ? furthest
       : furthestIdx < 0 ? (hint as string) : ORDER[Math.min(Math.max(hintIdx, furthestIdx), furthestIdx + 1)] ?? (hint as string)
-    // 步数只在一处算：徽标、标题、图里三处都读它，免得「第 1 步」配「第 6 格」。
-    const reachedIds = ORDER.filter((id) => has(id))
-    let walked = new Set<string>(reachedIds)
-    let contiguousIds = 0
-    for (const id of ORDER) {
-      if (walked.has(id)) contiguousIds += 1
-      else break
-    }
-    const hopIdx = hint === null ? -1 : ORDER.indexOf(hint)
-    const stepNo = hopIdx >= 0 && hopIdx <= contiguousIds ? Math.max(contiguousIds, hopIdx + 1) : contiguousIds
-    return {
-      stepNo,
-      sourceId: lead.sourceId,
-      machine: lead.machine,
-      batch: dig !== null && dig.batch !== '' ? dig.batch : (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
-      file: lead.leadCwd ?? '',
-      current: newest,
-      updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
-      ageHours: null,
-      rows: 0,
-      stages: stageLabels.map((entry) => {
+    const stages: CampaignStageRow[] = stageLabels.map((entry) => {
         const found = ev.get(entry.id)
         const items = dig === null ? [] : (dig.steps[entry.id] ?? [])
         const idx = ORDER.indexOf(entry.id)
@@ -1009,7 +989,26 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
             }`,
           ownerGo: false,
         }
-      }),
+      })
+    // 连续走下来的步数：停线/未开工那格把后面截断，徽标和图不再各说各话。
+    let stepNo = 0
+    for (const row of stages) {
+      if (WALKED.has(row.status)) stepNo += 1
+      else break
+    }
+    const hopIdx = hint === null ? -1 : ORDER.indexOf(hint)
+    if (hopIdx >= 0 && hopIdx <= stepNo) stepNo = Math.max(stepNo, hopIdx + 1)
+    return {
+      sourceId: lead.sourceId,
+      machine: lead.machine,
+      batch: dig !== null && dig.batch !== '' ? dig.batch : (lead.leadTitle ?? lead.leadFirstPrompt ?? lead.leadId).slice(0, 56),
+      file: lead.leadCwd ?? '',
+      current: newest,
+      updatedAt: lead.leadLastActivityAt ?? new Date().toISOString(),
+      ageHours: null,
+      rows: 0,
+      stages,
+      stepNo,
       revise: [],
       prs: [],
     }
