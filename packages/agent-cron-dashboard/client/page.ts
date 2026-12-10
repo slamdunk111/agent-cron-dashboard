@@ -399,7 +399,7 @@ function sessionStageOf(lead: CollabRow, tr: Tr): { key: string; label: string }
 /** 这批在干什么：开单那句的头一行，去掉符号，压到一行二十来字。 */
 /** 一个会话自己那一批的交付件：每一步有哪些文件，谁判的，判成什么。 */
 interface DigestItem { name: string; at: string; who: string | null; verdict: string | null; st?: string }
-interface Digest { batch: string; title: string | null; summary?: string; steps: Record<string, DigestItem[]> }
+interface Digest { batch: string; title: string | null; summary?: string; kind?: string; steps: Record<string, DigestItem[]> }
 
 function digestOf(lead: CollabRow): Digest | null {
   const raw = lead.leadDigest
@@ -1096,8 +1096,15 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
       const stepIndex = typeof campaignRow.stepNo === 'number' ? campaignRow.stepNo : 0
       const at = lead.leadLastActivityAt === null ? '' : `${formatTime(lead.leadLastActivityAt)}（${formatAgo(lead.leadLastActivityAt)}）`
       const liteText = `${lead.leadTitle ?? ''} ${lead.leadFirstPrompt ?? ''} ${lead.leadLastUser ?? ''} ${lead.leadLastSay ?? ''}`
-      const lite = /lite|打包|npm|publish|双包|发码/i.test(liteText)
-        || /(^|[-_])ut[-_]?fix($|[-_/])/i.test((lead.leadCwd ?? '').split('/').pop() ?? '')
+      // 轻派单还是重派单，先信台账写的 kind，没有台账才退回去猜目录名。
+      const declaredKind = (digestOf(lead)?.kind ?? '').toLowerCase()
+      const lite = declaredKind === 'light'
+        || (declaredKind === '' && (/lite|打包|npm|publish|双包|发码/i.test(liteText)
+          || /(^|[-_])ut[-_]?fix($|[-_/])/i.test((lead.leadCwd ?? '').split('/').pop() ?? '')))
+      const reachedId = [...campaignRow.stages].reverse().find((stage) => WALKED.has(stage.status))?.id
+      const liteReach = reachedId === undefined
+        ? tr('campaign.notStarted')
+        : `${tr('campaign.progress')} ${tr(`campaign.stageName.${reachedId}`)}`
       const badgeStepId = campaignRow.stages[stepIndex - 1]?.id ?? campaignRow.current
       const stageBadge = lite
         ? tr('campaign.liteTag')
@@ -1117,7 +1124,8 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         lite ? h('div', { style: { marginTop: 4, border: `1px solid ${C_LINE}`, borderRadius: 10, padding: '10px 14px' } },
           h('div', { style: { fontSize: 14, fontWeight: 700, color: C_TEXT } }, `${tr('campaign.cwd')} ${cwd === '' ? '—' : cwd}`),
           h('div', { style: { fontSize: 12.5, color: C_TEXT, marginTop: 3 } }, sessionSummaryOf(lead)),
-          h('div', { style: { fontSize: 11.5, color: C_SOFT, marginTop: 3 } }, tr('campaign.liteSkip'))) : null,
+          // 轻派单不画六步，但得说清它到哪了：只写「轻派单」等于什么都不说。
+          h('div', { style: { fontSize: 11.5, color: C_SOFT, marginTop: 3 } }, `${tr('campaign.liteSkip')} · ${tr('campaign.batchLabel')} ${digestOf(lead)?.batch ?? '—'} · ${liteReach}`)) : null,
         lead.leadLastSay === null ? null : h('div', { title: lead.leadLastSay, style: { fontSize: 11, color: C_SOFT, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${tr('campaign.lastSay')} ${lead.leadLastSay.slice(0, 78)}`))
       if (lite) {
         return h('div', null, head)
