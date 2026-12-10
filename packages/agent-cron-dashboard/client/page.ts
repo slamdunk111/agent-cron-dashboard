@@ -870,7 +870,24 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
     const open = rows.filter((row) => collabIsActive(row))
     const stopped = rows.filter((row) => !collabIsActive(row) && !/^(done|completed)$/i.test(row.leadState))
     const closed = rows.filter((row) => !collabIsActive(row) && /^(done|completed)$/i.test(row.leadState))
-    return [...open.sort((a, b) => String(b.leadLastActivityAt ?? '').localeCompare(String(a.leadLastActivityAt ?? ''))), ...stopped, ...closed]
+    const ordered = [...open.sort((a, b) => String(b.leadLastActivityAt ?? '').localeCompare(String(a.leadLastActivityAt ?? ''))), ...stopped, ...closed]
+    // 同一个工作目录只画一条：谁在跑留谁，都不在跑就留最后说话的那条。
+    // 上一批收口后被「到 PR 恒留」规则拽着，和新批并排出现，看着像两个仓在同时干。
+    const keyOf = (row: CollabRow): string => String(row.leadCwd ?? '').replace(/\/+$/, '')
+    const kept: CollabRow[] = []
+    for (const row of ordered) {
+      const at = kept.findIndex((other) => keyOf(other) === keyOf(row))
+      if (at === -1) {
+        kept.push(row)
+        continue
+      }
+      const old = kept[at]
+      const better = collabIsActive(row) !== collabIsActive(old)
+        ? collabIsActive(row)
+        : String(row.leadLastActivityAt ?? '') > String(old.leadLastActivityAt ?? '')
+      if (better) kept[at] = row
+    }
+    return kept
   }
 
 
@@ -940,9 +957,14 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
         // 前面缺了一格还往后走，后面的产物只能算「有东西」，不能算「当前这一步」。
         const gapIdx = ORDER.findIndex((id) => !has(id))
         const afterGap = gapIdx >= 0 && idx > gapIdx
-        const status = !has(entry.id)
+        const raw = !has(entry.id)
           ? (hasAfter ? 'skipped' : 'pending')
           : stale || afterGap ? (afterGap ? 'done' : 'pending') : entry.id === newest ? 'running' : 'done'
+        // 有产物不等于过：双精度/外审/批报告的末轮判词是 REJECT，这一步就是「审出问题」，
+        // 不能画成绿色的「已完成」（2026-12-10 主控 1 外审 REJECT 却显示绿的）。
+        const latest = items.length > 0 ? String(items[0].verdict ?? '') : ''
+        const judged = entry.id === 'dual' || entry.id === 'review' || entry.id === 'report'
+        const status = raw === 'done' && judged && /reject|未定谳|驳回|不通过/i.test(latest) ? 'rejected' : raw
         return {
           id: entry.id, label: entry.label, status, rows: 0, rounds: 0,
           p0: 0, p1: 0, p2: 0, p3: 0, executors: [], at: found === undefined ? null : found.at,

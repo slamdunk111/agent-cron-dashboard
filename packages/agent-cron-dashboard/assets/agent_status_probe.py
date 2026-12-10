@@ -675,6 +675,17 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                 ledger_mtime = mtime
                 ledger_path = cand
         if ledger_path:
+            # 台账必须属于这条会话的仓：~ 下若有同名软链/副本，会拿别处的批冒充本批。
+            man = os.path.join(os.path.dirname(ledger_path), "manifest.json")
+            if os.path.isfile(man):
+                try:
+                    mdata = json.loads(open(man, encoding="utf-8", errors="replace").read())
+                except (OSError, ValueError):
+                    mdata = {}
+                mroot = str(mdata.get("cwd") or "").strip()
+                if mroot and os.path.realpath(mroot) != os.path.realpath(cwd):
+                    ledger_path = ""
+        if ledger_path:
             try:
                 ledger = json.loads(open(ledger_path, encoding="utf-8", errors="replace").read())
             except (OSError, ValueError):
