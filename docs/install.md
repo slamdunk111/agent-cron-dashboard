@@ -11,7 +11,8 @@
 | 依赖 | 谁提供 | 为什么需要 | 缺了会怎样 |
 |---|---|---|---|
 | Node.js ≥ 22 | 系统 | dsh 用 `import()` 加载插件入口，只认纯 JS | 装得上也跑不起来，22 以下直接报错 |
-| pnpm | `npm i -g pnpm` | `dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm | 第一条 `dsh plugin add` 就 `pnpm was not found` |
+| `gh` CLI | **不需要** | PR 详情走 HTTPS（`fetch`），有 token 就带上；以前走 `gh api` | 干净机器上每条 PR 都打 `unavailable: spawn gh ENOENT` |
+| pnpm 10（实测版本） | `npm i -g pnpm@10` | `dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm | 第一条 `dsh plugin add` 就 `pnpm was not found`；pnpm 12 会多一步 `pnpm approve`（见下） |
 | `@deepseek-ai/dsh`（`>=0.2.2-rc.1 <0.3`） | `npm i -g @deepseek-ai/dsh` | 宿主平台；注意 npm 上那个叫 `dsh` 的包是个无关的 shell | `dsh: command not found` |
 | `agent-cron-dashboard` | 本仓 / npm | 工作台本体：采集、分析、Web 页、agent 工具 | 侧栏没有「工作台」 |
 | `dsh-forge-gitcode` | 本仓 / npm | GitCode 的 PR/CI/可合并性接入 `ctx.forge` | 社区看板里 GitCode 一栏恒为 `down` |
@@ -29,7 +30,7 @@
 node -v                     # 要 v22.x 或更高
 
 # 2. pnpm
-npm i -g pnpm && pnpm -v
+npm i -g pnpm@10 && pnpm -v      # 12 也能装，但会要求 pnpm approve 才能落 tarball 依赖
 
 # 3. 平台
 npm i -g @deepseek-ai/dsh && dsh --version
@@ -82,6 +83,18 @@ node scripts/bootstrap.mjs --profile workbench --demo
 ```
 
 字段全集见包内 `config.schema.json`。三种数据源各自独立：不填 `watch.repos` 就没有社区看板，不填 `fleet` 就没有巡检，互不影响。
+
+## pnpm 12 的那句 “Packages awaiting approval”
+
+pnpm 11/12 对 tarball 依赖加了供应链审批。装的时候会看到：
+
+```
+Packages awaiting approval:
+  agent-cron-dashboard (tarball)  skills
+Run "pnpm approve" to review the packages awaiting approval.
+```
+
+包其实已经落盘了（`node_modules` 里能看到，`--dump-config` 也在席），但这行字很像失败。要么按提示 `pnpm approve`，要么就用 pnpm 10：`npm i -g pnpm@10`。`scripts/bootstrap.mjs` 新装时默认钉 10，检测到 12+ 会先提醒一句。
 
 ## 装上之后为什么还是空的
 

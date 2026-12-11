@@ -9,12 +9,15 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 ### Added
 
 - `scripts/bootstrap.mjs`：一条命令按固定顺序装好 Node 之外的三个东西（pnpm → dsh 平台 → profile → 两个包 → 配置 → 自检）。支持 `npm` / `tarball:<目录>` / `dir:<构建目录>` 三种来源，`--demo` 写一份不带 token 的最小配置，`--dry-run` 只打印计划。
+- `--demo` 的默认身份与仓库换成「本项目自己的公开仓 + 仓库作者」：播种只认这个身份开的 open PR，换别的账号会永远是 0 行，README / `docs/demo.md` 里把这一点和「本仓 12 个 PR 全合了所以 open 是 0」写清楚了。
 - `scripts/pack-npm.mjs`：从 `build/` 产出可发布目录，`--pack` / `--publish` 两档。
 - `docs/install.md`、`docs/demo.md` 与两张示意图（安装顺序、工作台结构）。前者给依赖表、七步顺序、每步的确认办法和「空板子」日志对照表；后者是从干净机器到看见数据的走查，附真实启动日志。
 - 6 个用例把这一轮的行为钉住：安装顺序、tarball 选择、发布清单形状、hermes 默认路径跟随 `$HOME`、`profileRoot` 必填、作战全景只按名字排序；另加一条仓库卫生用例 `test/no-personal-data.test.ts`，扫全树找真实凭据、作者机器名、家目录与账号，命中即红。
 
 ### Fixed
 
+- **干净机器不再需要 `gh` CLI**。PR 详情以前没有 token 就走 `gh api`，容器 / 新机器上逐条打 `unavailable: spawn gh ENOENT`，PR 页整块降级。现在统一走 HTTPS（`fetchGithubRunner(token?)`），token 可选、匿名也能跑。
+- **评论翻页不再把「评论被删」当平台故障**。`comments` 计数过期时最后一页是空的，旧代码直接判 `unavailable`，一个 issue 就能让整轮 `poll ok=false`。现在退一页重读，仍空就记「没有最后一条」，不编造、不标红。
 - **npm 包改为发布构建产物**（`main: ./index.js`）。0.2.0 是 `./src/index.ts`，dsh 加载器 `import()` 时 Node 22 拒绝在 `node_modules` 里剥类型（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），`dsh plugin add` 必失败。产物统一由 `node scripts/pack-npm.mjs` 从 `build/` 出，和 `install_bundle` 用同一份 esbuild 结果。
 - **npm 包带上 `assets/agent_status_probe.py`**。之前 `files` 里没有 `assets/**`，装上之后 `probeScriptOf()` 读不到脚本，`agent-status-ssh` 那条源被静默跳过，协同连线 / 作战全景整块是空的，只留一行日志。全新容器实测：装着 assets 时 `p5 ready: 1 fleet source(s)`，把 assets 移走立刻变 `p9: the agent-status probe asset is missing` + 0 源。
 - 包内补 `config.schema.json` 与 `LICENSE`。之前包 README 让人看仓根 `contracts/config.schema.json`，而 npm 用户手里没有这个文件。
@@ -24,6 +27,9 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 - `test/main-control.test.ts` 的 `row()` 返回类型对不上 `CollabRow`，`pnpm typecheck` 一直挂 6 个错，现在 0。
 
 ### Changed
+- `scripts/bootstrap.mjs` 新装 pnpm 时钉 `pnpm@10`（实测版本）；已装 12+ 会先提醒一句 `pnpm approve` 的事，而不是让人对着 "Packages awaiting approval" 猜是不是装挂了。
+- 两个包的 `peerDependencies` 标成 `optional`：`@deepseek-ai/*` 由 dsh 平台在运行时提供，pnpm 原来会刷四行 `missing peer`，看着像缺依赖。
+
 
 - 作战全景的泳道排序不再硬编码机器名，改成按名字排；机器名归装机方，代码里不预设。
 - 仓库侧脱敏：fixtures / 测试 / ADR / 脚本里的真实机器名、家目录路径、个人账号统一换成 `node-a`..`node-d` / `/home/user` / `octocat`；fixture 里那条按机器名编码的事件键用编码器重算，回归锁仍然逐字节对得上。`test/no-personal-data.test.ts` 把这条规矩落成了用例。

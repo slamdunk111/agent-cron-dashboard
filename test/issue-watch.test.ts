@@ -798,11 +798,26 @@ describe('failure arms: every reader failure is named, never thrown', () => {
     if (!rJson.ok) expect(rJson.failure.code).toBe('unavailable')
   })
 
-  it('names an empty comments page instead of inventing a commenter', async () => {
-    const reader = new GithubIssueReader({ login: 'u', transport: scriptedTransport(() => json(200, [])) })
+  it('walks one page back when the counted page is empty (stale count), and gives up quietly beyond that', async () => {
+    const seen: string[] = []
+    const reader = new GithubIssueReader({
+      login: 'u',
+      transport: scriptedTransport((url) => {
+        seen.push(url)
+        return url.includes('page=2') ? json(200, [{ user: { login: 'someone' }, created_at: '2026-12-01T00:00:00Z' }]) : json(200, [])
+      }),
+    })
     const result = await reader.lastComment({ owner: 'o', repo: 'r', number: 1 }, 3)
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.failure.message).toContain('page 3 is empty')
+    expect(seen.some((url) => url.includes('page=3'))).toBe(true)
+    expect(seen.some((url) => url.includes('page=2'))).toBe(true)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.by).toBe('someone')
+    const bothEmpty = new GithubIssueReader({ login: 'u', transport: scriptedTransport(() => json(200, [])) })
+    const blank = await bothEmpty.lastComment({ owner: 'o', repo: 'r', number: 1 }, 3)
+    expect(blank.ok).toBe(true)
+    if (!blank.ok) return
+    expect(blank.value).toEqual({ by: null, at: null })
   })
 
   it('keeps the measured assignee/comment shapes when they carry values', async () => {

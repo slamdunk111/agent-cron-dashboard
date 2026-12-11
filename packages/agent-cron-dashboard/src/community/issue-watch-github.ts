@@ -242,13 +242,25 @@ export class GithubIssueReader {
    */
   async lastComment(ref: { readonly owner: string; readonly repo: string; readonly number: number }, count: number): Promise<PollResult<LastComment> | GithubFailure> {
     if (count <= 0) return { ok: true, value: { by: null, at: null } }
-    const url = `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/${String(ref.number)}/comments?per_page=1&page=${String(count)}`
-    const answer = await this.get(url)
-    if ('failure' in answer) return answer.failure
-    const body = parseJson(answer.response.text)
-    if (!Array.isArray(body) || body.length === 0) {
-      // A deleted comment leaves the page empty; the count is stale, not a crash.
-      return { ok: false, failure: { code: 'unavailable', message: `comments page ${String(count)} is empty` } }
+    const page = async (number: number): Promise<PollResult<unknown[]> | GithubFailure> => {
+      const answer = await this.get(`https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/${String(ref.number)}/comments?per_page=1&page=${String(number)}`)
+      if ('failure' in answer) return answer.failure
+      const body = parseJson(answer.response.text)
+      if (!Array.isArray(body)) return { ok: false, failure: { code: 'unavailable', message: `comments page ${String(number)} is not a list` } }
+      return { ok: true, value: body }
+    }
+    const first = await page(count)
+    if (!first.ok) return first
+    let body = first.value
+    if (body.length === 0 && count > 1) {
+      // A deleted comment leaves the page empty: the count is stale, one page back is where it lives.
+      const back = await page(count - 1)
+      if (!back.ok) return back
+      body = back.value
+    }
+    if (body.length === 0) {
+      // Still empty: report "no last comment" rather than turning a stale count into a red platform.
+      return { ok: true, value: { by: null, at: null } }
     }
     const row = body[0] as GithubCommentJson
     return { ok: true, value: { by: typeof row.user?.login === 'string' ? row.user.login : null, at: typeof row.created_at === 'string' ? row.created_at : null } }

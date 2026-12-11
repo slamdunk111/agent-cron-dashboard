@@ -251,21 +251,21 @@ export function spawnGhApi(path: string): Promise<string> {
 }
 
 /**
- * Runner over plain HTTPS: one `fetch` per call with the bearer token (fix plan
- * A/R3 — hosts without the `gh` CLI keep the full PR watch). The path contract
+ * Runner over plain HTTPS: one `fetch` per call, bearer token when one is
+ * configured (fix plan A/R3 — hosts without the `gh` CLI keep the full PR watch;
+ * with no token the same runner keeps working anonymously at GitHub's 60/h). The path contract
  * matches {@link spawnGhApi} (`repos/...` under `https://api.github.com`), and
  * failures throw `HTTP <status> ...` so `failureOf` maps them without change.
  */
-export function fetchGithubRunner(token: string): GhApiRunner {
+export function fetchGithubRunner(token?: string): GhApiRunner {
   return async (path: string): Promise<string> => {
-    const response = await globalThis.fetch(`https://api.github.com/${path.replace(/^\//, '')}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'agent-cron-dashboard',
-      },
-    })
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'agent-cron-dashboard',
+    }
+    if (token !== undefined && token !== '') headers.Authorization = `Bearer ${token}`
+    const response = await globalThis.fetch(`https://api.github.com/${path.replace(/^\//, '')}`, { headers })
     const text = await response.text()
     if (!response.ok) throw new Error(`HTTP ${String(response.status)}: ${text.slice(0, 200)}`)
     return text.trim()

@@ -39,7 +39,7 @@ import { ErrorAnalyzer, type AnalysisChunk, type AnalysisPort, type AnalysisRequ
 import { ErrorResolver } from './fleet/resolver.ts'
 import { ERRORS_DESCRIPTION, RESOLVE_DESCRIPTION, RESOLVE_TOOL, ERRORS_TOOL } from './fleet/tools-errors.ts'
 import { mountP7, snapshotOf, type DomainTables } from './ui/p7-routes.ts'
-import { fetchGithubRunner, GithubProvider, spawnGhApi } from './community/github.ts'
+import { fetchGithubRunner, GithubProvider } from './community/github.ts'
 import { fetchGitcodeRunner, GitcodeProvider } from './community/gitcode.ts'
 import { makeCiRunner, withCommandCi } from './community/ci.ts'
 import { makePrWatchService, watchKey, type CursorTable as PrCursorTable, type PrTable, type PrWatchService, type WatchRef } from './community/pr-watch.ts'
@@ -792,8 +792,9 @@ function snapshotTablesOf(service: WorkbenchService): DomainTables | undefined {
  * and `watch.repos`; when configured they wait (bounded) for the storage
  * domains, resolve the identities once, and ride on the same `log`/disposer
  * conventions as mountP4–P6. The PR watch's runner comes from
- * `fetchGithubRunner(token)` when the github identity names a token env var
- * (fix plan R3: hosts without the `gh` CLI), else it falls back to `gh api`.
+ * `fetchGithubRunner(token)` over HTTPS — with the token when the github identity
+ * names a token env var, anonymously when it does not. `gh` is not needed: a
+ * clean box used to log `unavailable: spawn gh ENOENT` for every PR detail.
  */
 
 /** The three community tables the P2/P3 mounts read out of the opened domains. */
@@ -908,7 +909,7 @@ function mountP2(ctx: Context, options: RowOptions): () => void {
     const identities = await resolveIdentities({ identities: config.identities, env: process.env, now: () => new Date(), log })
     const token = tokenOf(process.env, config.identities.find((entry) => entry.platform === 'github')?.tokenEnv)
     const provider = new GithubProvider({
-      runner: token === undefined ? spawnGhApi : fetchGithubRunner(token),
+      runner: fetchGithubRunner(token),
       intervalMs: config.watch.prPollIntervalMs,
       log,
     })

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ConfigValidationError, validateWorkbenchConfig } from '../contracts/config-validate.ts'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { fetchGithubRunner } from '../packages/agent-cron-dashboard/src/community/github.ts'
 import { createMemoryTables, makePrWatchService, watchKey, type WatchRef, type WatchSource, type WatchUpdate } from '../packages/agent-cron-dashboard/src/community/pr-watch.ts'
 import type { ChangeRequestSnapshot } from '../packages/agent-cron-dashboard/src/community/contract-types.ts'
@@ -129,6 +131,26 @@ describe('fetchGithubRunner (fix plan R3: no gh CLI needed)', () => {
     expect(headers.Authorization).toBe('Bearer ghp_test_token')
     expect(headers.Accept).toContain('application/vnd.github+json')
     vi.unstubAllGlobals()
+  })
+
+  it('works with no token: anonymous call, no Authorization header', async () => {
+    const calls: Array<{ init: RequestInit }> = []
+    vi.stubGlobal('fetch', async (_url: string | URL, init: RequestInit) => {
+      calls.push({ init })
+      return new Response('{"ok":1}', { status: 200 })
+    })
+    const body = await fetchGithubRunner()('repos/a/b/pulls/1')
+    expect(body).toBe('{"ok":1}')
+    const headers = calls[0]?.init.headers as Record<string, string>
+    expect(headers.Authorization).toBeUndefined()
+    expect(headers['User-Agent']).toBe('agent-cron-dashboard')
+    vi.unstubAllGlobals()
+  })
+
+  it('is what the mount uses — no gh binary on a clean box', () => {
+    const source = readFileSync(resolve(import.meta.dirname, '../packages/agent-cron-dashboard/src/index.ts'), 'utf8')
+    expect(source).toContain('runner: fetchGithubRunner(token)')
+    expect(source).not.toContain('token === undefined ? spawnGhApi')
   })
 
   it('throws HTTP <status> on a failure answer (failureOf maps it unchanged)', async () => {

@@ -39,5 +39,10 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
   }
 }

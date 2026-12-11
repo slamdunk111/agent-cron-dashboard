@@ -38,13 +38,17 @@ export const PACKAGES = ['agent-cron-dashboard', 'dsh-forge-gitcode']
  * What to run, in order, given what the machine already has. `needs` names the
  * prerequisite each step is responsible for, so a dry run reads as a checklist.
  */
-export function planSteps({ nodeMajor, hasPnpm, hasDsh, source }) {
+export function planSteps({ nodeMajor, hasPnpm, hasDsh, source, pnpmMajor = 0 }) {
   const steps = []
   steps.push({ id: 'node', needs: 'node', run: null, note: `Node ${String(nodeMajor)} >= ${String(MIN_NODE_MAJOR)}` })
-  if (!hasPnpm) steps.push({ id: 'pnpm', needs: 'pnpm', run: ['npm', ['i', '-g', 'pnpm']], note: 'dsh plugin forwards to pnpm; without it the first add fails' })
-  if (!hasDsh) steps.push({ id: 'dsh', needs: 'dsh', run: ['npm', ['i', '-g', `${DSH_PACKAGE}@latest`]], note: `dsh platform, engines ${DSH_RANGE}` })
+  // Pin the major that was actually measured: pnpm 12 added an approval prompt
+  // for tarball dependencies ("Packages awaiting approval: ...") that reads like
+  // a failure to anyone who has not seen it before.
+  if (!hasPnpm) steps.push({ id: 'pnpm', needs: 'pnpm', run: ['npm', 'i', '-g', 'pnpm@10'], note: 'dsh plugin forwards to pnpm; without it the first add fails' })
+  else if (pnpmMajor >= 12) steps.push({ id: 'pnpm-approval', needs: 'pnpm', run: null, note: `pnpm ${String(pnpmMajor)} asks to approve tarball deps ("Packages awaiting approval"); pnpm approve, or use pnpm@10 — measured with 10` })
+  if (!hasDsh) steps.push({ id: 'dsh', needs: 'dsh', run: ['npm', 'i', '-g', `${DSH_PACKAGE}@latest`], note: `dsh platform, engines ${DSH_RANGE}` })
   for (const name of PACKAGES) {
-    steps.push({ id: `add:${name}`, needs: 'plugin', run: ['dsh', pluginAddArgs(source, name)], note: `install ${name}` })
+    steps.push({ id: `add:${name}`, needs: 'plugin', run: ['dsh', ...pluginAddArgs(source, name)], note: `install ${name}` })
   }
   return steps
 }
@@ -64,7 +68,10 @@ export function pluginAddArgs(source, name, available = []) {
   if (source.kind === 'npm') return ['plugin', '--profile', '__PROFILE__', 'add', name]
   if (source.kind === 'tarball') {
     if (source.path.endsWith('.tgz')) return ['plugin', '--profile', '__PROFILE__', 'add', source.path]
-    return ['plugin', '--profile', '__PROFILE__', 'add', tarballFor(source.path, name, available)]
+    // Without a directory listing (plan time, --dry-run) print the pattern the
+    // run will resolve; the CLI swaps this for the real file before executing.
+    const target = available.length === 0 ? join(source.path, `${name}-*.tgz`) : tarballFor(source.path, name, available)
+    return ['plugin', '--profile', '__PROFILE__', 'add', target]
   }
   return ['plugin', '--profile', '__PROFILE__', 'add', resolve(source.path, name)]
 }
@@ -75,15 +82,17 @@ export function pluginAddArgs(source, name, available = []) {
  * fleet off. This is what "看到数据" means on a fresh machine: real issues and
  * PRs from a public repo, no credentials.
  */
-export function renderProfilePatch({ login = 'octocat', repo = 'https://github.com/octocat/Hello-World', withFleet = false } = {}) {
+export function renderProfilePatch({ login = 'slamdunk111', repo = 'https://github.com/slamdunk111/agent-cron-dashboard', withFleet = false } = {}) {
   const lines = [
     '# Written by scripts/bootstrap.mjs — edit freely.',
     '# 凭据只认环境变量名（tokenEnv），这里不放任何 token 值。',
+    '# 身份写的是本仓库作者：播种只认「这个人开的 open PR」，所以换个公开账号才能看到行。',
     '- id: workbench',
     '  config:',
     '    identities:',
     '      - platform: github',
     `        username: ${login}`,
+    '        tokenEnv: GITHUB_TOKEN          # 建议设上：匿名只有 60 次/小时，两次启动就见底',
     '    watch:',
     '      repos:',
     `        - ${repo}`,
@@ -101,7 +110,10 @@ export function parseArgs(argv) {
     const value = argv[index + 1]
     if (arg === '--profile') { options.profile = value; index += 1 }
     else if (arg === '--source') { options.source = value; index += 1 }
-    else if (arg === '--patch') { options.patch = value; index += 1 }
+    else if (arg === '--patch') {
+      if (value === undefined || value.startsWith('--')) throw new Error('--patch needs a file path, e.g. --patch ./my-cordis.patch.yml (use --demo to generate the demo config instead)')
+      options.patch = value; index += 1
+    }
     else if (arg === '--demo') options.demo = true
     else if (arg === '--dry-run') options.dryRun = true
     else if (arg === '--yes') options.yes = true
@@ -154,7 +166,9 @@ function main(argv) {
     console.error(`node ${process.versions.node} is too old; the dsh loader needs ${String(MIN_NODE_MAJOR)}+`)
     return 1
   }
-  const steps = planSteps({ nodeMajor, hasPnpm: has('pnpm'), hasDsh: has('dsh'), source: options.sourceSpec })
+  const hasPnpm = has('pnpm')
+  const pnpmMajor = hasPnpm ? Number(execFileSync('pnpm', ['-v'], { encoding: 'utf8' }).trim().split('.')[0]) || 0 : 0
+  const steps = planSteps({ nodeMajor, hasPnpm, hasDsh: has('dsh'), source: options.sourceSpec, pnpmMajor })
   console.log(`profile: ${options.profile}   source: ${options.source}${options.dryRun ? '   (dry run)' : ''}`)
   for (const step of steps) {
     console.log(`- ${step.id}: ${step.note}`)
@@ -162,9 +176,10 @@ function main(argv) {
       const available = options.sourceSpec.kind === 'tarball' && !options.sourceSpec.path.endsWith('.tgz')
         ? readdirSync(options.sourceSpec.path)
         : []
-      const argvOut = step.run.map((part) => (part === '__PROFILE__' ? options.profile : part))
-      const name = step.id.startsWith('add:') ? step.id.slice(4) : ''
-      run(argvOut.length > 0 && name !== '' ? argvOut.slice(0, -1).concat(pluginAddArgs(options.sourceSpec, name, available).slice(-1)) : argvOut, options.dryRun)
+      const argv = step.id.startsWith('add:')
+        ? ['dsh', ...pluginAddArgs(options.sourceSpec, step.id.slice('add:'.length), available)]
+        : step.run
+      run(argv.map((part) => (part === '__PROFILE__' ? options.profile : part)), options.dryRun)
     }
   }
 
@@ -198,7 +213,12 @@ function main(argv) {
   console.log('')
   console.log(`next: dsh --profile ${options.profile} web`)
   if (wantsPatch && !options.dryRun) {
-    console.log('first boot watches octocat/Hello-World anonymously — issues and PRs appear within a minute, no token needed.')
+    if (process.env.GITHUB_TOKEN === undefined || process.env.GITHUB_TOKEN === '') {
+      console.log('demo watches slamdunk111/agent-cron-dashboard anonymously: GitHub allows 60 requests/hour per IP, so a couple of boots can hit "HTTP 403 remaining 0".')
+      console.log('export GITHUB_TOKEN=... for a real look; the config already names the variable, no token goes into the file.')
+    } else {
+      console.log('demo watches slamdunk111/agent-cron-dashboard with GITHUB_TOKEN from the environment.')
+    }
     console.log(`for real data: edit ${patchPath} (schema: config.schema.json in the package)`)
 
     return 0
