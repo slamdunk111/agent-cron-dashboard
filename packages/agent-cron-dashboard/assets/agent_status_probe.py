@@ -429,6 +429,9 @@ def _clean_who(value):
         return None
     text = value.strip().strip("：:，,;；()（）\"'")
     text = text.split("\n")[0].strip()
+    # 主控自己干活时台账写的是 master / main / 主控；这是人，不是占位词。
+    if text.lower() in ("master", "main", "lead", "master-agent", "主控", "主控代理", "omo", "harness"):
+        return "主控"
     if len(text) < 2 or text[0] in "-_/.":
         return None
     # 「待派/待定/TBD」是占位词，不是人。当执行者写出来就是撒谎，宁可空着。
@@ -519,16 +522,53 @@ def _verdict_of(path):
     if hits:
         word = hits[-1].upper().replace("-", "_")
         return {"NO_GO": "NO_GO", "CONDITIONAL_GO": "CONDITIONAL_GO"}.get(word, word)
-    loose = re.findall(r"(?im)^\s*(?:verdict|判词|结论)\s*[:：=]\s*\**\s*([^\n]{1,60})", chunk)
+    # 行首常有 🟢/✅/🔴 这类标记，`^\s*` 会把它挡在门外，结论就整行读不到。
+    loose = re.findall(r"(?im)^[^\w\n]{0,4}\s*(?:verdict|判词|结论)\s*[:：=]\s*\**\s*([^\n]{1,60})", chunk)
     if not loose:
         return None
     raw = loose[-1].strip().strip("*").strip()
     for word in ("NO_GO", "REJECT", "CONDITIONAL_GO", "GO"):
         if raw.upper().startswith(word):
             return word
+    if "未定谳" in raw:
+        return "未定谳"
+    if "有条件" in raw:
+        return "GO(有条件)"
+    if re.search(r"不通过|未通过|不合格|驳回|退回", raw):
+        return "NO_GO"
+    if re.search(r"通过|可以执行", raw):
+        return "GO"
     # 非标准判词只留结论词，括号里的论证留给交付件本身。
     head = re.split(r"[（(；;，,]", raw, 1)[0].strip()
     return head[:12] if head else None
+
+
+NAME_VERDICT_RE = re.compile(
+    r"(REJECT|NO[_-]?GO|GO\s*[（(]\s*有条件\s*[)）]|CONDITIONAL[_-]?GO|未定谳)",
+    re.I,
+)
+
+
+def _verdict_of_name(name):
+    """评审件名本身常常就是判词：plan-v2(R1)—REJECT.md、plan-v7(R7)—GO(有条件).md。
+
+    正文没写 VERDICT 行的时候，判词就只剩名字这一处，别读漏。
+    """
+    if not isinstance(name, str) or name == "":
+        return None
+    stem = os.path.basename(name)
+    hit = NAME_VERDICT_RE.search(stem)
+    if not hit:
+        return None
+    word = hit.group(1)
+    upper = word.upper().replace("-", "_").replace(" ", "")
+    if upper in ("REJECT", "NO_GO"):
+        return upper
+    if upper.startswith("CONDITIONAL") or "有条件" in word:
+        return "GO(有条件)"
+    if word == "未定谳":
+        return "未定谳"
+    return "GO"
 
 
 def _ms_of_iso(text):
@@ -539,6 +579,16 @@ def _ms_of_iso(text):
         return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000
     except ValueError:
         return None
+
+
+STEP_LABELS = {
+    "plan": "写 plan",
+    "dual": "双精度评审",
+    "review": "外审",
+    "impl": "实施",
+    "report": "批报告",
+    "pr": "PR",
+}
 
 
 def stage_digest(cwd, home, at_ms, since_ms=None):
@@ -676,7 +726,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                 "name": name,
                 "at": _rel_time(stamp * 1000, at_ms),
                 "who": who,
-                "verdict": _clean_verdict(verdict),
+                "verdict": _clean_verdict(verdict) or _verdict_of_name(name),
             })
         if batch == "":
             batch = _batch_of(os.path.basename(path))
@@ -762,10 +812,11 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                 steps[sid].append({
                     "src": "ledger",
                     "st": str(row.get("status") or ""),
-                    "name": _out_name(outs[0]) if outs else "",
+                    # 台账行没写交付件名时，用这一步的中文名，别让前端出现一条无名空白。
+                    "name": (_out_name(outs[0]) if outs else "") or STEP_LABELS.get(sid, sid),
                     "at": _rel_time(stamp_ms, at_ms) if stamp_ms else "",
                     "who": _clean_who(row.get("who")) or _clean_who(row.get("model")),
-                    "verdict": _clean_verdict(row.get("verdict")),
+                    "verdict": _clean_verdict(row.get("verdict")) or _verdict_of_name(outs[0] if outs else ""),
                 })
             # 台账已判 pending 的步，文件兜底前面可能已经填过，这里回删：
             # 看板宁可显示「刚开工」，也不许把草稿画成已完成。
@@ -842,7 +893,7 @@ def stage_digest(cwd, home, at_ms, since_ms=None):
                         continue
                     steps[step].append({"src": "file", "name": name, "at": _rel_time(stamp * 1000, at_ms),
                                         "who": _who_of_name(name) or _who_of_file(path) or ("主控" if step == "pr" else None),
-                                        "verdict": _clean_verdict(_verdict_of(path))})
+                                        "verdict": _clean_verdict(_verdict_of(path)) or _verdict_of_name(name)})
 
     for key in steps:
         # 台账是权威：同一批里台账条目永远排在前，扫描/旧 json 只补台账没覆盖的步。
@@ -1480,6 +1531,8 @@ STAGES = [
     ("report", "批报告审核"),
     ("pr", "提交 PR"),
 ]
+# 会话 digest 的步名与台账的步名有一处不同：impl vs implement。
+DIGEST_STAGE_IDS = {"plan": "plan", "dual": "dual", "review": "review", "impl": "implement", "report": "report", "pr": "pr"}
 
 RULES = [
     ("report", re.compile(r"批报告|报告外审|报告\s*R\d|batch-report|report-draft")),
@@ -1720,6 +1773,90 @@ def parse(path):
 
 
 
+def digest_batches(collab, at_ms):
+    """会话 digest 就是这一批的六步台账：主控没写 md 时，campaign 从这里补齐。
+
+    只补 48 小时内还有动静的批，标 inferred，明说它不是手写台账。
+    """
+    digest_to_stage = {}
+    for key, stage_id in DIGEST_STAGE_IDS.items():
+        digest_to_stage.setdefault(stage_id, key)
+    out = []
+    for lead in (collab or {}).get("leads") or []:
+        if not isinstance(lead, dict):
+            continue
+        digest = lead.get("digest")
+        if isinstance(digest, str):
+            try:
+                digest = json.loads(digest)
+            except ValueError:
+                digest = None
+        if not isinstance(digest, dict):
+            continue
+        batch = str(digest.get("batch") or "").strip()
+        if batch == "":
+            continue
+        steps = digest.get("steps") if isinstance(digest.get("steps"), dict) else {}
+        stamp_ms = _ms_of_iso(lead.get("lastActivityAt") or "") or at_ms
+        age = round((at_ms - stamp_ms) / 3600000.0, 1)
+        if age > 48:
+            continue
+        stages = []
+        last_touched = None
+        running = None
+        for stage_id, label in STAGES:
+            items = steps.get(digest_to_stage.get(stage_id, stage_id)) or []
+            head = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+            if head is None:
+                status = "pending"
+            elif str(head.get("st") or "") == "running":
+                status = "running"
+                running = stage_id
+            else:
+                status = "done"
+            if status != "pending":
+                last_touched = stage_id
+            stages.append({
+                "id": stage_id,
+                "label": label,
+                "status": status,
+                "rows": 1 if head else 0,
+                "rounds": 1 if head else 0,
+                "findings": {"p0": 0, "p1": 0, "p2": 0, "p3": 0},
+                "executors": [head.get("who")] if head and head.get("who") else [],
+                "at": (head.get("at") if head else None),
+                "spentSec": None,
+                "evidence": (head.get("name") if head else None),
+                "urls": [],
+                "ownerGo": False,
+            })
+        out.append({
+            "batch": batch,
+            "file": batch,
+            "current": running or last_touched or "plan",
+            "rows": sum(1 for stage in stages if stage["rows"]),
+            "stages": stages,
+            "revise": [],
+            "prs": [],
+            "inferred": True,
+            "source": "session-digest",
+            "title": digest.get("title"),
+            "kind": digest.get("kind") or "",
+            "updatedAt": iso_of_ms(int(stamp_ms)),
+            "ageHours": age,
+        })
+    out.sort(key=lambda row: row.get("updatedAt") or "", reverse=True)
+    # 同一批在多台机/多条会话里都可能有 digest：只留最新的一条。
+    seen = set()
+    kept = []
+    for row in out:
+        if row["batch"] in seen:
+            continue
+        seen.add(row["batch"])
+        kept.append(row)
+    return kept[:6]
+
+
 def evidence_section(home, at_ms):
     """No 主控台账 on this machine: still report what it dropped, as an inferred batch."""
     fresh = []
@@ -1810,6 +1947,18 @@ def build_report(engines, machine, scan, at_ms, collab=None, ledger=None):
             break
         engines[longest]["sessions"].pop()
         report["truncated"] = True
+    # 手写台账常落后半天：会话 digest 里同一批的六步是更新的，按批号补齐，别覆盖台账。
+    digest_rows = digest_batches(report["collab"], at_ms)
+    if digest_rows:
+        # 有细颗粒的批号以后，那些按「提示词/质量报告」粗推断的 .md 行就是重复噪声。
+        kept_ledger = [
+            item for item in report["ledger"].get("batches") or []
+            if not (item.get("inferred") and str(item.get("batch") or "").endswith(".md"))
+        ]
+        have = {str(item.get("batch") or "") for item in kept_ledger}
+        extra = [row for row in digest_rows if row["batch"] not in have]
+        report["ledger"]["batches"] = extra + kept_ledger
+        report["ledger"]["present"] = True
     # The ledgers are the last thing to give: drop the oldest batch, never the
     # current one, if the payload is still over the cap.
     batches = report["ledger"].get("batches") or []
@@ -1897,6 +2046,58 @@ def selftest(argv):
         checks.append(("no-user-write", before == after))
         checks.append(("engine-exe-match", engine_process_present([{"pid": 1, "exe": "opencode"}], "opencode")))
         checks.append(("pid-alive-shape", pid_alive(None) is False))
+        # 看板 digest：判词可以只写在评审件名上（plan-v2(R1)—REJECT.md 这种），
+        # 台账里的 who 会写成 master，台账行也可能没有交付件名。
+        digest_home = os.path.join(home, "digest")
+        cwd_d = os.path.join(digest_home, "repo")
+        plans_d = os.path.join(cwd_d, ".omo", "plans")
+        evidence_d = os.path.join(cwd_d, ".omo", "evidence", "ut-fix-wave")
+        os.makedirs(plans_d)
+        os.makedirs(evidence_d)
+        with open(os.path.join(plans_d, "ut-fix-wave.md"), "w", encoding="utf-8") as handle:
+            handle.write("# ut-fix-wave\n")
+        with open(os.path.join(evidence_d, "plan-v2(R1)—REJECT.md"), "w", encoding="utf-8") as handle:
+            handle.write("评审意见正文，没有 VERDICT 行。\n")
+        with open(os.path.join(evidence_d, "plan-v7(R7)—GO(有条件).md"), "w", encoding="utf-8") as handle:
+            handle.write("外审正文，也没有判词行。\n")
+        with open(os.path.join(plans_d, "ut-fix-wave.review.json"), "w", encoding="utf-8") as handle:
+            json.dump({"batch": "ut-fix-wave", "gates": {
+                "momus": {"engine": "momus", "verdict": None, "note": os.path.join(evidence_d, "plan-v2(R1)—REJECT.md")},
+                "plan_review": {"engine": "plan-review", "verdict": None, "note": os.path.join(evidence_d, "plan-v7(R7)—GO(有条件).md")},
+            }}, handle)
+        with open(os.path.join(evidence_d, "steps.json"), "w", encoding="utf-8") as handle:
+            json.dump({"batch": "ut-fix-wave", "steps": [
+                {"id": "plan", "status": "done", "who": "master", "verdict": "GO", "outputs": ["ut-fix-wave.md"]},
+                {"id": "dual", "status": "stopped", "who": "master", "verdict": "未定谳", "outputs": []},
+            ]}, handle)
+        digest = json.loads(stage_digest(cwd_d, digest_home, at) or "{}")
+        digest_steps = digest.get("steps") or {}
+        digest_dual = digest_steps.get("dual") or []
+        digest_review = digest_steps.get("review") or []
+        checks.append(("digest-verdict-from-name", any(item.get("verdict") == "REJECT" for item in digest_dual)))
+        checks.append(("digest-conditional-go", any(item.get("verdict") == "GO(有条件)" for item in digest_review)))
+        digest_ledger = [item for item in digest_dual if item.get("src") == "ledger"]
+        checks.append(("digest-master-is-lead", bool(digest_ledger) and all(item.get("who") == "主控" for item in digest_ledger)))
+        checks.append(("digest-ledger-named", bool(digest_ledger) and all(item.get("name") for item in digest_ledger)))
+        # plan 校验报告把判词写在「🟢 结论: …通过…」这种带 emoji 的行上，行首不是空白也要认。
+        validate = os.path.join(evidence_d, "plan-validate-r6.txt")
+        with open(validate, "w", encoding="utf-8") as handle:
+            handle.write("🟢 结论: Plan 通过所有硬性检查，可以执行\n")
+        checks.append(("digest-verdict-emoji-line", _verdict_of(validate) == "GO"))
+        # 主控没写「主控台账」md，但会话 digest 里六步齐全；campaign 不能因此停在上一批。
+        fake_collab = {"leads": [{
+            "sessionId": "s-digest", "machine": "gmk",
+            "lastActivityAt": iso_of_ms(at - 3600 * 1000),
+            "digest": json.dumps({"batch": "r9f03-hook-activate", "kind": "heavy", "steps": {
+                "plan": [{"name": "r9f03-hook-activate.md", "at": "12-11 07:55", "who": "主控", "verdict": None}],
+                "dual": [{"name": "dual-fwd.md", "at": "12-11 08:00", "who": "doubao", "verdict": "REJECT", "st": "running"}],
+            }}, ensure_ascii=False),
+        }]}
+        from_digest = digest_batches(fake_collab, at)
+        checks.append(("campaign-from-digest", bool(from_digest)
+                       and from_digest[0].get("batch") == "r9f03-hook-activate"
+                       and from_digest[0].get("current") == "dual"))
+
         # 41 sessions must be cut to 40 with a named truncation flag.
         many = {"omo": {"present": True, "sessions": [{"id": "x%d" % index} for index in range(41)]}}
         capped = build_report(dict(many), "selftest", [], at)
