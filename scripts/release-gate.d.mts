@@ -1,0 +1,20 @@
+export declare const REQUIRED_INSTALL: string[]
+export declare const REQUIRED_DUMP: string[]
+export declare const REQUIRED_BOOT: string[]
+export declare const FORBIDDEN: string[]
+
+export declare function judgeGate(captured: { installLog: string; dumpConfig: string; bootLog: string }): {
+  ok: boolean
+  problems: string[]
+}
+
+export declare function packDir(dir: string): string
+
+export declare function runGate(options?: {
+  dirs?: string[]
+  host?: string
+  image?: string
+  keep?: boolean
+  bootSeconds?: number
+  log?: (line: string) => void
+}): { ok: boolean; problems: string[]; installLog: string; dumpConfig: string; bootLog: string }

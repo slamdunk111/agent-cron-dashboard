@@ -19,9 +19,14 @@
  * Usage:
  *   node scripts/pack-npm.mjs                 # build + materialise the dirs
  *   node scripts/pack-npm.mjs --pack          # ... and `npm pack` each one
- *   node scripts/pack-npm.mjs --publish       # ... and `npm publish` each one
+ *   node scripts/pack-npm.mjs --publish       # ... gate on a clean container, then `npm publish`
+ *
+ * `--publish` refuses to publish until `scripts/release-gate.mjs` has installed
+ * these same tarballs on a fresh container and seen the board boot. `--skip-gate`
+ * exists for an emergency and prints what you just skipped.
  */
 import { execFileSync } from 'node:child_process'
+import { runGate } from './release-gate.mjs'
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -80,6 +85,20 @@ function main() {
     writeFileSync(resolve(out, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
     built.push(out)
     console.log(`materialised ${source.name}@${source.version} -> ${out.slice(root.length + 1)}`)
+  }
+
+  if (mode === 'publish') {
+    const skip = process.argv.includes('--skip-gate')
+    if (skip) {
+      console.log('WARNING: --skip-gate — publishing without installing the tarballs on a clean machine')
+    } else {
+      console.log('release gate: installing these tarballs on a clean container first')
+      const verdict = runGate({ dirs: built })
+      if (!verdict.ok) {
+        console.error('release gate failed; nothing was published')
+        process.exit(1)
+      }
+    }
   }
 
   if (mode !== 'materialise') {

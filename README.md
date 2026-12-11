@@ -111,6 +111,18 @@ dsh --profile demo web
 
 npm 包由 `node scripts/pack-npm.mjs`（`--pack` / `--publish`）从 `build/` 产出，和 `install_bundle` 用的是同一份 esbuild 产物，所以两条路不会跑偏。
 
+### 发布前必须过闸门
+
+`--publish` 现在会先跑 `scripts/release-gate.mjs`：把这批 tarball 拷进一台构建机上的干净容器，`bootstrap --demo` 真装一遍、`dsh web` 起一分钟，然后读日志。装不上、包里的探针丢了、干净机器上缺 `gh`、pnpm 缺 peer，任何一条命中就 `exit 1`，一个字节都不会发出去。
+
+```bash
+export RELEASE_GATE_HOST=<构建机的 ssh 别名>     # 只需要一台能跑 docker 的机器
+node scripts/pack-npm.mjs --publish              # 先过闸门，再 npm publish
+node scripts/release-gate.mjs --dry-run          # 只看它打算干什么
+```
+
+这条闸门是补上两次踩雷的教训：0.2.0 是源码投放装不上，0.2.1 的探针没进 `files`、PR 详情还偷偷依赖 `gh`。两次都是第一个装它的人发现的。`--skip-gate` 只在真出事时用，会打一行警告。
+
 ## 两个发布包
 
 | 包 | 角色 | 现状 |

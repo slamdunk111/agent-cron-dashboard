@@ -8,6 +8,7 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 ### Added
 
+- `scripts/release-gate.mjs`：发布前的闸门。把 `npm pack` 出来的 tarball 拷进远程构建机上的干净容器，`bootstrap --demo` 真装、`dsh web` 起一分钟，然后按日志判定：`- verify: dsh plugin rows in seat`、两行 `--dump-config`、`storage domains opened`、`poll platform=github` 必须在；`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` / `spawn gh ENOENT` / `missing peer` / 探针缺失 / `npm error code` 任何一条出现即失败。`pack-npm.mjs --publish` 已经接上，闸门不过就不发。
 - `scripts/bootstrap.mjs`：一条命令按固定顺序装好 Node 之外的三个东西（pnpm → dsh 平台 → profile → 两个包 → 配置 → 自检）。支持 `npm` / `tarball:<目录>` / `dir:<构建目录>` 三种来源，`--demo` 写一份不带 token 的最小配置，`--dry-run` 只打印计划。
 - `--demo` 的默认身份与仓库换成「本项目自己的公开仓 + 仓库作者」：播种只认这个身份开的 open PR，换别的账号会永远是 0 行，README / `docs/demo.md` 里把这一点和「本仓 12 个 PR 全合了所以 open 是 0」写清楚了。
 - `scripts/pack-npm.mjs`：从 `build/` 产出可发布目录，`--pack` / `--publish` 两档。
