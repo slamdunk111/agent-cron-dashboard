@@ -101,7 +101,7 @@ describe('ssh executor (P9 probe shape)', () => {
 
   it('builds `python3 -` and feeds the script on stdin, with the probe deadline', async () => {
     const calls: Array<{ args: string[]; timeoutMs: number; stdin?: string }> = []
-    const run = makeRunRemote({ host: 'gmk' }, {
+    const run = makeRunRemote({ host: 'node-a' }, {
       spawn: async (_command, args, timeoutMs, _signal, stdin) => {
         calls.push({ args: [...args], timeoutMs, stdin })
         return { code: 0, stdout: '{"engines":{}}', stderr: '' }
@@ -117,7 +117,7 @@ describe('ssh executor (P9 probe shape)', () => {
 
   it('refuses a missing stdin body before spawning', async () => {
     let spawned = false
-    const run = makeRunRemote({ host: 'gmk' }, { spawn: async () => { spawned = true; return { code: 0, stdout: '', stderr: '' } } })
+    const run = makeRunRemote({ host: 'node-a' }, { spawn: async () => { spawned = true; return { code: 0, stdout: '', stderr: '' } } })
     await expect(run({ kind: 'probe-exec', script: '   ', args: [], timeoutMs: 1 })).rejects.toThrow(/stdin/)
     expect(spawned).toBe(false)
   })

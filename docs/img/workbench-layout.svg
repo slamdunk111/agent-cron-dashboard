@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" font-family="-apple-system, 'PingFang SC', 'Noto Sans CJK SC', sans-serif">
+  <rect width="760" height="420" fill="#ffffff"/>
+
+  <text x="24" y="30" font-size="17" font-weight="600" fill="#1f2329">工作台长什么样（结构示意，不是截图）</text>
+  <text x="24" y="50" font-size="12" fill="#646a73">左栏是宿主侧栏，右侧五个页签是本插件挂上去的；没有数据时每块都会写“为什么空”</text>
+
+  <rect x="24" y="66" width="130" height="300" rx="8" fill="#f2f3f5" stroke="#c9cdd4"/>
+  <text x="40" y="90" font-size="12" font-weight="600" fill="#646a73">宿主侧栏</text>
+  <rect x="36" y="102" width="106" height="30" rx="6" fill="#e8f0fe" stroke="#8fb3f0"/>
+  <text x="48" y="122" font-size="12" font-weight="600" fill="#1f2329">工作台</text>
+  <text x="44" y="156" font-size="12" fill="#8a9099">会话</text>
+  <text x="44" y="180" font-size="12" fill="#8a9099">设置</text>
+
+  <rect x="170" y="66" width="566" height="300" rx="8" fill="#ffffff" stroke="#c9cdd4"/>
+  <g font-size="12">
+    <rect x="184" y="80" width="86" height="26" rx="13" fill="#f2f3f5" stroke="#c9cdd4"/>
+    <text x="198" y="98" fill="#1f2329">社区 PR</text>
+    <rect x="276" y="80" width="86" height="26" rx="13" fill="#f2f3f5" stroke="#c9cdd4"/>
+    <text x="290" y="98" fill="#1f2329">社区 Issue</text>
+    <rect x="368" y="80" width="66" height="26" rx="13" fill="#f2f3f5" stroke="#c9cdd4"/>
+    <text x="380" y="98" fill="#1f2329">巡检</text>
+    <rect x="440" y="80" width="86" height="26" rx="13" fill="#e8f0fe" stroke="#8fb3f0"/>
+    <text x="452" y="98" font-weight="600" fill="#1f2329">作战全景</text>
+    <rect x="532" y="80" width="86" height="26" rx="13" fill="#f2f3f5" stroke="#c9cdd4"/>
+    <text x="544" y="98" fill="#1f2329">协同连线</text>
+  </g>
+
+  <text x="184" y="132" font-size="12" fill="#646a73">每台机一条泳道，一条批一个块；读 .omo 台账，缺步如实标“没留记录”</text>
+
+  <g>
+    <rect x="184" y="144" width="256" height="96" rx="6" fill="#ffffff" stroke="#dfe2e8"/>
+    <text x="196" y="166" font-size="12" font-weight="600" fill="#1f2329">node-a · 批 b-2026-12-12</text>
+    <g fill="#dfe2e8">
+      <rect x="196" y="176" width="52" height="8" rx="4" fill="#8fb3f0"/>
+      <rect x="252" y="176" width="52" height="8" rx="4"/>
+      <rect x="308" y="176" width="52" height="8" rx="4"/>
+      <rect x="364" y="176" width="52" height="8" rx="4"/>
+    </g>
+    <text x="196" y="204" font-size="11" fill="#646a73">开单 → 派单 → 实施 → 收口（哪步缺就空着）</text>
+    <text x="196" y="224" font-size="11" fill="#8a9099">轻派单 2 · 重派单 1 · 超预算 0</text>
+
+    <rect x="452" y="144" width="270" height="96" rx="6" fill="#ffffff" stroke="#dfe2e8"/>
+    <text x="464" y="166" font-size="12" font-weight="600" fill="#1f2329">node-b · 只有会话，没台账</text>
+    <text x="464" y="190" font-size="11" fill="#646a73">主控 1 · worker 3</text>
+    <text x="464" y="210" font-size="11" fill="#8a9099">按探针报的会话推出来，标“推断”</text>
+
+    <rect x="184" y="252" width="538" height="98" rx="6" fill="#f7f8fa" stroke="#dfe2e8"/>
+    <text x="196" y="274" font-size="12" font-weight="600" fill="#1f2329">空的时候写清楚为什么空</text>
+    <text x="196" y="296" font-size="11" fill="#646a73">p2 idle: identities[] or watch.repos[] is empty（没填仓库）</text>
+    <text x="196" y="314" font-size="11" fill="#646a73">p9: the agent-status probe asset is missing（包里少了探针，0.2.0 就是这样）</text>
+    <text x="196" y="332" font-size="11" fill="#646a73">identity gitcode state=down message="no usable GitCode token"（没配 GITCODE_TOKEN）</text>
+  </g>
+
+  <text x="24" y="392" font-size="11" fill="#8a9099">数据来自三处：GitHub / GitCode 的 PR·Issue，各机的定时任务（fleet），各机的 agent 会话探针（ssh + python3）。</text>
+</svg>

@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+/**
+ * One-command install for the workbench plugin.
+ *
+ * `dsh plugin` forwards its arguments to the pnpm that lives inside a profile,
+ * so a machine with only Node installed fails at the first `add` with
+ * `pnpm was not found`. This script makes the order explicit and checks it:
+ *
+ *   1. Node >= 22                    (the loader needs `import()` of ESM)
+ *   2. pnpm on PATH                  (`npm i -g pnpm`; dsh shells out to it)
+ *   3. dsh itself                    (`npm i -g @deepseek-ai/dsh`)
+ *   4. a profile                     (`dsh plugin --profile <p> install`)
+ *   5. the two packages              (`dsh plugin --profile <p> add <where>`)
+ *   6. a config (optional)           (`--demo` writes a token-free sample)
+ *   7. verification                  (`--dump-config` must show both rows)
+ *
+ * Usage:
+ *   node scripts/bootstrap.mjs --profile workbench --demo
+ *   node scripts/bootstrap.mjs --source tarball:./agent-cron-dashboard-0.2.1.tgz
+ *   node scripts/bootstrap.mjs --source dir:build/packages/agent-cron-dashboard
+ *   node scripts/bootstrap.mjs --dry-run            # print the plan only
+ *
+ * The pure half (`planSteps`, `renderProfilePatch`, `parseArgs`) is covered by
+ * `test/bootstrap-plan.test.ts`; nothing there touches the network.
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const MIN_NODE_MAJOR = 22
+export const DSH_PACKAGE = '@deepseek-ai/dsh'
+export const DSH_RANGE = '>=0.2.2-rc.1 <0.3'
+export const PACKAGES = ['agent-cron-dashboard', 'dsh-forge-gitcode']
+
+/**
+ * What to run, in order, given what the machine already has. `needs` names the
+ * prerequisite each step is responsible for, so a dry run reads as a checklist.
+ */
+export function planSteps({ nodeMajor, hasPnpm, hasDsh, source }) {
+  const steps = []
+  steps.push({ id: 'node', needs: 'node', run: null, note: `Node ${String(nodeMajor)} >= ${String(MIN_NODE_MAJOR)}` })
+  if (!hasPnpm) steps.push({ id: 'pnpm', needs: 'pnpm', run: ['npm', ['i', '-g', 'pnpm']], note: 'dsh plugin forwards to pnpm; without it the first add fails' })
+  if (!hasDsh) steps.push({ id: 'dsh', needs: 'dsh', run: ['npm', ['i', '-g', `${DSH_PACKAGE}@latest`]], note: `dsh platform, engines ${DSH_RANGE}` })
+  for (const name of PACKAGES) {
+    steps.push({ id: `add:${name}`, needs: 'plugin', run: ['dsh', pluginAddArgs(source, name)], note: `install ${name}` })
+  }
+  return steps
+}
+
+/**
+ * The tarball for one package inside a directory of tarballs. `npm pack` names
+ * them `<name>-<version>.tgz`, so the version never has to be hardcoded here.
+ */
+export function tarballFor(dir, name, available) {
+  const match = available.filter((file) => file.startsWith(`${name}-`) && file.endsWith('.tgz')).sort().pop()
+  if (match === undefined) throw new Error(`no ${name}-*.tgz in ${dir}`)
+  return join(dir, match)
+}
+
+/** `dsh plugin --profile <p> add <target>` — the target depends on the source form. */
+export function pluginAddArgs(source, name, available = []) {
+  if (source.kind === 'npm') return ['plugin', '--profile', '__PROFILE__', 'add', name]
+  if (source.kind === 'tarball') {
+    if (source.path.endsWith('.tgz')) return ['plugin', '--profile', '__PROFILE__', 'add', source.path]
+    return ['plugin', '--profile', '__PROFILE__', 'add', tarballFor(source.path, name, available)]
+  }
+  return ['plugin', '--profile', '__PROFILE__', 'add', resolve(source.path, name)]
+}
+
+/**
+ * A config a stranger can actually run: one public repo over anonymous GitHub
+ * (no token value anywhere — `tokenEnv` names an env var, it never holds one),
+ * fleet off. This is what "看到数据" means on a fresh machine: real issues and
+ * PRs from a public repo, no credentials.
+ */
+export function renderProfilePatch({ login = 'octocat', repo = 'https://github.com/octocat/Hello-World', withFleet = false } = {}) {
+  const lines = [
+    '# Written by scripts/bootstrap.mjs — edit freely.',
+    '# 凭据只认环境变量名（tokenEnv），这里不放任何 token 值。',
+    '- id: workbench',
+    '  config:',
+    '    identities:',
+    '      - platform: github',
+    `        username: ${login}`,
+    '    watch:',
+    '      repos:',
+    `        - ${repo}`,
+  ]
+  if (withFleet) {
+    lines.push('    withFleet: true', '    fleet:', '      - id: local-host', '        kind: agent-status-ssh', '        ssh:', '          host: 127.0.0.1')
+  }
+  return `${lines.join('\n')}\n`
+}
+
+export function parseArgs(argv) {
+  const options = { profile: 'workbench', source: 'npm', demo: false, dryRun: false, patch: '', yes: false }
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    const value = argv[index + 1]
+    if (arg === '--profile') { options.profile = value; index += 1 }
+    else if (arg === '--source') { options.source = value; index += 1 }
+    else if (arg === '--patch') { options.patch = value; index += 1 }
+    else if (arg === '--demo') options.demo = true
+    else if (arg === '--dry-run') options.dryRun = true
+    else if (arg === '--yes') options.yes = true
+    else if (arg === '--help' || arg === '-h') options.help = true
+    else throw new Error(`unknown argument: ${arg}`)
+  }
+  options.sourceSpec = parseSource(options.source)
+  return options
+}
+
+/** `npm` | `tarball:<path>` | `dir:<path>` — anything else is a typo, not a guess. */
+export function parseSource(spec) {
+  if (spec === 'npm') return { kind: 'npm' }
+  if (spec.startsWith('tarball:')) {
+    const path = spec.slice('tarball:'.length)
+    if (path === '') throw new Error('--source tarball: needs a path')
+    return { kind: 'tarball', path }
+  }
+  if (spec.startsWith('dir:')) {
+    const path = spec.slice('dir:'.length)
+    if (path === '') throw new Error('--source dir: needs a path')
+    return { kind: 'dir', path }
+  }
+  throw new Error(`--source must be npm, tarball:<path> or dir:<path> (got ${spec})`)
+}
+
+function has(binary) {
+  try {
+    execFileSync('sh', ['-c', `command -v ${binary}`], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function run(argv, dryRun) {
+  const line = argv.join(' ')
+  console.log(`  $ ${line}`)
+  if (!dryRun) execFileSync(argv[0], argv.slice(1), { stdio: 'inherit' })
+}
+
+function main(argv) {
+  const options = parseArgs(argv)
+  if (options.help) {
+    console.log('usage: node scripts/bootstrap.mjs [--profile <p>] [--source npm|tarball:<path>|dir:<path>] [--demo] [--patch <file>] [--dry-run]')
+    return 0
+  }
+  const nodeMajor = Number(process.versions.node.split('.')[0])
+  if (nodeMajor < MIN_NODE_MAJOR) {
+    console.error(`node ${process.versions.node} is too old; the dsh loader needs ${String(MIN_NODE_MAJOR)}+`)
+    return 1
+  }
+  const steps = planSteps({ nodeMajor, hasPnpm: has('pnpm'), hasDsh: has('dsh'), source: options.sourceSpec })
+  console.log(`profile: ${options.profile}   source: ${options.source}${options.dryRun ? '   (dry run)' : ''}`)
+  for (const step of steps) {
+    console.log(`- ${step.id}: ${step.note}`)
+    if (step.run !== null) {
+      const available = options.sourceSpec.kind === 'tarball' && !options.sourceSpec.path.endsWith('.tgz')
+        ? readdirSync(options.sourceSpec.path)
+        : []
+      const argvOut = step.run.map((part) => (part === '__PROFILE__' ? options.profile : part))
+      const name = step.id.startsWith('add:') ? step.id.slice(4) : ''
+      run(argvOut.length > 0 && name !== '' ? argvOut.slice(0, -1).concat(pluginAddArgs(options.sourceSpec, name, available).slice(-1)) : argvOut, options.dryRun)
+    }
+  }
+
+  const profileDir = resolve(homedir(), '.dsh', 'profiles', options.profile)
+  const patchPath = resolve(profileDir, 'cordis.patch.yml')
+  const wantsPatch = options.demo || options.patch !== ''
+  if (wantsPatch) {
+    console.log(`- config: ${patchPath}`)
+    if (!options.dryRun) {
+      if (options.patch !== '') {
+        if (!existsSync(options.patch)) throw new Error(`--patch file not found: ${options.patch}`)
+        mkdirSync(dirname(patchPath), { recursive: true })
+        writeFileSync(patchPath, execFileSync('cat', [options.patch], { encoding: 'utf8' }))
+      } else {
+        mkdirSync(dirname(patchPath), { recursive: true })
+        writeFileSync(patchPath, renderProfilePatch({ withFleet: false }))
+      }
+    }
+  }
+
+  console.log('- verify: dsh plugin rows in seat')
+  if (!options.dryRun) {
+    const dumped = execFileSync('dsh', ['--profile', options.profile, '--dump-config'], { encoding: 'utf8' })
+    const missing = PACKAGES.filter((name) => !dumped.includes(`name: ${name}`))
+    if (missing.length > 0) {
+      console.error(`plugin rows missing from the profile: ${missing.join(', ')}`)
+      return 1
+    }
+  }
+
+  console.log('')
+  console.log(`next: dsh --profile ${options.profile} web`)
+  if (wantsPatch && !options.dryRun) {
+    console.log('first boot watches octocat/Hello-World anonymously — issues and PRs appear within a minute, no token needed.')
+    console.log(`for real data: edit ${patchPath} (schema: config.schema.json in the package)`)
+
+    return 0
+  }
+  console.log(`config: ${patchPath} is still empty — the board stays blank until identities / watch.repos are filled (see config.schema.json).`)
+  return 0
+}
+
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+}

@@ -27,7 +27,7 @@ import type { ErrorEntry, ErrorSeverity, FleetJob, FleetRun, FleetRunStatus, Fle
 import type { SourceHealth } from '../../../../contracts/records.ts'
 import type { RunRemote } from './ssh-exec.ts'
 
-/** Per-engine deadline (macmini carries a 1.8GB database; 详设 §5.1). */
+/** Per-engine deadline (node-c carries a 1.8GB database; 详设 §5.1). */
 export const PROBE_TIMEOUT_MS = 45_000
 /** Probe arguments are fixed; the host never composes them from user input. */
 export const PROBE_ARGS = ['--engine=all'] as const
@@ -364,7 +364,7 @@ export class AgentStatusSshAdapter implements FleetSource {
   /** Job per engine; the slot status is the most severe state of the round. */
   /**
    * No cron jobs here: an agent-status source measures *sessions*, and its
-   * three engine rows (`omo (gmk)`, `opencode (gmk)`, …) were never jobs — they
+   * three engine rows (`omo (node-a)`, `opencode (node-a)`, …) were never jobs — they
    * filled 巡检任务详情 with names that said nothing and a plan column of dashes.
    * Engine health lives in the source-health table instead.
    */

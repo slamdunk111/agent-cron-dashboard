@@ -42,7 +42,7 @@ describe('typed validator (mirror of contracts/config.schema.json; the JSON Sche
   it('rejects a token literal with a stable error class and path', () => {
     let raised: unknown
     try {
-      validateWorkbenchConfig({ identities: [{ platform: 'gitcode', username: 'nawenyu', token: 'glpat-abcdefghijklmnop' }] })
+      validateWorkbenchConfig({ identities: [{ platform: 'gitcode', username: 'octocat', token: 'glpat-abcdefghijklmnop' }] })
     } catch (error) {
       raised = error
     }
@@ -123,19 +123,19 @@ describe('schemastery decode → typed validator roundtrip', () => {
   it('omits the optional paths object instead of materialising {} (agent-status-ssh still activates)', () => {
     const decoded = decode({
       withFleet: true,
-      fleet: [{ id: 'agent-gmk', kind: 'agent-status-ssh', ssh: { host: 'gmk' } }],
+      fleet: [{ id: 'agent-node-a', kind: 'agent-status-ssh', ssh: { host: 'node-a' } }],
     }) as { fleet: Record<string, unknown>[] }
     expect(decoded.fleet[0]).not.toHaveProperty('paths')
     expect(verdict(decoded).ok).toBe(true)
   })
 
   it('keeps a provided paths object and still requires state for jiuwenswarm-local', () => {
-    const provided = decode({ fleet: [{ id: 'jiuwen-gmk', kind: 'jiuwenswarm-local', paths: { state: '~/.jiuwenswarm' } }] }) as {
+    const provided = decode({ fleet: [{ id: 'jiuwen-node-a', kind: 'jiuwenswarm-local', paths: { state: '~/.jiuwenswarm' } }] }) as {
       fleet: Record<string, unknown>[]
     }
     expect(provided.fleet[0]?.paths).toEqual({ state: '~/.jiuwenswarm' })
     expect(verdict(provided).ok).toBe(true)
-    const missing = decode({ fleet: [{ id: 'jiuwen-gmk', kind: 'jiuwenswarm-local' }] })
+    const missing = decode({ fleet: [{ id: 'jiuwen-node-a', kind: 'jiuwenswarm-local' }] })
     expect(verdict(missing).ok).toBe(false)
   })
 })

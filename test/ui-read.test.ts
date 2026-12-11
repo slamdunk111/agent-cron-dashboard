@@ -12,7 +12,7 @@ function tableOf<T>(rows: Record<string, T>) {
 
 const PR: PrSnapshot = {
   platform: 'github',
-  owner: 'slamdunk111',
+  owner: 'octocat',
   repo: 'agent-cron-dashboard',
   number: 12,
   title: 'P7 board',
@@ -30,7 +30,7 @@ const PR: PrSnapshot = {
 
 const ISSUE: IssueSnapshot = {
   platform: 'github',
-  owner: 'slamdunk111',
+  owner: 'octocat',
   repo: 'agent-cron-dashboard',
   number: 3,
   title: 'bug report',
@@ -75,8 +75,8 @@ const ERROR: IssueRecord = {
 }
 
 const AGENT: AgentSessionRecord = {
-  sourceId: 'agent-gmk',
-  machine: 'gmk',
+  sourceId: 'agent-node-a',
+  machine: 'node-a',
   engine: 'omo',
   sessionId: 'sess-1',
   state: 'running',
@@ -89,8 +89,8 @@ const AGENT: AgentSessionRecord = {
 }
 
 const COLLAB: AgentCollabRecord = {
-  sourceId: 'agent-gmk',
-  machine: 'gmk',
+  sourceId: 'agent-node-a',
+  machine: 'node-a',
   leadId: '01lead',
   leadTitle: 'board lead',
   leadModel: 'glm-5.3',
@@ -122,14 +122,14 @@ function tables(overrides: Partial<DomainTables> = {}): DomainTables {
     [errorEventKeyOf('2026-11-09T08:00:00.000+08:00', 'error/hermes-nas-0df790358866', 'error-record-opened', 7)]: event('2026-11-09T08:00:00.000+08:00', 'error/hermes-nas-0df790358866', 'error-record-opened'),
   }
   return {
-    pr: tableOf({ 'github/slamdunk111/agent-cron-dashboard/12': PR }),
-    issue: tableOf({ 'github/slamdunk111/agent-cron-dashboard/3': ISSUE }),
+    pr: tableOf({ 'github/octocat/agent-cron-dashboard/12': PR }),
+    issue: tableOf({ 'github/octocat/agent-cron-dashboard/3': ISSUE }),
     jobs: tableOf({ 'hermes-nas/cron-1': JOB }),
     errors: tableOf({ [ERROR.recordId]: ERROR }),
     events: tableOf(prEvents),
     health: tableOf({ 'hermes-nas': HEALTH }),
-    agentSessions: tableOf({ 'agent-gmk:omo:sess-1': AGENT }),
-    agentCollab: tableOf({ 'agent-gmk:01lead': COLLAB }),
+    agentSessions: tableOf({ 'agent-node-a:omo:sess-1': AGENT }),
+    agentCollab: tableOf({ 'agent-node-a:01lead': COLLAB }),
     ...overrides,
   }
 }
@@ -140,7 +140,7 @@ describe('snapshotOf: the domain projection', () => {
     expect(snapshot.missing).toEqual([])
     expect(snapshot.at).toBe(NOW.toISOString())
     expect(snapshot.community.pr).toHaveLength(1)
-    expect(snapshot.community.pr[0]!.key).toBe('github/slamdunk111/agent-cron-dashboard/12')
+    expect(snapshot.community.pr[0]!.key).toBe('github/octocat/agent-cron-dashboard/12')
     expect(snapshot.community.pr[0]!.mergeability).toBe('mergeable')
     expect(snapshot.community.issue[0]!.lastCommentBy).toBe('someone')
     expect(snapshot.fleet.jobs[0]!.greenStreak).toBe(2)
@@ -153,7 +153,7 @@ describe('snapshotOf: the domain projection', () => {
     expect(snapshot.agents?.[0]?.tokensToday).toBe(1200)
     expect(snapshot.collab).toHaveLength(1)
     expect(snapshot.collab?.[0]?.leadId).toBe('01lead')
-    expect(snapshot.collab?.[0]?.machine).toBe('gmk')
+    expect(snapshot.collab?.[0]?.machine).toBe('node-a')
   })
 
   it('keeps the ledger at exactly six top-level keys and never carries sample text', () => {
@@ -329,7 +329,7 @@ describe('snapshotOf: the sorted arms and the masked health message', () => {
     const pr2 = { ...PR, number: 2 }
     const issue2 = { ...ISSUE, number: 1 }
     const job2 = { ...JOB, jobId: 'cron-0' }
-    const health2 = { ...HEALTH, sourceId: 'jiuwen-gmk', message: 'warn: token=abc' }
+    const health2 = { ...HEALTH, sourceId: 'jiuwen-node-a', message: 'warn: token=abc' }
     const snapshot = snapshotOf(
       {
         pr: tableOf({ b: PR, a: pr2 }),
@@ -344,7 +344,7 @@ describe('snapshotOf: the sorted arms and the masked health message', () => {
     expect(snapshot.community.pr.map((row) => row.number)).toEqual([12, 2])
     expect(snapshot.community.issue.map((row) => row.number)).toEqual([1, 3]) // 'github/.../1' < 'github/.../3'
     expect(snapshot.fleet.jobs.map((row) => row.jobId)).toEqual(['cron-0', 'cron-1'])
-    expect(snapshot.fleet.health.map((row) => row.sourceId)).toEqual(['hermes-nas', 'jiuwen-gmk'])
+    expect(snapshot.fleet.health.map((row) => row.sourceId)).toEqual(['hermes-nas', 'jiuwen-node-a'])
     expect(snapshot.fleet.health[1]!.message).not.toContain('token=abc')
     expect(snapshot.truncated).toBe(false)
   })

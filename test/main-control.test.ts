@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentCollabRecord } from '../contracts/records.ts'
-import { collabIsMainControl } from '../packages/agent-cron-dashboard/src/ui/data.ts'
+import { collabIsMainControl, type CollabRow } from '../packages/agent-cron-dashboard/src/ui/data.ts'
 
 /** One lead row, filled to the shape the board actually receives. */
-function row(extra: Partial<AgentCollabRecord>): AgentCollabRecord {
+function row(extra: Partial<AgentCollabRecord>): CollabRow {
   return {
-    sourceId: 'gmk-agent-status',
-    machine: 'gmk',
+    sourceId: 'node-a-agent-status',
+    machine: 'node-a',
     leadId: 'lead-x',
     leadTitle: null,
     leadModel: null,
@@ -23,11 +23,11 @@ function row(extra: Partial<AgentCollabRecord>): AgentCollabRecord {
     workers: [],
     truncated: false,
     ...extra,
-  }
+  } as unknown as CollabRow
 }
 
 describe('which sessions count as a 主控', () => {
-  // 这三个是用户 2026-12-11 在 gmk 上撞到的「主控 4 / 主控 5」：都不是主控，
+  // 这三个是用户 2026-12-11 在 node-a 上撞到的「主控 4 / 主控 5」：都不是主控，
   // 只是他在同一台机器上顺手开的会话。
   it('does not promote an npm-release side chat opened by hand', () => {
     expect(collabIsMainControl(row({
@@ -39,7 +39,7 @@ describe('which sessions count as a 主控', () => {
   it('does not promote a latency probe session', () => {
     expect(collabIsMainControl(row({
       leadTitle: 'Think very carefully and at length about the following',
-      leadCwd: '/home/nawenyu/tmp/tlg-eb',
+      leadCwd: '/home/user/tmp/tlg-eb',
       leadState: 'done',
     }))).toBe(false)
   })
@@ -47,7 +47,7 @@ describe('which sessions count as a 主控', () => {
   it('does not promote a chat that only reads a nas path', () => {
     expect(collabIsMainControl(row({
       leadTitle: '读 /mnt/nas/2026-12-07-halogen替换-qw',
-      leadCwd: '/home/nawenyu',
+      leadCwd: '/home/user',
       leadState: 'waiting_human',
     }))).toBe(false)
   })

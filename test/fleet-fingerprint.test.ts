@@ -81,18 +81,18 @@ describe('fingerprint signature: sourceId + jobId + normalize, sha1 hex', () => 
 
   it('separates two sources with the same job and message', () => {
     const base = { occurredAt: '2026-11-05T19:30:42.378+08:00', severity: 'error' as const, message: 'Blocked: x', raw: 'fixture' }
-    expect(signatureOf({ ...base, sourceId: 'hermes-nas', jobId: 'a' })).not.toBe(signatureOf({ ...base, sourceId: 'jiuwen-gmk', jobId: 'a' }))
+    expect(signatureOf({ ...base, sourceId: 'hermes-nas', jobId: 'a' })).not.toBe(signatureOf({ ...base, sourceId: 'jiuwen-node-a', jobId: 'a' }))
   })
 
   it('joins entries that differ only in timestamps', () => {
-    const base = { occurredAt: '2026-11-05T19:30:42.378+08:00', severity: 'error' as const, message: 'Todo modify tool invocation failed', raw: 'fixture', sourceId: 'jiuwen-gmk', jobId: 'x' }
+    const base = { occurredAt: '2026-11-05T19:30:42.378+08:00', severity: 'error' as const, message: 'Todo modify tool invocation failed', raw: 'fixture', sourceId: 'jiuwen-node-a', jobId: 'x' }
     const signature = signatureOf(base)
     const later: ErrorEntry = { ...base, occurredAt: '2026-11-06T15:07:35+08:00' }
     expect(signatureOf(later)).toBe(signature)
   })
 
   it('falls back to an empty job segment when the entry has no job', () => {
-    const base = { occurredAt: '2026-11-05T19:30:42.378+08:00', severity: 'error' as const, message: 'Todo modify tool invocation failed', raw: 'fixture', sourceId: 'jiuwen-gmk' }
+    const base = { occurredAt: '2026-11-05T19:30:42.378+08:00', severity: 'error' as const, message: 'Todo modify tool invocation failed', raw: 'fixture', sourceId: 'jiuwen-node-a' }
     expect(signatureOf(base)).toBe(signatureOf({ ...base, jobId: '' }))
   })
 })

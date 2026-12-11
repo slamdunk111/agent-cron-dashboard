@@ -4,7 +4,7 @@
  * either plain data or locale keys the page resolves through its dictionary.
  *
  * Every instant is rendered in **Asia/Shanghai (UTC+8)** no matter what the
- * viewing machine's own clock is set to: the board is read from a MacBook that
+ * viewing machine's own clock is set to: the board is read from a 笔记本 that
  * may sit in another zone, and "最近运行" must not slide by eight hours.
  */
 

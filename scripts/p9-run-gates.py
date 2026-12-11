@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROBE = os.path.join(ROOT, "packages", "agent-cron-dashboard", "assets", "agent_status_probe.py")
 DOCS = "/mnt/data2t/migrated/dev/dsh-dev/docs/handoff"
 FALLBACK = os.path.join(ROOT, ".omo", "evidence", "p9")
-MACHINES = ("gmk", "thunder", "macmini")
+MACHINES = ("node-a", "node-b", "node-c")
 
 
 def run(command, cwd=ROOT, stdin=None, timeout=300):
@@ -131,8 +131,8 @@ def gate_g1():
 
 
 def probe_round(machine):
-    """Run the probe locally on gmk and over ssh stdin elsewhere; counts only."""
-    if machine == "gmk":
+    """Run the probe locally on node-a and over ssh stdin elsewhere; counts only."""
+    if machine == "node-a":
         code, out, err = run([sys.executable or "python3", PROBE, "--engine=all"], timeout=90)
     else:
         try:

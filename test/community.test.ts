@@ -15,7 +15,7 @@ const vllmStatus = JSON.parse(readFileSync(resolve(root, 'fixtures/github/status
 
 const githubIdentity: PlatformIdentity = {
   platform: 'github',
-  login: 'slamdunk111',
+  login: 'octocat',
   state: 'up',
   message: null,
   checkedAt: '2026-11-08T16:00:00+08:00',
@@ -25,7 +25,7 @@ const githubIdentity: PlatformIdentity = {
 function gitcodeIdentity(overrides: Partial<PlatformIdentity> = {}): PlatformIdentity {
   return {
     platform: 'gitcode',
-    login: 'nawenyu139',
+    login: 'octocat',
     state: 'up',
     message: null,
     checkedAt: '2026-11-08T16:00:00+08:00',
@@ -62,7 +62,7 @@ const ref = { platform: 'gitcode' as const, owner: 'openJiuwen', repo: 'jiuwensw
 describe('identity: three states with a named cause (D5)', () => {
   it('reports a missing token without asking the host', async () => {
     const [github, gitcode] = await resolveIdentities({
-      identities: [{ platform: 'github', username: 'slamdunk111' }, { platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+      identities: [{ platform: 'github', username: 'octocat' }, { platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
       env: {},
       gh: async () => 'unused',
       transport: { get: async () => ({ status: 200, text: '{}' }) },
@@ -74,7 +74,7 @@ describe('identity: three states with a named cause (D5)', () => {
 
   it('treats a refused token as down and says so', async () => {
     const [, gitcode] = await resolveIdentities({
-      identities: [{ platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+      identities: [{ platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
       env: { GITCODE_TOKEN: 'FAKE-TOKEN-FOR-TEST' },
       transport: { get: async () => ({ status: 403, text: '{"error_message":"no scopes:read_user"}' }) },
     })
@@ -84,12 +84,12 @@ describe('identity: three states with a named cause (D5)', () => {
 
   it('marks a token that belongs to somebody else as degraded, keeping the configured login', async () => {
     const [, gitcode] = await resolveIdentities({
-      identities: [{ platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+      identities: [{ platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
       env: { GITCODE_TOKEN: 'OTHER-TOKEN' },
       transport: { get: async () => ({ status: 200, text: '{"login":"someone-else"}' }) },
     })
     expect(gitcode.state).toBe('degraded')
-    expect(gitcode.login).toBe('nawenyu139')
+    expect(gitcode.login).toBe('octocat')
     expect(gitcode.message).toContain('token belongs to someone-else')
   })
 
@@ -99,10 +99,10 @@ describe('identity: three states with a named cause (D5)', () => {
       env: {},
       gh: async (args) => {
         expect(args).toEqual(['api', 'user', '--jq', '.login'])
-        return 'slamdunk111\n'
+        return 'octocat\n'
       },
     })
-    expect(github.login).toBe('slamdunk111')
+    expect(github.login).toBe('octocat')
     expect(github.state).toBe('up')
   })
 
@@ -125,7 +125,7 @@ describe('identity: three states with a named cause (D5)', () => {
     console.log = (line: string) => printed.push(String(line))
     try {
       await resolveIdentities({
-        identities: [{ platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+        identities: [{ platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
         env: { GITCODE_TOKEN: secret },
         transport: { get: async () => ({ status: 403, text: JSON.stringify({ error_message: `invalid token: ${secret}` }) }) },
         // No sink: the module's own default sink redacts before printing.
@@ -159,7 +159,7 @@ describe('seeding: page rules and author filter match the fixtures', () => {
     const outcome = await seedPullRequests({
       repos: ['https://gitcode.com/openJiuwen/jiuwenswarm'],
       identities: [githubIdentity, gitcodeIdentity()],
-      identitiesConfig: [{ platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+      identitiesConfig: [{ platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
       env: { GITCODE_TOKEN: 'SEED-TOKEN' },
       transport: {
         get: async () => ({ status: 200, text: JSON.stringify(gitcodePage[0].items) }),
@@ -173,7 +173,7 @@ describe('seeding: page rules and author filter match the fixtures', () => {
     const outcome = await seedPullRequests({
       repos: ['https://gitcode.com/openJiuwen/jiuwenswarm'],
       identities: [githubIdentity, gitcodeIdentity({ state: 'down', message: 'no token' })],
-      identitiesConfig: [{ platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+      identitiesConfig: [{ platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
       env: {},
       transport: {
         get: async () => {
@@ -194,7 +194,7 @@ describe('seeding: page rules and author filter match the fixtures', () => {
     const outcome = await seedPullRequests({
       repos: ['https://gitcode.com/openJiuwen/jiuwenswarm'],
       identities: [githubIdentity, gitcodeIdentity()],
-      identitiesConfig: [{ platform: 'gitcode', username: 'nawenyu139', tokenEnv: 'GITCODE_TOKEN' }],
+      identitiesConfig: [{ platform: 'gitcode', username: 'octocat', tokenEnv: 'GITCODE_TOKEN' }],
       env: { GITCODE_TOKEN: 'SEED-TOKEN' },
       transport: {
         get: async (url) => {

@@ -50,8 +50,8 @@ async function main() {
     const pkgDir = resolve(root, pkg.dir)
     const outDir = resolve(outRoot, pkg.dir)
     mkdirSync(outDir, { recursive: true })
-    for (const asset of ['locale', 'icon.svg', 'cordis.patch.yml']) {
-      cpSync(resolve(pkgDir, asset), resolve(outDir, asset), { recursive: true })
+    for (const asset of ['locale', 'icon.svg', 'cordis.patch.yml', 'README.md', 'skills']) {
+      if (existsSync(resolve(pkgDir, asset))) cpSync(resolve(pkgDir, asset), resolve(outDir, asset), { recursive: true })
     }
     // The P9 probe ships inside the package (`assets/`); `dsh-forge-gitcode` has
     // no assets directory, so the copy is conditional (外审 P0-2: an unconditional
@@ -59,6 +59,12 @@ async function main() {
     if (existsSync(resolve(pkgDir, 'assets'))) {
       cpSync(resolve(pkgDir, 'assets'), resolve(outDir, 'assets'), { recursive: true })
     }
+    // The config sample has to travel with the package: an installer who only
+    // has the tarball needs to know what `identities` / `watch` / `fleet` take.
+    const schema = resolve(pkgDir, 'src/config.schema.json')
+    if (existsSync(schema)) cpSync(schema, resolve(outDir, 'config.schema.json'))
+    const licence = resolve(root, 'LICENSE')
+    if (existsSync(licence)) cpSync(licence, resolve(outDir, 'LICENSE'))
     const manifest = JSON.parse(readFileSync(resolve(pkgDir, 'package.json'), 'utf8'))
     manifest.private = true
     manifest.main = './index.js'

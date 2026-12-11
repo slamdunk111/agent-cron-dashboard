@@ -60,7 +60,7 @@ describe('workbench_errors: the ledger as text', () => {
   it('filters by source, state and severity, and by page size', async () => {
     const { pipeline } = await ledger()
     const rows = pipeline.records()
-    expect(renderErrors(rows, { source: 'jiuwen-gmk' }).split('\n')[0]).toContain('showing 0')
+    expect(renderErrors(rows, { source: 'jiuwen-node-a' }).split('\n')[0]).toContain('showing 0')
     expect(renderErrors(rows, { source: 'hermes-nas' }).split('\n')[0]).toContain('showing 2')
     expect(renderErrors(rows, { state: 'open' }).split('\n')[0]).toContain('showing 1')
     expect(renderErrors(rows, { severity: 'warning' })).toContain('(no record matches)')

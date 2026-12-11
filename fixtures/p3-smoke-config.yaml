@@ -4,9 +4,9 @@
 # missing the platform is named `down` (never silently skipped).
 identities:
   - platform: github
-    username: slamdunk111
+    username: octocat
   - platform: gitcode
-    username: nawenyu139
+    username: octocat
     tokenEnv: GITCODE_TOKEN
 watch:
   repos:

@@ -15,7 +15,7 @@ const replay = JSON.parse(readFileSync(new URL('../fixtures/fleet/p5-replay.json
   }
 }
 
-const config: FleetSourceConfig = { id: 'jiuwen-gmk', kind: 'jiuwenswarm-local', paths: { state: '/tmp/jw-state' } }
+const config: FleetSourceConfig = { id: 'jiuwen-node-a', kind: 'jiuwenswarm-local', paths: { state: '/tmp/jw-state' } }
 
 /** Files stub: answers per path so the state directory never has to exist. */
 function stubFiles(overrides: Partial<Record<'jobs' | 'ledger' | 'tool' | 'worker', { text?: string; size?: number; inode?: string }>> = {}) {

@@ -149,7 +149,7 @@ function linkCell(h: H, label: string, href: string): unknown {
 
 /**
  * Fleet source id → "host (what it measures)". Two sources can share a host
- * (`thunder-agent-status` and `thunder-cron`), and printing `thunder` twice
+ * (`<host>-agent-status` and `<host>-cron`), and printing the bare host twice
  * looked like a duplicate row.
  */
 export function hostLabel(sourceId: string): string {
@@ -857,7 +857,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 }
 
 /** 作战全景图: the owner's execution discipline, one stage at a time, from 主控台账. */
-function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
+export function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   const batches = snapshot.campaign ?? []
   const head = h('div', { style: STYLES.section },
     h('h3', { style: STYLES.sectionTitle }, tr('tab.campaign')),
@@ -889,17 +889,13 @@ function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   }
 
   const ordered = [...batches].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-  const known = ['gmk', 'thunder', 'macmini']
   // 一台机可能只有会话、没有台账（也没新产物）：它照样得在这张图上有一块。
   const machines = [...new Set([
     ...ordered.map((row) => row.machine.trim()),
     ...(snapshot.collab ?? []).filter((row) => collabIsMainControl(row)).map((row) => row.machine.trim()),
   ])]
-  const rank = (machine: string): number => {
-    const index = known.indexOf(machine.trim().toLowerCase())
-    return index === -1 ? known.length : index
-  }
-  machines.sort((left, right) => rank(left) - rank(right) || left.localeCompare(right))
+  // 排序只按名字：机器名是装机方自己的，代码里不预设任何一台。
+  machines.sort((left, right) => left.localeCompare(right))
 
   // 台账只记「按纪律在走」的批；机器上还挂着一堆主控会话，也得进这张图，
   // 否则四五个 OMO 会话在跑，全景上只剩一个批次。
@@ -1418,9 +1414,9 @@ export function collabGraphOf(
     lanes.set(row.machine, lane)
   }
   if (lanes.size === 0) return txt(h, 'p', STYLES.muted, tr('empty.collab'))
-  // Stable machine order: the profile's own source order first (gmk, thunder,
-  // macmini), anything unknown after it alphabetically — a lane must not move
-  // just because another machine got busier.
+  // Stable machine order: the profile's own source order first, anything
+  // unknown after it alphabetically — a lane must not move just because another
+  // machine got busier.
   const order = machineOrder ?? []
   const rank = (machine: string): number => {
     const index = order.indexOf(machine)

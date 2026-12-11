@@ -1,6 +1,6 @@
 {
  "captured_at": "2026-11-08T23:46:41+08:00",
- "source": "/home/nawenyu/.jiuwenswarm/agent/.logs/gateway.log (tail 3MB, redacted)",
+ "source": "/home/user/.jiuwenswarm/agent/.logs/gateway.log (tail 3MB, redacted)",
  "line_count": 30,
  "lines": [
   "2026-11-08 07:40:00.714 INFO jiuwenswarm.common.utils: [cron_guard] scheduled_run armed run_id=<run> job_id=646f09c1854c41e0966c8cc73ebdc88a trusted=False hard_in=3570s",

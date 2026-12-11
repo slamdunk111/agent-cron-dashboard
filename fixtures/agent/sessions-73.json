@@ -1,7 +1,7 @@
 [
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-00",
     "state": "running",
@@ -13,8 +13,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-01",
     "state": "idle",
@@ -26,8 +26,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-02",
     "state": "running",
@@ -39,8 +39,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-03",
     "state": "idle",
@@ -52,8 +52,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-04",
     "state": "running",
@@ -65,8 +65,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-05",
     "state": "idle",
@@ -78,8 +78,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-06",
     "state": "running",
@@ -91,8 +91,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-07",
     "state": "idle",
@@ -104,8 +104,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-08",
     "state": "running",
@@ -117,8 +117,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-09",
     "state": "idle",
@@ -130,8 +130,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-10",
     "state": "running",
@@ -143,8 +143,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-11",
     "state": "idle",
@@ -156,8 +156,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-12",
     "state": "running",
@@ -169,8 +169,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-13",
     "state": "idle",
@@ -182,8 +182,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-14",
     "state": "running",
@@ -195,8 +195,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-15",
     "state": "idle",
@@ -208,8 +208,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-16",
     "state": "running",
@@ -221,8 +221,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-17",
     "state": "idle",
@@ -234,8 +234,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-18",
     "state": "running",
@@ -247,8 +247,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-19",
     "state": "idle",
@@ -260,8 +260,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-20",
     "state": "running",
@@ -273,8 +273,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-21",
     "state": "idle",
@@ -286,8 +286,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-22",
     "state": "running",
@@ -299,8 +299,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-23",
     "state": "idle",
@@ -312,8 +312,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-24",
     "state": "running",
@@ -325,8 +325,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-25",
     "state": "idle",
@@ -338,8 +338,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-26",
     "state": "running",
@@ -351,8 +351,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-27",
     "state": "idle",
@@ -364,8 +364,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-28",
     "state": "running",
@@ -377,8 +377,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-29",
     "state": "idle",
@@ -390,8 +390,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-30",
     "state": "running",
@@ -403,8 +403,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-31",
     "state": "idle",
@@ -416,8 +416,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-32",
     "state": "running",
@@ -429,8 +429,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-33",
     "state": "idle",
@@ -442,8 +442,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-34",
     "state": "running",
@@ -455,8 +455,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-35",
     "state": "idle",
@@ -468,8 +468,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-36",
     "state": "running",
@@ -481,8 +481,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-37",
     "state": "idle",
@@ -494,8 +494,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-38",
     "state": "running",
@@ -507,8 +507,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-39",
     "state": "idle",
@@ -520,8 +520,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-40",
     "state": "running",
@@ -533,8 +533,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-41",
     "state": "idle",
@@ -546,8 +546,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-42",
     "state": "running",
@@ -559,8 +559,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-43",
     "state": "idle",
@@ -572,8 +572,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-44",
     "state": "running",
@@ -585,8 +585,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-45",
     "state": "idle",
@@ -598,8 +598,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-46",
     "state": "running",
@@ -611,8 +611,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-47",
     "state": "idle",
@@ -624,8 +624,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-48",
     "state": "running",
@@ -637,8 +637,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-49",
     "state": "idle",
@@ -650,8 +650,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-50",
     "state": "running",
@@ -663,8 +663,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-51",
     "state": "idle",
@@ -676,8 +676,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-52",
     "state": "running",
@@ -689,8 +689,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-53",
     "state": "idle",
@@ -702,8 +702,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-54",
     "state": "running",
@@ -715,8 +715,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-55",
     "state": "idle",
@@ -728,8 +728,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-56",
     "state": "running",
@@ -741,8 +741,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-57",
     "state": "idle",
@@ -754,8 +754,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-58",
     "state": "running",
@@ -767,8 +767,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-59",
     "state": "idle",
@@ -780,8 +780,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-60",
     "state": "running",
@@ -793,8 +793,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-61",
     "state": "idle",
@@ -806,8 +806,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-62",
     "state": "running",
@@ -819,8 +819,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-63",
     "state": "idle",
@@ -832,8 +832,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-64",
     "state": "running",
@@ -845,8 +845,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-65",
     "state": "idle",
@@ -858,8 +858,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-66",
     "state": "running",
@@ -871,8 +871,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-67",
     "state": "idle",
@@ -884,8 +884,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-68",
     "state": "running",
@@ -897,8 +897,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-69",
     "state": "idle",
@@ -910,8 +910,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "opencode",
     "sessionId": "cap-70",
     "state": "running",
@@ -923,8 +923,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "zcode",
     "sessionId": "cap-71",
     "state": "idle",
@@ -936,8 +936,8 @@
     "waitingOn": null
   },
   {
-    "sourceId": "agent-gmk",
-    "machine": "gmk",
+    "sourceId": "agent-node-a",
+    "machine": "node-a",
     "engine": "omo",
     "sessionId": "cap-72",
     "state": "running",

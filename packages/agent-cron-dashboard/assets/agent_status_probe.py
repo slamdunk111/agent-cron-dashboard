@@ -1070,7 +1070,7 @@ def collab_section(home, at_ms):
             continue
         # Every session touched inside the window is a lead, workers or not: a
         # human-opened session with no child task used to be invisible, which is
-        # exactly the "gmk 开了四五个，你只显示一个" report.
+        # exactly the "node-a 开了四五个，你只显示一个" report.
         if at_ms - mtime_ms <= COLLAB_LEAD_WINDOW_MS:
             recent_ids.add(session_id)
     lead_ids |= recent_ids
@@ -1119,7 +1119,7 @@ def collab_section(home, at_ms):
             state = "unknown" if path is None else ("running" if (mtime_ms is not None and at_ms - mtime_ms < ACTIVE_WINDOW_MS) else "idle")
         # "Active now" is measured by the file's own heartbeat, not by the
         # lifecycle word: a session whose last write is older than the window is
-        # a session nobody is driving (gmk showed 4 open but only 4 written in
+        # a session nobody is driving (node-a showed 4 open but only 4 written in
         # the last hour, and a three-day-old one kept claiming "running").
         active_now = mtime_ms is not None and (at_ms - mtime_ms) <= COLLAB_ACTIVE_WINDOW_MS
         # A finished session is not active even if the file was touched a minute
@@ -1133,7 +1133,7 @@ def collab_section(home, at_ms):
                 "active": active_now,
                 "sessionId": session_id,
                 # Title, else the session's own first prompt (a directory name says
-                # nothing: two sessions in /home/nawenyu both read "nawenyu").
+                # nothing: two sessions in /home/user both read "user").
                 "title": session_title(header, detail["firstPrompt"]),
                 "model": model,
                 "state": state,
@@ -2195,7 +2195,7 @@ def selftest(argv):
         checks.append(("digest-verdict-emoji-line", _verdict_of(validate) == "GO"))
         # 主控没写「主控台账」md，但会话 digest 里六步齐全；campaign 不能因此停在上一批。
         fake_collab = {"leads": [{
-            "sessionId": "s-digest", "machine": "gmk",
+            "sessionId": "s-digest", "machine": "node-a",
             "lastActivityAt": iso_of_ms(at - 3600 * 1000),
             "digest": json.dumps({"batch": "r9f03-hook-activate", "kind": "heavy", "steps": {
                 "plan": [{"name": "r9f03-hook-activate.md", "at": "12-11 07:55", "who": "主控", "verdict": None}],

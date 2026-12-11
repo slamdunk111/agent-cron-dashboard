@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "machine": "gmk",
+  "machine": "node-a",
   "generatedAt": "2026-12-02T10:21:01.105Z",
   "engines": {
     "omo": {

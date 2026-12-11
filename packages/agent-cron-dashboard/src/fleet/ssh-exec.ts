@@ -91,7 +91,7 @@ function sq(text: string): string {
 export function buildRemoteCommand(read: RemoteReadonly): string {
   switch (read.kind) {
     case 'sqlite-json': {
-      // Remote hosts without the sqlite3 CLI (measured: thunder, 2026-12-08)
+      // Remote hosts without the sqlite3 CLI (measured: node-b, 2026-12-08)
       // run the stdlib python3 bridge instead: same file:...?mode=ro read-only
       // URI, same JSON-array stdout, write statements rejected by the ro
       // connection and the audit below.
@@ -277,7 +277,7 @@ export function makeRunRemote(target: SshTarget, deps: RunRemoteDeps, timeoutMs 
   return async (read, signal) => {
     const command = buildRemoteCommand(read)
     assertReadOnly(command)
-    // A probe call carries its own deadline (45s for the big macmini databases)
+    // A probe call carries its own deadline (45s for the big node-c databases)
     // and its body on stdin; the other four shapes keep the adapter-level timeout.
     const stdin = read.kind === 'probe-exec' ? read.script : undefined
     if (read.kind === 'probe-exec' && (stdin === undefined || stdin.trim() === '')) {

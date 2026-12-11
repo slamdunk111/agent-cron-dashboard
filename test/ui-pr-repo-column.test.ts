@@ -49,7 +49,7 @@ function rowOf(repo: string, number: number, state = 'open'): PrRow {
   }
 }
 
-const ROWS: PrRow[] = [rowOf('Ascend-SACT/forecast-model-migration', 1262), rowOf('slamdunk111/omo-master-harness', 9)]
+const ROWS: PrRow[] = [rowOf('Ascend-SACT/forecast-model-migration', 1262), rowOf('octocat/omo-master-harness', 9)]
 
 const FULL: UiSnapshot = {
   at: '2026-12-11T17:00:00.000Z',
@@ -81,16 +81,16 @@ const filters = (prRepo: string) => ({ platform: 'all', prState: 'all', issueSta
 
 describe('PR 列表按仓库看', () => {
   it('reposOf 去重并排序', () => {
-    expect(reposOf(ROWS)).toEqual(['Ascend-SACT/forecast-model-migration', 'slamdunk111/omo-master-harness'])
+    expect(reposOf(ROWS)).toEqual(['Ascend-SACT/forecast-model-migration', 'octocat/omo-master-harness'])
     expect(reposOf([...ROWS, rowOf('Ascend-SACT/forecast-model-migration', 1272)])).toEqual([
       'Ascend-SACT/forecast-model-migration',
-      'slamdunk111/omo-master-harness',
+      'octocat/omo-master-harness',
     ])
   })
 
   it('filterPr 认具体仓库，all 放行全部', () => {
     expect(filterPr(ROWS, filters('all')).length).toBe(2)
-    expect(filterPr(ROWS, filters('slamdunk111/omo-master-harness')).map((row) => row.number)).toEqual([9])
+    expect(filterPr(ROWS, filters('octocat/omo-master-harness')).map((row) => row.number)).toEqual([9])
     expect(filterPr(ROWS, filters('no/such')).length).toBe(0)
   })
 
@@ -108,14 +108,14 @@ describe('PR 列表按仓库看', () => {
   it('仓库下拉里列出去重后的仓，选中后表里只剩该仓', () => {
     const tree = buildPage(h, inputOf(), translate, actions())
     const selects = findAll(tree, (el) => el.tag === 'select' && el.props.value === 'all')
-    const repoSelect = selects.find((el) => findAll(el, (o) => o.tag === 'option').some((o) => o.props.value === 'slamdunk111/omo-master-harness'))
+    const repoSelect = selects.find((el) => findAll(el, (o) => o.tag === 'option').some((o) => o.props.value === 'octocat/omo-master-harness'))
     expect(repoSelect, 'missing repo select').toBeDefined()
     const values = findAll(repoSelect as El, (o) => o.tag === 'option').map((o) => o.props.value)
-    expect(values).toEqual(['all', 'Ascend-SACT/forecast-model-migration', 'slamdunk111/omo-master-harness'])
+    expect(values).toEqual(['all', 'Ascend-SACT/forecast-model-migration', 'octocat/omo-master-harness'])
   })
 
   it('选了仓以后表体只剩一行', () => {
-    const tree = buildPage(h, inputOf({ prRepo: 'slamdunk111/omo-master-harness' }), translate, actions())
+    const tree = buildPage(h, inputOf({ prRepo: 'octocat/omo-master-harness' }), translate, actions())
     const bodyRows = findAll(tree, (el) => el.tag === 'tbody').flatMap((el) => findAll(el, (tr) => tr.tag === 'tr'))
     expect(bodyRows.length).toBe(1)
   })

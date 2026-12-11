@@ -10,7 +10,7 @@
  *   replay source=<id> jobs=<n> runs=<n> errors=<n>                    (fixture replay)
  *   replay_event kind=<kind> key=<key>                    (replay graded keys, frozen 7)
  *   nas round=<n> rc=<0> jobs=<n> runs=<n> script_error=<k> cursor=<maxId> errors=<n> at=<ISO>
- *   gmk round=<n> rc=<0> health=<up|down> jobs=<n> runs=<n> errors=<n> at=<ISO>
+ *   node-a round=<n> rc=<0> health=<up|down> jobs=<n> runs=<n> errors=<n> at=<ISO>
  *   bad round=<n> health=down failures=<n> backoff=<ms> at=<ISO>
  *   fleet_event kind=<kind> key=<key> level=<level> at=<ISO>
  *   status scope=<s> events=<n> fleet="<text>" text_len=<n> at=<ISO>
@@ -198,7 +198,7 @@ async function replay(bundle) {
 
   const jwDoc = replayDoc.sources.jiuwenswarm
   const jw = new bundle.JiuwenswarmLocalAdapter({
-    config: { id: 'jiuwen-gmk', kind: 'jiuwenswarm-local', paths: { state: '/tmp/jw-state' } },
+    config: { id: 'jiuwen-node-a', kind: 'jiuwenswarm-local', paths: { state: '/tmp/jw-state' } },
     service: { isActive: async () => ({ active: true, message: null }) },
     files: {
       tail: async (path) =>
@@ -261,22 +261,22 @@ async function liveRound(bundle, round, opts) {
   console.log(`${line} at=${stamp()} ms=${String(Date.now() - started)}`)
 
   const jw = new JiuwenswarmLocalAdapter({
-    config: { id: 'jiuwen-gmk', kind: 'jiuwenswarm-local', paths: { state: `${process.env.HOME ?? ''}/.jiuwenswarm` } },
+    config: { id: 'jiuwen-node-a', kind: 'jiuwenswarm-local', paths: { state: `${process.env.HOME ?? ''}/.jiuwenswarm` } },
     files: localFiles(),
     service: systemdProbe(),
   })
   const jwStarted = Date.now()
-  let gmkLine = `gmk round=${String(round)}`
+  let node-aLine = `node-a round=${String(round)}`
   try {
     const health = await jw.health()
     const jobs = await jw.listJobs()
     const runs = await jw.fetchRuns(null)
     const errors = await jw.fetchErrorEntries(null)
-    gmkLine += ` rc=0 health=${health.state} jobs=${String(jobs.length)} runs=${String(runs.runs.length)} errors=${String(errors.entries.length)}`
+    node-aLine += ` rc=0 health=${health.state} jobs=${String(jobs.length)} runs=${String(runs.runs.length)} errors=${String(errors.entries.length)}`
   } catch (error) {
-    gmkLine += ` rc=1 health=down jobs=0 runs=0 errors=0 message="${String(error instanceof Error ? error.message : error).slice(0, 80)}"`
+    node-aLine += ` rc=1 health=down jobs=0 runs=0 errors=0 message="${String(error instanceof Error ? error.message : error).slice(0, 80)}"`
   }
-  console.log(`${gmkLine} at=${stamp()} ms=${String(Date.now() - jwStarted)}`)
+  console.log(`${node-aLine} at=${stamp()} ms=${String(Date.now() - jwStarted)}`)
 
   if (opts.injectFailure && round === 1) {
     // A host that does not exist: the round must report down without touching the others.

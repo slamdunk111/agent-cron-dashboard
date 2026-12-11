@@ -25,12 +25,12 @@ import { buildRemoteCommand, makeRunRemote } from '../packages/agent-cron-dashbo
 import { SEGMENT_CAPS, snapshotOf, type DomainTables } from '../packages/agent-cron-dashboard/src/ui/p7-routes.ts'
 
 const NOW = new Date('2026-12-02T10:21:01.105Z')
-const REPORT = JSON.parse(readFileSync(new URL('../fixtures/agent/probe-report.gmk.json', import.meta.url), 'utf8')) as Record<string, unknown>
+const REPORT = JSON.parse(readFileSync(new URL('../fixtures/agent/probe-report.node-a.json', import.meta.url), 'utf8')) as Record<string, unknown>
 const CAP_ROWS = JSON.parse(readFileSync(new URL('../fixtures/agent/sessions-73.json', import.meta.url), 'utf8')) as AgentSessionRecord[]
 const PROBE_PATH = fileURLToPath(new URL('../packages/agent-cron-dashboard/assets/agent_status_probe.py', import.meta.url))
 
-function config(id = 'agent-gmk'): FleetSourceConfig {
-  return { id, kind: 'agent-status-ssh', label: 'gmk', ssh: { host: 'gmk' } }
+function config(id = 'agent-node-a'): FleetSourceConfig {
+  return { id, kind: 'agent-status-ssh', label: 'node-a', ssh: { host: 'node-a' } }
 }
 
 /** A RunRemote stub that answers one canned probe body and records every read. */
@@ -49,7 +49,7 @@ function adapter(body: unknown, options: { code?: number; machine?: string } = {
     config: config(),
     run: stub.run,
     probeScript: 'print("{}")',
-    machine: options.machine ?? 'gmk',
+    machine: options.machine ?? 'node-a',
     now: () => NOW,
   })
   return { adapter: instance, reads: stub.reads }
@@ -83,7 +83,7 @@ describe('U1: the probe report maps onto jobs, runs, errors and sessions', () =>
 
   it('reports no cron jobs: this source measures sessions, not schedules', async () => {
     const { adapter: source } = adapter(REPORT)
-    // The old behaviour synthesised three pseudo jobs (`omo (gmk)` …) whose plan
+    // The old behaviour synthesised three pseudo jobs (`omo (node-a)` …) whose plan
     // column was a dash and whose name said nothing; the engine health is the
     // source-health row, so the job board stays about real cron entries.
     expect(await source.listJobs()).toEqual([])
@@ -100,9 +100,9 @@ describe('U1: the probe report maps onto jobs, runs, errors and sessions', () =>
     expect(byId.get('zc-0002')!.state).toBe('failed')
     expect(byId.get('ses_7a02')!.model).toBeNull()
     expect(byId.get('zc-0002')!.tokensToday).toBe(0)
-    expect(byId.get('c38bd6d3-2f5a-4c1e-9b73-0aa1d2e3f401')!.machine).toBe('gmk')
+    expect(byId.get('c38bd6d3-2f5a-4c1e-9b73-0aa1d2e3f401')!.machine).toBe('node-a')
     // The session key replaces `/` inside ids so a per-record domain cannot reject it.
-    expect(agentSessionKey('agent-gmk', 'omo', 'a/b')).toBe('agent-gmk:omo:a_b')
+    expect(agentSessionKey('agent-node-a', 'omo', 'a/b')).toBe('agent-node-a:omo:a_b')
   })
 
   it('keeps the closed error list and deduplicates through the cursor', async () => {
@@ -111,8 +111,8 @@ describe('U1: the probe report maps onto jobs, runs, errors and sessions', () =>
     const kinds = first.entries.map((entry) => entry.severity)
     expect(kinds).toEqual(['critical', 'critical', 'error'])
     expect(first.entries.map((entry) => entry.message)).toEqual([
-      'agent process absent on gmk/omo',
-      'agent heartbeat lost on gmk/zcode',
+      'agent process absent on node-a/omo',
+      'agent heartbeat lost on node-a/zcode',
       'zcode session error (zc-0002): length',
     ])
     const second = await source.fetchErrorEntries(first.cursor)
@@ -222,7 +222,7 @@ describe('U9/U10: the agents snapshot segment', () => {
 })
 
 describe('U2: the probe-exec whitelist', () => {
-  const target = { host: 'gmk' }
+  const target = { host: 'node-a' }
   const deps = { spawn: async (): Promise<RemoteResult> => ({ code: 0, stdout: '{}', stderr: '' }) }
 
   it('builds python3 - with the fixed argument shape', () => {
@@ -270,11 +270,11 @@ describe('U11/U14: probe selftest and the zero-drift red lines', () => {
   })
 
   it('accepts the new config kind and refuses the keys it must not carry', () => {
-    const ok = validateWorkbenchConfig({ withFleet: true, fleet: [{ id: 'agent-gmk', kind: 'agent-status-ssh', ssh: { host: 'gmk' } }] })
+    const ok = validateWorkbenchConfig({ withFleet: true, fleet: [{ id: 'agent-node-a', kind: 'agent-status-ssh', ssh: { host: 'node-a' } }] })
     expect(ok.withFleet).toBe(true)
     expect(ok.fleet[0]!.kind).toBe('agent-status-ssh')
-    expect(() => validateWorkbenchConfig({ fleet: [{ id: 'a', kind: 'agent-status-ssh', ssh: { host: 'gmk', dbPath: '/x' } }] })).toThrow(ConfigValidationError)
-    expect(() => validateWorkbenchConfig({ fleet: [{ id: 'a', kind: 'agent-status-ssh', ssh: { host: 'gmk' }, query: 'SELECT 1 FROM t' }] })).toThrow(/not accepted/)
+    expect(() => validateWorkbenchConfig({ fleet: [{ id: 'a', kind: 'agent-status-ssh', ssh: { host: 'node-a', dbPath: '/x' } }] })).toThrow(ConfigValidationError)
+    expect(() => validateWorkbenchConfig({ fleet: [{ id: 'a', kind: 'agent-status-ssh', ssh: { host: 'node-a' }, query: 'SELECT 1 FROM t' }] })).toThrow(/not accepted/)
     expect(() => validateWorkbenchConfig({ fleet: [{ id: 'a', kind: 'agent-status-ssh' }] })).toThrow(/ssh/)
   })
 })
@@ -306,12 +306,12 @@ describe('U5: the watch persists sessions and only feeds the agent error sink', 
     const tables = memTables()
     let round = 0
     const source = {
-      id: 'agent-gmk',
+      id: 'agent-node-a',
       kind: 'agent-status-ssh' as const,
       listJobs: async () => [],
       fetchRuns: async () => ({ runs: [], cursor: { token: 'r' } }),
       fetchErrorEntries: async () => ({ entries: [], cursor: { token: 'e' } }),
-      health: async (): Promise<SourceHealth> => ({ sourceId: 'agent-gmk', state: 'up', latencyMs: 1, checkedAt: NOW.toISOString(), message: null, consecutiveFailures: 0 }),
+      health: async (): Promise<SourceHealth> => ({ sourceId: 'agent-node-a', state: 'up', latencyMs: 1, checkedAt: NOW.toISOString(), message: null, consecutiveFailures: 0 }),
       fetchSessions: async () => (round === 0 ? CAP_ROWS.slice(0, 3) : []),
     }
     const watch = new FleetWatchService({ sources: [source], tables: tables as never, autoStart: false, now: () => (round === 0 ? NOW : new Date('2026-12-04T12:00:00.000Z')) })
@@ -327,12 +327,12 @@ describe('U5: the watch persists sessions and only feeds the agent error sink', 
     const tables = memTables()
     const seen: string[] = []
     const agent = {
-      id: 'agent-gmk',
+      id: 'agent-node-a',
       kind: 'agent-status-ssh' as const,
       listJobs: async () => [],
       fetchRuns: async () => ({ runs: [], cursor: { token: 'r' } }),
-      fetchErrorEntries: async () => ({ entries: [{ sourceId: 'agent-gmk', occurredAt: NOW.toISOString(), severity: 'critical' as const, message: 'm', raw: 'r' }], cursor: { token: 'e' } }),
-      health: async (): Promise<SourceHealth> => ({ sourceId: 'agent-gmk', state: 'up', latencyMs: 1, checkedAt: NOW.toISOString(), message: null, consecutiveFailures: 0 }),
+      fetchErrorEntries: async () => ({ entries: [{ sourceId: 'agent-node-a', occurredAt: NOW.toISOString(), severity: 'critical' as const, message: 'm', raw: 'r' }], cursor: { token: 'e' } }),
+      health: async (): Promise<SourceHealth> => ({ sourceId: 'agent-node-a', state: 'up', latencyMs: 1, checkedAt: NOW.toISOString(), message: null, consecutiveFailures: 0 }),
     }
     const hermes = {
       id: 'hermes-nas',
@@ -347,7 +347,7 @@ describe('U5: the watch persists sessions and only feeds the agent error sink', 
       for (const entry of entries) seen.push(entry.sourceId)
     })
     await watch.runOnce()
-    expect(seen).toEqual(['agent-gmk'])
+    expect(seen).toEqual(['agent-node-a'])
   })
 })
 
@@ -375,7 +375,7 @@ describe('degraded probe paths', () => {
   })
 
   it('reports down when every engine data source is absent', async () => {
-    const report = { schema: 1, machine: 'gmk', engines: { omo: { present: false }, opencode: { present: false }, zcode: { present: false } }, processScan: [] }
+    const report = { schema: 1, machine: 'node-a', engines: { omo: { present: false }, opencode: { present: false }, zcode: { present: false } }, processScan: [] }
     const source = new AgentStatusSshAdapter({ config: config(), run: async () => ({ code: 0, stdout: JSON.stringify(report), stderr: '' }), probeScript: 'x', now: () => NOW })
     const health = await source.health()
     expect(health.state).toBe('down')
@@ -389,12 +389,12 @@ describe('degraded probe paths', () => {
     }
     const tables = { jobs: cell(), cursors: cell(), health: cell(), events: cell(), agentSessions: cell() }
     const source = {
-      id: 'agent-gmk',
+      id: 'agent-node-a',
       kind: 'agent-status-ssh' as const,
       listJobs: async () => [],
       fetchRuns: async () => ({ runs: [], cursor: { token: 'r' } }),
       fetchErrorEntries: async () => ({ entries: [], cursor: { token: 'e' } }),
-      health: async (): Promise<SourceHealth> => ({ sourceId: 'agent-gmk', state: 'up', latencyMs: 1, checkedAt: NOW.toISOString(), message: null, consecutiveFailures: 0 }),
+      health: async (): Promise<SourceHealth> => ({ sourceId: 'agent-node-a', state: 'up', latencyMs: 1, checkedAt: NOW.toISOString(), message: null, consecutiveFailures: 0 }),
       fetchSessions: async () => {
         throw new Error('boom')
       },

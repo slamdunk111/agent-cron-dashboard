@@ -106,18 +106,18 @@ describe('filters', () => {
 
   it('filters jobs by source, last status and keyword, and lists the sources', () => {
     const jobs = [
-      { sourceId: 'gmk-agent-status', jobId: 'omo', name: 'omo', schedule: null, lastRunAt: null, lastStatus: 'ok', greenStreak: 1, collectedAt: '2026-12-04T10:00:00+08:00' },
-      { sourceId: 'thunder-cron', jobId: 'cron-1', name: 'nas backup', schedule: '0 3 * * *', lastRunAt: null, lastStatus: 'failed', greenStreak: 0, collectedAt: '2026-12-04T10:00:00+08:00' },
-      { sourceId: 'thunder-cron', jobId: 'cron-2', name: 'never', schedule: null, lastRunAt: null, lastStatus: null, greenStreak: 0, collectedAt: '2026-12-04T10:00:00+08:00' },
+      { sourceId: 'node-a-agent-status', jobId: 'omo', name: 'omo', schedule: null, lastRunAt: null, lastStatus: 'ok', greenStreak: 1, collectedAt: '2026-12-04T10:00:00+08:00' },
+      { sourceId: 'node-b-cron', jobId: 'cron-1', name: 'nas backup', schedule: '0 3 * * *', lastRunAt: null, lastStatus: 'failed', greenStreak: 0, collectedAt: '2026-12-04T10:00:00+08:00' },
+      { sourceId: 'node-b-cron', jobId: 'cron-2', name: 'never', schedule: null, lastRunAt: null, lastStatus: null, greenStreak: 0, collectedAt: '2026-12-04T10:00:00+08:00' },
     ]
     const none = { source: 'all', status: 'all', query: '' }
     expect(filterJob(jobs, none)).toHaveLength(3)
-    expect(filterJob(jobs, { ...none, source: 'thunder-cron' })).toHaveLength(2)
+    expect(filterJob(jobs, { ...none, source: 'node-b-cron' })).toHaveLength(2)
     expect(filterJob(jobs, { ...none, status: 'failed' }).map((row) => row.jobId)).toEqual(['cron-1'])
     expect(filterJob(jobs, { ...none, status: 'none' }).map((row) => row.jobId)).toEqual(['cron-2'])
     expect(filterJob(jobs, { ...none, query: '  BACKUP ' }).map((row) => row.jobId)).toEqual(['cron-1'])
     expect(filterJob(jobs, { ...none, query: 'cron-2' }).map((row) => row.jobId)).toEqual(['cron-2'])
-    expect(sourcesOf(jobs)).toEqual(['gmk-agent-status', 'thunder-cron'])
+    expect(sourcesOf(jobs)).toEqual(['node-a-agent-status', 'node-b-cron'])
   })
 })
 

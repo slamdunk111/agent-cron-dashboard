@@ -10,12 +10,12 @@ import { collabIsActive, collabScoped, cwdTail, type CollabRow } from '../packag
 
 function row(over: Partial<CollabRow> & { readonly leadId: string }): CollabRow {
   return {
-    sourceId: 'agent-gmk',
-    machine: 'gmk',
+    sourceId: 'agent-node-a',
+    machine: 'node-a',
     leadTitle: 'session',
     leadModel: 'glm-5.3-flash',
     leadState: 'idle',
-    leadCwd: '/home/nawenyu/dev/fmm',
+    leadCwd: '/home/user/dev/fmm',
     leadStartedAt: '2026-10-13T00:00:00.000Z',
     leadOrigin: null,
     leadFirstPrompt: null,
@@ -92,14 +92,14 @@ describe('collabScoped', () => {
   })
 
   it('keeps two machines apart (same title, same path, different box)', () => {
-    const rows = [row({ leadId: 'a', machine: 'gmk' }), row({ leadId: 'b', machine: 'thunder' })]
+    const rows = [row({ leadId: 'a', machine: 'node-a' }), row({ leadId: 'b', machine: 'node-b' })]
     expect(collabScoped(rows, 'all').rows).toHaveLength(2)
   })
 })
 
 describe('cwdTail', () => {
   it('keeps the last two segments', () => {
-    expect(cwdTail('/home/nawenyu/dev/fmm-opencode-work-utcov')).toBe('dev/fmm-opencode-work-utcov')
+    expect(cwdTail('/home/user/dev/fmm-opencode-work-utcov')).toBe('dev/fmm-opencode-work-utcov')
   })
 
   it('answers empty for a missing directory', () => {

@@ -21,7 +21,7 @@ function memory(): { tables: PipelineTables; events: Map<string, ChangeEvent> } 
 }
 
 const LINE = 'Todo modify tool invocation failed'
-const ENTRY = (occurredAt: string): ErrorEntry => ({ sourceId: 'jiuwen-gmk', jobId: 'cron-todo', occurredAt, severity: 'error', message: LINE, raw: 'fixture' })
+const ENTRY = (occurredAt: string): ErrorEntry => ({ sourceId: 'jiuwen-node-a', jobId: 'cron-todo', occurredAt, severity: 'error', message: LINE, raw: 'fixture' })
 const CLOCK = () => new Date('2026-11-09T09:00:00.000+08:00')
 
 async function ledgerRecord(state: IssueRecord['state']): Promise<{ resolver: ErrorResolver; pipeline: ErrorPipeline; id: string }> {
@@ -51,7 +51,7 @@ describe('resolver: the three write actions and their illegal edges', () => {
     const record: IssueRecord = {
       recordId: 'demo-1',
       signature: 'sig',
-      sourceId: 'jiuwen-gmk',
+      sourceId: 'jiuwen-node-a',
       jobId: 'cron-todo',
       state: 'open',
       severity: 'error',
@@ -90,7 +90,7 @@ describe('resolver: the three write actions and their illegal edges', () => {
     expect(outcome.ok).toBe(true)
     expect(outcome.record?.state).toBe('fix-applied')
     expect(outcome.record?.resolution.at(-1)).toEqual({ kind: 'fix-applied', at: new Date('2026-11-09T09:00:00.000+08:00').toISOString(), by: 'tool', note: 'raised the todo timeout' })
-    expect(outcome.text).toContain('waiting for 3 consecutive green runs of jiuwen-gmk/cron-todo')
+    expect(outcome.text).toContain('waiting for 3 consecutive green runs of jiuwen-node-a/cron-todo')
   })
 
   it('rejects a repair on an open record with a readable reason and writes nothing', async () => {
@@ -128,8 +128,8 @@ describe('resolver: the three write actions and their illegal edges', () => {
 
   it('names an unknown record instead of throwing', async () => {
     const { resolver } = await ledgerRecord('open')
-    const outcome = await resolver.resolve({ recordId: 'jiuwen-gmk-does-not-exist', action: 'wontfix' })
-    expect(outcome).toEqual({ ok: false, text: 'record not found: jiuwen-gmk-does-not-exist', subjectKey: null, record: null })
+    const outcome = await resolver.resolve({ recordId: 'jiuwen-node-a-does-not-exist', action: 'wontfix' })
+    expect(outcome).toEqual({ ok: false, text: 'record not found: jiuwen-node-a-does-not-exist', subjectKey: null, record: null })
   })
 
   it('keeps the recurrence count across a dismiss and reopen', async () => {

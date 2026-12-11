@@ -71,7 +71,7 @@ const numbers = {
     replay_numbers: (g1.split('\n').find((line) => line.startsWith('replay numbers') ) ?? ''),
     replay_events: collect(g1, /replay_event kind=([a-z-]+) key=(\S+) level=([a-z]+)/g).map(([kind, key, level]) => ({ kind, key, level })),
     nas: collect(g1, /nas round=(\d+) rc=(\d+) jobs=(\d+) runs=(\d+) script_error=(\d+) cursor=(\d+) errors=(\d+) at=(\S+)/g).map(([round, rc, jobs, runs, scriptErrors, cursor, errors, at]) => ({ round, rc, jobs, runs, script_errors: scriptErrors, cursor, errors, at })),
-    gmk: collect(g1, /gmk round=(\d+) rc=(\d+) health=(\w+) jobs=(\d+) runs=(\d+) errors=(\d+) at=(\S+)/g).map(([round, rc, health, jobs, runs, errors, at]) => ({ round, rc, health, jobs, runs, errors, at })),
+    node-a: collect(g1, /node-a round=(\d+) rc=(\d+) health=(\w+) jobs=(\d+) runs=(\d+) errors=(\d+) at=(\S+)/g).map(([round, rc, health, jobs, runs, errors, at]) => ({ round, rc, health, jobs, runs, errors, at })),
     bad: collect(g1, /bad round=(\d+) health=(\w+) failures=(\d+) backoff=(\d+) at=(\S+)/g).map(([round, health, failures, backoff, at]) => ({ round, health, failures, backoff, at })),
     status: (g1.split('\n').find((line) => line.startsWith('status scope=')) ?? ''),
   },
@@ -108,4 +108,4 @@ writeFileSync(outPath, `${JSON.stringify(numbers, null, 1)}\n`)
 console.log(`wrote ${outPath}`)
 console.log(`G1 ${numbers.g1.gate_line} exit=${numbers.g1.exit_rc} | G3 TOTAL=${String(numbers.g3.total)} ${numbers.g3.gate_line}`)
 for (const row of numbers.g1.nas) console.log(`nas round=${row.round} runs=${row.runs} script_error=${row.script_errors} cursor=${row.cursor} errors=${row.errors} at=${row.at}`)
-for (const row of numbers.g1.gmk) console.log(`gmk round=${row.round} health=${row.health} jobs=${row.jobs} runs=${row.runs} at=${row.at}`)
+for (const row of numbers.g1.node-a) console.log(`node-a round=${row.round} health=${row.health} jobs=${row.jobs} runs=${row.runs} at=${row.at}`)

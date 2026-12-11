@@ -17,7 +17,7 @@ const COMMIT = /^[0-9a-f]{40}$/
 const SEGMENT = /^[A-Za-z0-9._@+-]+$/
 const isPath = (value: string) => value.split('/').every((segment) => segment !== '.' && segment !== '..' && SEGMENT.test(segment))
 const MAX_TIMESTAMP = 1e11
-const RAW_ICON = /^https:\/\/raw\.githubusercontent\.com\/nawenyu\/agent-cron-dashboard\/([0-9a-f]{40})\/packages\/([A-Za-z0-9._@+-]+)\/icon\.svg$/
+const RAW_ICON = /^https:\/\/raw\.githubusercontent\.com\/slamdunk111\/agent-cron-dashboard\/([0-9a-f]{40})\/packages\/([A-Za-z0-9._@+-]+)\/icon\.svg$/
 
 const manifests = new Map<string, Record<string, any>>([
   ['agent-cron-dashboard', readJson('packages/agent-cron-dashboard/package.json')],

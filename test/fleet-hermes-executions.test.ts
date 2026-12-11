@@ -12,7 +12,7 @@ import {
 import type { RemoteReadonly, RemoteResult } from '../packages/agent-cron-dashboard/src/fleet/ssh-exec.ts'
 
 /**
- * Executions layout replay (fix plan B): the thunder hermes keeps its run
+ * Executions layout replay (fix plan B): the node-b hermes keeps its run
  * ledger in `cron/executions.db` — 32-hex ids, `completed`/`failed` status
  * words, `+08:00` ISO instants. Fixture rows follow the measured sample.
  */
@@ -27,13 +27,13 @@ function fixtureRows(): ExecutionRow[] {
 }
 
 const executionsConfig: FleetSourceConfig = {
-  id: 'thunder-cron',
+  id: 'node-b-cron',
   kind: 'hermes-ssh',
   ssh: {
-    host: 'thunder',
-    jobsJson: '/home/nawenyu/.hermes/cron/jobs.json',
-    dbPath: '/home/nawenyu/.hermes/cron/executions.db',
-    errorsLog: '/home/nawenyu/.hermes/logs/errors.log',
+    host: 'node-b',
+    jobsJson: '/home/user/.hermes/cron/jobs.json',
+    dbPath: '/home/user/.hermes/cron/executions.db',
+    errorsLog: '/home/user/.hermes/logs/errors.log',
     layout: 'executions',
   },
 }
@@ -120,7 +120,7 @@ describe('hermes executions layout (fix plan B replay)', () => {
     const pulled = await adapter.fetchErrorEntries(null)
     const fromExecutions = pulled.entries.filter((entry) => entry.raw.includes('executions'))
     expect(fromExecutions).toHaveLength(1)
-    expect(fromExecutions[0]).toMatchObject({ sourceId: 'thunder-cron', jobId: 'halogen-metrics-report-10am', severity: 'error', message: 'exit 3: probe timeout' })
+    expect(fromExecutions[0]).toMatchObject({ sourceId: 'node-b-cron', jobId: 'halogen-metrics-report-10am', severity: 'error', message: 'exit 3: probe timeout' })
     const state = JSON.parse(pulled.cursor.token) as { err?: string }
     expect(state.err).toBe('2026-12-08T02:00:00.000Z')
     // Second pull of the same window: the failed row is not re-reported.
@@ -159,7 +159,7 @@ describe('hermes executions layout (fix plan B replay)', () => {
     expect(issued).toContain("finished_at > '1970-01-01T00:00:00.000Z'")
   })
 
-  it('reads jobs.json from the configured path (thunder home, not the /root default)', async () => {
+  it('reads jobs.json from the configured path (node-b home, not the /root default)', async () => {
     const jobs = JSON.stringify({ jobs: [{ id: 'diag-systemd-health-1h', name: 'systemd health', last_status: 'ok' }] })
     const stub = stubRemote({ stat: String(jobs.length), tail: jobs })
     const adapter = new HermesSshAdapter({ config: executionsConfig, run: stub.run })
@@ -167,6 +167,6 @@ describe('hermes executions layout (fix plan B replay)', () => {
     expect(listed).toHaveLength(1)
     expect(listed[0]).toMatchObject({ id: 'diag-systemd-health-1h', name: 'systemd health', lastStatus: 'ok' })
     const tailCall = stub.calls.find((call) => call.kind === 'tail-bytes')
-    expect(tailCall?.path).toBe('/home/nawenyu/.hermes/cron/jobs.json')
+    expect(tailCall?.path).toBe('/home/user/.hermes/cron/jobs.json')
   })
 })
