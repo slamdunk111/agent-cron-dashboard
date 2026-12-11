@@ -1773,6 +1773,106 @@ def parse(path):
 
 
 
+STEPS_GLOBS = (
+    "dev/*/.omo/evidence/*/steps.json",
+    "project/*/.omo/evidence/*/steps.json",
+    "project/*/*/.omo/evidence/*/steps.json",
+    "mnt/data2t/migrated/dev/*/.omo/evidence/*/steps.json",
+)
+STEPS_HOURS = 48
+
+
+def steps_batches(home, at_ms):
+    """还挂着 running 步的批，从 steps.json 直读 —— 台账没写的「跑了多久」只有这里算得出。
+
+    作战全景原来只读手写台账：批跑了三个小时，台账里可能一个字都没写，看板上
+    就是零耗时、零告警。steps.json 有 started_at，running 步的耗时按「现在 - 起点」
+    算，超预算才标得出来（标归标，不催单、不杀进程）。
+    """
+    newest = {}
+    for pattern in STEPS_GLOBS:
+        for path in glob.glob(os.path.join(home, pattern)):
+            try:
+                mtime_ms = int(os.path.getmtime(path) * 1000)
+            except OSError:
+                continue
+            if at_ms - mtime_ms > STEPS_HOURS * 3600000:
+                continue
+            try:
+                data = json.loads(open(path, encoding="utf-8", errors="replace").read())
+            except (OSError, ValueError):
+                continue
+            rows = [row for row in (data.get("steps") or []) if isinstance(row, dict)]
+            if not rows:
+                continue
+            name = str(data.get("batch") or "").strip() or os.path.basename(os.path.dirname(path))
+            if name == "":
+                continue
+            prior = newest.get(name)
+            if prior is None or mtime_ms > prior[0]:
+                newest[name] = (mtime_ms, path, rows)
+    out = []
+    for name, (mtime_ms, path, rows) in sorted(newest.items(), key=lambda item: -item[1][0]):
+        by_stage = {}
+        for row in rows:
+            raw = str(row.get("id") or "")
+            if raw == "":
+                continue
+            by_stage[DIGEST_STAGE_IDS.get(raw, raw)] = row
+        stages = []
+        current = None
+        for stage_id, label in STAGES:
+            row = by_stage.get(stage_id)
+            status = "pending"
+            spent = None
+            who = None
+            at_text = None
+            if row is not None:
+                raw_status = str(row.get("status") or "")
+                status = "running" if raw_status == "running" else ("done" if raw_status == "done" else "unknown")
+                start = _ms_of_iso(row.get("started_at"))
+                end = _ms_of_iso(row.get("finished_at"))
+                if start is not None:
+                    stop = end if end is not None else (at_ms if status == "running" else None)
+                    if stop is not None and stop >= start:
+                        spent = (stop - start) / 1000.0
+                who = row.get("who") if isinstance(row.get("who"), str) else None
+                at_text = row.get("finished_at") or row.get("started_at")
+            if status == "running":
+                current = stage_id
+            stages.append({
+                "id": stage_id,
+                "label": label,
+                "status": status,
+                "rows": 1 if row is not None else 0,
+                "rounds": 1 if row is not None else 0,
+                "findings": {"p0": 0, "p1": 0, "p2": 0, "p3": 0},
+                "executors": [who] if who else [],
+                "at": at_text,
+                "spentSec": spent,
+                "evidence": os.path.relpath(path, home) if path.startswith(home) else path,
+                "urls": [],
+                "ownerGo": False,
+            })
+        # 没有 running 步的批不进全景：它是历史，是台账的活。
+        if current is None:
+            continue
+        out.append({
+            "file": os.path.basename(path),
+            "batch": name,
+            "stages": stages,
+            "revise": [],
+            "current": current,
+            "prs": [],
+            "rows": len(rows),
+            "inferred": True,
+            "evidence": [os.path.relpath(path, home) if path.startswith(home) else path],
+            "updatedAt": iso_of_ms(mtime_ms),
+            "ageHours": round((at_ms - mtime_ms) / 3600000.0, 1),
+        })
+    return out
+
+
 def digest_batches(collab, at_ms):
     """会话 digest 就是这一批的六步台账：主控没写 md 时，campaign 从这里补齐。
 
@@ -1897,25 +1997,34 @@ def ledger_section(home, at_ms):
     """Read the newest 主控台账 files and hand back their state machine."""
     paths = glob.glob(os.path.join(home, LEDGER_GLOB))
     paths = [path for path in paths if os.path.isfile(path)]
+    batches = []
     if len(paths) == 0:
         # 没有台账不等于这台机没干活：有 48 小时内的产物就按产物报一条推断批次。
         inferred = evidence_section(home, at_ms)
-        if inferred is None:
-            return {"present": False, "batches": []}
-        return {"present": True, "inferred": True, "batches": [inferred]}
-    paths.sort(key=os.path.getmtime, reverse=True)
-    batches = []
-    for path in paths[:LEDGER_BATCHES]:
-        try:
-            parsed = parse(path)
-        except Exception as error:  # a broken ledger must not sink the probe
-            batches.append({"batch": os.path.basename(path), "error": str(error)[:120], "stages": []})
+        if inferred is not None:
+            batches.append(inferred)
+    else:
+        paths.sort(key=os.path.getmtime, reverse=True)
+        for path in paths[:LEDGER_BATCHES]:
+            try:
+                parsed = parse(path)
+            except Exception as error:  # a broken ledger must not sink the probe
+                batches.append({"batch": os.path.basename(path), "error": str(error)[:120], "stages": []})
+                continue
+            parsed["file"] = os.path.basename(path)
+            parsed["updatedAt"] = iso_of_ms(int(os.path.getmtime(path) * 1000))
+            parsed["ageHours"] = round((at_ms - os.path.getmtime(path) * 1000) / 3600000.0, 1)
+            batches.append(parsed)
+    # steps.json 里还在跑的批补在后面：台账没写的那一截，画面也不能空着。
+    have = {str(item.get("batch") or "") for item in batches}
+    for row in steps_batches(home, at_ms):
+        if row["batch"] in have:
             continue
-        parsed["file"] = os.path.basename(path)
-        parsed["updatedAt"] = iso_of_ms(int(os.path.getmtime(path) * 1000))
-        parsed["ageHours"] = round((at_ms - os.path.getmtime(path) * 1000) / 3600000.0, 1)
-        batches.append(parsed)
-    return {"present": True, "batches": batches}
+        batches.append(row)
+        have.add(row["batch"])
+    if not batches:
+        return {"present": False, "batches": []}
+    return {"present": True, "batches": batches[:LEDGER_BATCHES + 3]}
 
 
 def build_report(engines, machine, scan, at_ms, collab=None, ledger=None):
@@ -2097,6 +2206,42 @@ def selftest(argv):
         checks.append(("campaign-from-digest", bool(from_digest)
                        and from_digest[0].get("batch") == "r9f03-hook-activate"
                        and from_digest[0].get("current") == "dual"))
+
+        # steps.json 里还在跑的批也要进作战全景：台账没写「耗时」，跑了多久只有这里算得出来。
+        steps_home = os.path.join(home, "steps")
+        steps_repo = os.path.join(steps_home, "dev", "repo-a")
+        steps_ev = os.path.join(steps_repo, ".omo", "evidence", "tr-selftest")
+        os.makedirs(steps_ev)
+        with open(os.path.join(steps_ev, "steps.json"), "w", encoding="utf-8") as handle:
+            json.dump({"batch": "tr-selftest", "steps": [
+                {"id": "plan", "status": "done", "who": "主控",
+                 "started_at": iso_of_ms(at - 60 * 60 * 1000),
+                 "finished_at": iso_of_ms(at - 50 * 60 * 1000)},
+                {"id": "impl", "status": "running", "who": "doubao(cli pid 1)",
+                 "started_at": iso_of_ms(at - 77 * 60 * 1000)},
+            ]}, handle)
+        steps_rows = steps_batches(steps_home, at)
+        checks.append(("steps-batch-present", len(steps_rows) == 1
+                       and steps_rows[0]["batch"] == "tr-selftest"))
+        checks.append(("steps-batch-current", bool(steps_rows)
+                       and steps_rows[0]["current"] == "implement"))
+        impl_stage = next((s for s in (steps_rows[0]["stages"] if steps_rows else [])
+                           if s["id"] == "implement"), None)
+        plan_stage = next((s for s in (steps_rows[0]["stages"] if steps_rows else [])
+                           if s["id"] == "plan"), None)
+        checks.append(("steps-batch-spent-running", impl_stage is not None
+                       and impl_stage["spentSec"] == 77 * 60))
+        checks.append(("steps-batch-spent-done", plan_stage is not None
+                       and plan_stage["spentSec"] == 10 * 60))
+        # 台账里已经写了这批，就别再补一条同名的。
+        ledger_home = os.path.join(home, "ledger")
+        os.makedirs(os.path.join(ledger_home, "project", "report"), exist_ok=True)
+        with open(os.path.join(ledger_home, "project", "report", "tr-selftest-主控台账-2026-12-11.md"), "w", encoding="utf-8") as handle:
+            handle.write("# tr-selftest 主控台账\n\n## 派单\n\n| 时点 | 事 | 判定 |\n|---|---|---|\n| 12:00 | 实施 | 进行中 |\n")
+        os.makedirs(ledger_home, exist_ok=True)
+        merged = ledger_section(ledger_home, at)
+        names = [item.get("batch") for item in merged.get("batches") or []]
+        checks.append(("ledger-no-duplicate-steps-batch", names.count("tr-selftest") <= 1))
 
         # 41 sessions must be cut to 40 with a named truncation flag.
         many = {"omo": {"present": True, "sessions": [{"id": "x%d" % index} for index in range(41)]}}
