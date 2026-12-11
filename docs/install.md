@@ -84,7 +84,7 @@ node scripts/bootstrap.mjs --profile workbench --demo
 
 字段全集见包内 `config.schema.json`。三种数据源各自独立：不填 `watch.repos` 就没有社区看板，不填 `fleet` 就没有巡检，互不影响。
 
-## pnpm 12 的那句 “Packages awaiting approval”
+## pnpm 11/12：别信 “Packages awaiting approval”，它会装出半条命
 
 pnpm 11/12 对 tarball 依赖加了供应链审批。装的时候会看到：
 
@@ -94,7 +94,9 @@ Packages awaiting approval:
 Run "pnpm approve" to review the packages awaiting approval.
 ```
 
-包其实已经落盘了（`node_modules` 里能看到，`--dump-config` 也在席），但这行字很像失败。要么按提示 `pnpm approve`，要么就用 pnpm 10：`npm i -g pnpm@10`。`scripts/bootstrap.mjs` 新装时默认钉 10，检测到 12+ 会先提醒一句。
+在容器里（pnpm 10）这包是装好的；在 macOS + pnpm 12.18.0 上实测是**假的**：`--dump-config` 里两行都在席，`node_modules/` 却是空的，`dsh web` 一启动就 `Cannot find module .../agent-cron-dashboard/index.js`。所以「行在席」不等于「代码在盘上」。
+
+`scripts/bootstrap.mjs` 现在的做法是：检测到 pnpm 11+，就顺手在 `~/.dsh/.tools/pnpm10` 装一套 pnpm 10，profile 那几步全部走它；装完再逐个检查 `node_modules/<name>/index.js` 是否真在，不在就报 `installed but not on disk` 并退出。
 
 ## 装上之后为什么还是空的
 

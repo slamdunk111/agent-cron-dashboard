@@ -26,6 +26,7 @@
  * wants to see that a poll ran, not what it found.
  */
 import { execFileSync } from 'node:child_process'
+import { isMain } from './is-main.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -180,4 +181,4 @@ function main() {
   process.exit(verdict.ok ? 0 : 1)
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
+if (isMain(import.meta.url)) main()

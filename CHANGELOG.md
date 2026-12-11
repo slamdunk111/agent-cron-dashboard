@@ -17,6 +17,8 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 ### Fixed
 
+- **pnpm 11/12 装出来的 profile 是半条命**。它把 tarball 依赖挂在 “awaiting approval”，`--dump-config` 两行都在席，`node_modules/` 却是空的，`dsh web` 起不来（`Cannot find module .../index.js`）。macOS + pnpm 12.18.0 实测复现。现在检测到 pnpm 11+ 就在 `~/.dsh/.tools/pnpm10` 旁装一套 pnpm 10 并让 profile 走它；装完再核对 `node_modules/<name>/index.js` 是否真在盘上。
+- **从 `/tmp` 这类软链路径启动脚本会静默退出 0**。macOS 的 `/tmp` 是 `/private/tmp` 的软链，`resolve(argv[1]) === fileURLToPath(import.meta.url)` 永远不等，`bootstrap.mjs` 一行不打印就返回 0。改成两侧 `realpath` 比较（`scripts/is-main.mjs`），并加一条软链启动的用例。
 - **干净机器不再需要 `gh` CLI**。PR 详情以前没有 token 就走 `gh api`，容器 / 新机器上逐条打 `unavailable: spawn gh ENOENT`，PR 页整块降级。现在统一走 HTTPS（`fetchGithubRunner(token?)`），token 可选、匿名也能跑。
 - **评论翻页不再把「评论被删」当平台故障**。`comments` 计数过期时最后一页是空的，旧代码直接判 `unavailable`，一个 issue 就能让整轮 `poll ok=false`。现在退一页重读，仍空就记「没有最后一条」，不编造、不标红。
 - **npm 包改为发布构建产物**（`main: ./index.js`）。0.2.0 是 `./src/index.ts`，dsh 加载器 `import()` 时 Node 22 拒绝在 `node_modules` 里剥类型（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），`dsh plugin add` 必失败。产物统一由 `node scripts/pack-npm.mjs` 从 `build/` 出，和 `install_bundle` 用同一份 esbuild 结果。

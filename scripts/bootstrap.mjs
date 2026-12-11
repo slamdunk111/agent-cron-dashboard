@@ -24,6 +24,7 @@
  * `test/bootstrap-plan.test.ts`; nothing there touches the network.
  */
 import { execFileSync } from 'node:child_process'
+import { isMain } from './is-main.mjs'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -41,11 +42,13 @@ export const PACKAGES = ['agent-cron-dashboard', 'dsh-forge-gitcode']
 export function planSteps({ nodeMajor, hasPnpm, hasDsh, source, pnpmMajor = 0 }) {
   const steps = []
   steps.push({ id: 'node', needs: 'node', run: null, note: `Node ${String(nodeMajor)} >= ${String(MIN_NODE_MAJOR)}` })
-  // Pin the major that was actually measured: pnpm 12 added an approval prompt
-  // for tarball dependencies ("Packages awaiting approval: ...") that reads like
-  // a failure to anyone who has not seen it before.
+  // Pin the major that was actually measured: pnpm 10 is what every clean
+  // container ran. pnpm 11+ parks tarball dependencies behind an approval
+  // prompt ("Packages awaiting approval") and, worse, the profile then boots
+  // with `Cannot find module .../agent-cron-dashboard/index.js` while
+  // `--dump-config` still shows the row. Measured on macOS + pnpm 12.18.0.
   if (!hasPnpm) steps.push({ id: 'pnpm', needs: 'pnpm', run: ['npm', 'i', '-g', 'pnpm@10'], note: 'dsh plugin forwards to pnpm; without it the first add fails' })
-  else if (pnpmMajor >= 12) steps.push({ id: 'pnpm-approval', needs: 'pnpm', run: null, note: `pnpm ${String(pnpmMajor)} asks to approve tarball deps ("Packages awaiting approval"); pnpm approve, or use pnpm@10 — measured with 10` })
+  else if (pnpmMajor >= 11) steps.push({ id: 'pnpm-toolchain', needs: 'pnpm', run: ['npm', 'i', '-g', '--prefix', '__PNPM_TOOLCHAIN__', 'pnpm@10'], note: `pnpm ${String(pnpmMajor)} parks tarball deps behind "pnpm approve"; this installs pnpm 10 beside it and uses that for the profile` })
   if (!hasDsh) steps.push({ id: 'dsh', needs: 'dsh', run: ['npm', 'i', '-g', `${DSH_PACKAGE}@latest`], note: `dsh platform, engines ${DSH_RANGE}` })
   for (const name of PACKAGES) {
     steps.push({ id: `add:${name}`, needs: 'plugin', run: ['dsh', ...pluginAddArgs(source, name)], note: `install ${name}` })
@@ -149,10 +152,10 @@ function has(binary) {
   }
 }
 
-function run(argv, dryRun) {
+function run(argv, dryRun, env) {
   const line = argv.join(' ')
   console.log(`  $ ${line}`)
-  if (!dryRun) execFileSync(argv[0], argv.slice(1), { stdio: 'inherit' })
+  if (!dryRun) execFileSync(argv[0], argv.slice(1), { stdio: 'inherit', env })
 }
 
 function main(argv) {
@@ -169,6 +172,10 @@ function main(argv) {
   const hasPnpm = has('pnpm')
   const pnpmMajor = hasPnpm ? Number(execFileSync('pnpm', ['-v'], { encoding: 'utf8' }).trim().split('.')[0]) || 0 : 0
   const steps = planSteps({ nodeMajor, hasPnpm, hasDsh: has('dsh'), source: options.sourceSpec, pnpmMajor })
+  // pnpm 11+ needs a pnpm 10 beside it for the profile work (see planSteps).
+  const pnpmToolchain = resolve(homedir(), '.dsh', '.tools', 'pnpm10')
+  const pinned = hasPnpm && pnpmMajor >= 11
+  const childEnv = pinned ? { ...process.env, PATH: `${join(pnpmToolchain, 'bin')}:${process.env.PATH ?? ''}` } : process.env
   console.log(`profile: ${options.profile}   source: ${options.source}${options.dryRun ? '   (dry run)' : ''}`)
   for (const step of steps) {
     console.log(`- ${step.id}: ${step.note}`)
@@ -179,7 +186,8 @@ function main(argv) {
       const argv = step.id.startsWith('add:')
         ? ['dsh', ...pluginAddArgs(options.sourceSpec, step.id.slice('add:'.length), available)]
         : step.run
-      run(argv.map((part) => (part === '__PROFILE__' ? options.profile : part)), options.dryRun)
+      const replaced = argv.map((part) => (part === '__PROFILE__' ? options.profile : part === '__PNPM_TOOLCHAIN__' ? pnpmToolchain : part))
+      run(replaced, options.dryRun, childEnv)
     }
   }
 
@@ -202,10 +210,19 @@ function main(argv) {
 
   console.log('- verify: dsh plugin rows in seat')
   if (!options.dryRun) {
-    const dumped = execFileSync('dsh', ['--profile', options.profile, '--dump-config'], { encoding: 'utf8' })
+    const dumped = execFileSync('dsh', ['--profile', options.profile, '--dump-config'], { encoding: 'utf8', env: childEnv })
     const missing = PACKAGES.filter((name) => !dumped.includes(`name: ${name}`))
     if (missing.length > 0) {
       console.error(`plugin rows missing from the profile: ${missing.join(', ')}`)
+      return 1
+    }
+    // A row in `--dump-config` is not proof the code landed: pnpm 11+ keeps a
+    // tarball dependency "awaiting approval", the row shows up, and the boot
+    // dies on `Cannot find module .../index.js`. Check the file itself.
+    const notLinked = PACKAGES.filter((name) => !existsSync(resolve(homedir(), '.dsh', 'profiles', options.profile, 'node_modules', name, 'index.js')))
+    if (notLinked.length > 0) {
+      console.error(`installed but not on disk (pnpm parked it?): ${notLinked.join(', ')}`)
+      console.error('run with pnpm 10 (npm i -g pnpm@10) or approve the tarball deps, then retry')
       return 1
     }
   }
@@ -227,7 +244,7 @@ function main(argv) {
   return 0
 }
 
-if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isMain(import.meta.url)) {
   try {
     process.exitCode = main(process.argv.slice(2))
   } catch (error) {

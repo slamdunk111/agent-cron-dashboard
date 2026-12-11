@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -35,11 +38,11 @@ describe('bootstrap: install order', () => {
     expect(ids(steps)).toEqual(['node', ...PACKAGES.map((name) => `add:${name}`)])
   })
 
-  it('warns about the pnpm 12 approval prompt instead of letting it look like a failure', () => {
+  it('puts pnpm 10 beside a pnpm 11+ instead of trusting the approval prompt', () => {
     const steps = planSteps({ nodeMajor: 22, hasPnpm: true, hasDsh: true, source: { kind: 'npm' }, pnpmMajor: 12 })
-    const approval = steps.find((step) => step.id === 'pnpm-approval')
-    expect(approval?.run).toBeNull()
-    expect(approval?.note).toMatch(/pnpm approve/)
+    const toolchain = steps.find((step) => step.id === 'pnpm-toolchain')
+    expect(toolchain?.run).toEqual(['npm', 'i', '-g', '--prefix', '__PNPM_TOOLCHAIN__', 'pnpm@10'])
+    expect(toolchain?.note).toMatch(/approve/)
   })
 
   it('pins the pnpm major that was measured when it has to install one', () => {
@@ -158,5 +161,23 @@ describe('bootstrap: arguments', () => {
 
   it('still accepts a real path after --patch', () => {
     expect(parseArgs(['--patch', './x.yml']).patch).toBe('./x.yml')
+  })
+})
+
+describe('bootstrap: started through a symlinked path', () => {
+  it('still runs (macOS /tmp is a symlink to /private/tmp)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bootstrap-link-'))
+    const link = join(dir, 'bootstrap.mjs')
+    symlinkSync(resolve(import.meta.dirname, '../scripts/bootstrap.mjs'), link)
+    const output = execFileSync(process.execPath, [link, '--help'], { encoding: 'utf8' })
+    expect(output).toContain('usage:')
+  })
+})
+
+describe('bootstrap: a row in --dump-config is not proof the code landed', () => {
+  it('checks the package file itself before saying done', () => {
+    const source = readFileSync(resolve(import.meta.dirname, '../scripts/bootstrap.mjs'), 'utf8')
+    expect(source).toContain("'node_modules', name, 'index.js'")
+    expect(source).toContain('installed but not on disk')
   })
 })

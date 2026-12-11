@@ -26,6 +26,7 @@
  * exists for an emergency and prints what you just skipped.
  */
 import { execFileSync } from 'node:child_process'
+import { isMain } from './is-main.mjs'
 import { runGate } from './release-gate.mjs'
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -114,4 +115,4 @@ function main() {
 
 // Imported by test/pack-manifest.test.ts for the pure manifest; only the CLI
 // invocation builds and copies.
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
+if (isMain(import.meta.url)) main()
