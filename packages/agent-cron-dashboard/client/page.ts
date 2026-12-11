@@ -336,6 +336,23 @@ const C_FAINT = 'var(--dsw-alias-font-tertiary, light-dark(#8a919c, #8b949e))'
 const C_LINE = 'rgba(128, 128, 128, 0.35)'
 const C_FILL = 'var(--dsw-alias-bg-secondary, transparent)'
 
+/**
+ * 工单默认 wallclock 是 30 分钟。超了就标红告警 —— 不催单、不 kill，
+ * 卡住的步由主控自己处置（2026-12-11 owner 口径：不要乱杀无辜）。
+ */
+export const STAGE_BUDGET_SEC = 30 * 60
+
+/** 这一格超预算几分钟；没超、已收口、没耗时数据一律 0。 */
+export function overBudgetMinutes(
+  stage: { status: string; spentSec: number | null },
+  budgetSec: number = STAGE_BUDGET_SEC,
+): number {
+  const spent = stage.spentSec
+  if (spent === null || !Number.isFinite(spent) || spent <= budgetSec) return 0
+  if (stage.status !== 'running') return 0
+  return Math.round((spent - budgetSec) / 60)
+}
+
 /** 猜出来的阶段落到六步里的哪一格。 */
 const STAGE_HINT: Readonly<Record<string, string | null>> = {
   merge: 'pr',
@@ -647,10 +664,13 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     const executors = stage.executors.filter((name) => !PLACEHOLDER_WHO.test(name))
     const executor = executors.length === 0 ? tr('campaign.unrecorded') : executors.join('、')
     const findings = total === 0 ? tr('campaign.issuesNone') : `${String(total)} ${tr('campaign.issuesUnit')}（${issues.join(' · ')}）`
+    // 超预算只标红：跑超的步由主控自己收口，看板不催单、不杀进程。
+    const overMin = overBudgetMinutes({ status: stage.status, spentSec: stage.spentSec })
     const meta = [
       stage.rounds > 0 ? `${tr('campaign.rounds')} ${String(stage.rounds)}` : null,
       stage.rows > 0 ? `${tr('campaign.rows')} ${String(stage.rows)} 条` : null,
       stage.spentSec === null ? null : `${tr('campaign.spent')} ${String(Math.round(stage.spentSec / 60))} 分钟`,
+      overMin > 0 ? `${tr('campaign.overBudget')} ${String(overMin)} 分钟` : null,
       // 时间只在证据/交付件那行出现一次，同一格不摆两个时间。
       null,
       stage.id === 'review' && stage.status === 'done' ? (stage.ownerGo ? tr('campaign.goOwner') : tr('campaign.goReview')) : null,
@@ -678,7 +698,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
     shapes.push(
       h('rect', {
         x: NODE_X, y, width: NODE_W, height: stageH, rx: 10,
-        fill: tone.background, stroke: tone.color, 'stroke-width': isCurrent ? 2.6 : 1.2,
+        fill: tone.background, stroke: overMin > 0 ? warnColor : tone.color, 'stroke-width': overMin > 0 || isCurrent ? 2.6 : 1.2,
       },
       h('title', null, `${stage.label}｜${tr(`campaign.status.${stage.status}`)}\n${tr('campaign.executor')}：${executor}\n${tr('campaign.issues')}：${findings}\n${meta}${stage.evidence === null ? '' : `\n${tr('campaign.evidence')}：${stage.evidence}`}`)),
       h('text', { x: NODE_X + 16, y: y + (shown === 'pending' ? 34 : 27), 'font-size': 14, 'font-weight': 700, fill: C_TEXT }, `${String(index + 1)} · ${clipPx(stage.label, textRoom - 240, 14)}`),
@@ -686,6 +706,8 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
       h('text', { x: NODE_X + NODE_W - 14, y: y + (stage.status === 'pending' ? 34 : 27), 'text-anchor': 'end', 'font-size': 12, 'font-weight': 600, fill: tone.color }, hinted ? tr('campaign.hinted')
         : stage.status === 'skipped' && index >= stepNo ? tr('campaign.status.pending')
           : tr(`campaign.status.${stage.status}`)),
+      // 跑超的步压一行红字在右上：看得见、点得着，但不改状态、不催单。
+      overMin > 0 ? h('text', { x: NODE_X + NODE_W - 14, y: y + 43, 'text-anchor': 'end', 'font-size': 11, 'font-weight': 700, fill: warnColor }, `⚠ ${tr('campaign.overBudget')} ${String(overMin)} 分钟`) : null,
       // 没开始的段只留状态，不铺三行「台账未记」。
       thin ? null : h('text', { x: NODE_X + 16, y: y + 50, 'font-size': 12.5, fill: C_TEXT }, clipPx(execLine, textRoom, 12.5)),
       thin || issueLine === null ? null : h('text', { x: NODE_X + 16, y: y + 69, 'font-size': 12.5, fill: C_TEXT }, clipPx(issueLine, textRoom, 12.5)),

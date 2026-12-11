@@ -104,6 +104,7 @@
   "campaign.issuesUnit": "个",
   "campaign.firstAt": "起始",
   "campaign.spent": "耗时",
+  "campaign.overBudget": "超预算",
   "campaign.goOwner": "GO 来自你的授权",
   "campaign.goReview": "GO 由外审给出",
   "campaign.evidence": "证据",

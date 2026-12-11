@@ -104,6 +104,7 @@
   "campaign.issuesUnit": "issues",
   "campaign.firstAt": "from",
   "campaign.spent": "spent",
+  "campaign.overBudget": "over budget",
   "campaign.goOwner": "GO came from you",
   "campaign.goReview": "GO came from the reviewer",
   "campaign.evidence": "Evidence",
