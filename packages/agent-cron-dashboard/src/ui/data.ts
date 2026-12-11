@@ -71,9 +71,13 @@ export function collabIsMainControl(row: CollabRow): boolean {
   // 探针、玩具、外审派发单都不是主控：它们只是某个主控派出去的一次调用。
   if (/^(test|models|你好|在吗|只回复.*|回复.*|回答.*|执行纪律问答.*)$/.test(title)) return false
   if (/PROBE_OK|Reply with exactly/i.test(title)) return false
-  if (row.leadOrigin === 'interactive') return true
   if (/外审|派发|Round \d/.test(title)) return false
-  return /主控|派单|OMO|Heavy/.test(`${title} ${row.leadFirstPrompt ?? ''}`)
+  // 只有带 OMO 纪律痕迹的会话才是主控：启动令 / 派单 / 交接卡 / 接续卡 / 批台账，
+  // 或者 cwd 里真落了 .omo（probe 才会给出 digest）。用户在机器上顺手开的问答、
+  // 探针、npm 发布、读盘会话不是主控，别占主控行（2026-12-11 主控 4/5 就是这么冒出来的）。
+  if (row.leadDigest != null && row.leadDigest !== '') return true
+  const words = `${title}\n${row.leadFirstPrompt ?? ''}`
+  return /主控|派单|OMO|Heavy|启动令|交接卡|接续卡|提示词已就绪|批台账/i.test(words)
 }
 
 /**
