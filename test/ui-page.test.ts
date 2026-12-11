@@ -164,29 +164,31 @@ describe('buildPage layout branches', () => {
     const tree = buildPage(h, inputOf(FULL), translate, actions)
     expect(findByText(tree, en['tab.communityPr'], 'h3')).toBeDefined()
     expect(findByText(tree, 'PR one', 'td')).toBeDefined()
-    expect(findByText(tree, 'GH o/r#1', 'td')).toBeDefined()
+    // 编号列只放编号，仓库单列一格（2026-12-11 加）：`GH #1` + `o/r`
+    expect(findByText(tree, 'GH #1', 'td')).toBeDefined()
+    expect(findByText(tree, 'o/r', 'td')).toBeDefined()
     // the cell is a deep link to the PR itself
     let href = ''
     walk(tree, (element) => {
-      if (element.tag === 'a' && element.children.includes('GH o/r#1')) href = String(element.props.href ?? '')
+      if (element.tag === 'a' && element.children.includes('GH #1')) href = String(element.props.href ?? '')
     })
     expect(href).toBe('https://github.com/o/r/pull/1')
     // the merged PR stays hidden under the default 待修 filter
     let merged = false
     walk(tree, (element) => {
-      if (element.tag === 'td' && element.children.includes('GC o/r#9')) merged = true
+      if (element.tag === 'td' && element.children.includes('GC #9')) merged = true
     })
     expect(merged).toBe(false)
-    // only this board's own filters exist: platform + prState
+    // only this board's own filters exist: platform + repo + prState
     const selects: El[] = []
     walk(tree, (element) => {
       if (element.tag === 'select') selects.push(element)
     })
-    expect(selects.map((select) => select.props.value)).toEqual(['all', 'open'])
-    ;(selects[1]!.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'merged' } })
+    expect(selects.map((select) => select.props.value)).toEqual(['all', 'all', 'open'])
+    ;(selects[2]!.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'merged' } })
     expect(actions.calls).toContain('filter:prState=merged')
     const mergedOnly = buildPage(h, inputOf(FULL, { prState: 'merged' }), translate, recordingActions())
-    expect(findByText(mergedOnly, 'GC o/r#9', 'td')).toBeDefined()
+    expect(findByText(mergedOnly, 'GC #9', 'td')).toBeDefined()
   })
 
   it('labels draft, review and CI so a 无/0 answer explains itself', () => {
@@ -202,7 +204,7 @@ describe('buildPage layout branches', () => {
     }
     const snapshot: UiSnapshot = { ...FULL, community: { pr: [gitcodeOpen, PR_ROW], issue: [] } }
     const tree = buildPage(h, inputOf(snapshot), translate, recordingActions())
-    expect(findByText(tree, 'GC o/r#7', 'td')).toBeDefined()
+    expect(findByText(tree, 'GC #7', 'td')).toBeDefined()
     // GitCode has no CI endpoint of its own (measured 404 on api/v5): the cell
     // says so and points at the private CI command, instead of blaming the user
     // with "not configured".

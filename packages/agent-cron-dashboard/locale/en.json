@@ -177,7 +177,7 @@
   "pr.pieHint": "Both pies count every PR collected, not the filtered table. Left: per repo. Right: waiting, merged, closed.",
   "pr.pieRepo": "PRs per repository",
   "pr.pieState": "PR state: waiting / merged / closed",
-  "pr.repo": "Repo / number (clickable)",
+  "pr.repo": "Number (clickable)",
   "pr.title": "Title",
   "pr.state": "State",
   "pr.draft": "Draft",
@@ -325,5 +325,7 @@
   "jobs.okUnit": "ok",
   "jobs.streakUnit": "runs",
   "jobs.streakNone": "0 (last run failed)",
-  "jobs.badUnit": "failed"
+  "jobs.badUnit": "failed",
+  "pr.repoName": "Repository",
+  "filters.repo": "Repository"
 }
