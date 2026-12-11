@@ -1,0 +1,96 @@
+# 装依赖与安装顺序
+
+这份文档回答一个问题：**从一台干净机器开始，到能在页面上看到数据，一共要装什么、按什么顺序、每步怎么确认。**
+
+图里是同样的步骤，文字版在下面。
+
+![安装顺序](img/install-flow.svg)
+
+## 依赖清单
+
+| 依赖 | 谁提供 | 为什么需要 | 缺了会怎样 |
+|---|---|---|---|
+| Node.js ≥ 22 | 系统 | dsh 用 `import()` 加载插件入口，只认纯 JS | 装得上也跑不起来，22 以下直接报错 |
+| pnpm | `npm i -g pnpm` | `dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm | 第一条 `dsh plugin add` 就 `pnpm was not found` |
+| `@deepseek-ai/dsh`（`>=0.2.2-rc.1 <0.3`） | `npm i -g @deepseek-ai/dsh` | 宿主平台；注意 npm 上那个叫 `dsh` 的包是个无关的 shell | `dsh: command not found` |
+| `agent-cron-dashboard` | 本仓 / npm | 工作台本体：采集、分析、Web 页、agent 工具 | 侧栏没有「工作台」 |
+| `dsh-forge-gitcode` | 本仓 / npm | GitCode 的 PR/CI/可合并性接入 `ctx.forge` | 社区看板里 GitCode 一栏恒为 `down` |
+| `python3`（被巡检机） | 目标机器的系统 | 会话探针 `agent_status_probe.py`，只用标准库 | 那台机的协同连线/作战全景为空，其余照常 |
+| ssh 免密（被巡检机） | 你自己配 | 探针脚本通过 `ssh` 的 stdin 喂给远端执行 | 那台机的源报错，界面上标红 |
+| `GITHUB_TOKEN`（可选） | 环境变量 | 私有仓、更高 API 限额 | 公开仓仍可匿名读，只是容易被打限流 |
+| `GITCODE_TOKEN`（可选） | 环境变量 | GitCode 的 `private-token` 头 | GitCode 侧整块 `down`，GitHub 侧不受影响 |
+
+**凭据只写环境变量名**：配置里是 `tokenEnv: GITHUB_TOKEN`，不是 token 本身。写 token 字面值会被配置校验直接拒掉——这是故意的，免得配置一分享就泄露。
+
+## 顺序（每一步都带确认办法）
+
+```bash
+# 1. Node
+node -v                     # 要 v22.x 或更高
+
+# 2. pnpm
+npm i -g pnpm && pnpm -v
+
+# 3. 平台
+npm i -g @deepseek-ai/dsh && dsh --version
+
+# 4. profile（名字自取，下文用 workbench）
+dsh plugin --profile workbench install
+
+# 5. 两个包
+dsh plugin --profile workbench add agent-cron-dashboard
+dsh plugin --profile workbench add dsh-forge-gitcode
+
+# 6. 配置（见下节；空着就是空板子）
+#    ~/.dsh/profiles/workbench/cordis.patch.yml
+
+# 7. 验证，再启动
+dsh --profile workbench --dump-config | grep -E "workbench|forge-gitcode"
+dsh --profile workbench web
+```
+
+第 7 步是硬门槛：`--dump-config` 里必须同时出现 `name: agent-cron-dashboard` 和 `name: dsh-forge-gitcode`。只看到一个，说明有一个包没装上，别急着开页面。
+
+一条命令也能走完 1–7（含配置和自检）：
+
+```bash
+node scripts/bootstrap.mjs --profile workbench --demo
+```
+
+源码仓里才有的脚本；只想看它打算干什么，加 `--dry-run`。
+
+## 最小可用配置
+
+写进 `~/.dsh/profiles/workbench/cordis.patch.yml`：
+
+```yaml
+- id: workbench
+  config:
+    identities:
+      - platform: github
+        username: your-github-login        # 只用来标是谁的 issue/PR
+        tokenEnv: GITHUB_TOKEN             # 可选；不填就走匿名
+    watch:
+      repos:
+        - https://github.com/you/your-repo
+    withFleet: true
+    fleet:
+      - id: my-host
+        kind: agent-status-ssh
+        ssh:
+          host: my-host                    # ~/.ssh/config 里的别名
+```
+
+字段全集见包内 `config.schema.json`。三种数据源各自独立：不填 `watch.repos` 就没有社区看板，不填 `fleet` 就没有巡检，互不影响。
+
+## 装上之后为什么还是空的
+
+因为「挂载」和「采集」是两件事。启动日志会直说原因，把这几句认全就够排查了：
+
+| 日志 | 意思 | 怎么办 |
+|---|---|---|
+| `p2 idle: identities[] or watch.repos[] is empty` | 没有仓库可看 | 填 `watch.repos` |
+| `p5 idle: withFleet=false` | 巡检没开 | 配置加 `withFleet: true` 和 `fleet[]` |
+| `p9: the agent-status probe asset is missing` | 包里缺探针脚本 | 0.2.0 的 npm 包就是这样，升到 0.2.1 |
+| `identity gitcode state=down` | 没配 GitCode 令牌 | 设 `GITCODE_TOKEN` 并在 `identities` 里加一行 |
+| `no LLM service is mounted` | profile 没配模型 | 分析结果会停在 pending，采集本身不受影响 |

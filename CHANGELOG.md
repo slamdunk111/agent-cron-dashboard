@@ -6,6 +6,13 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 0.2.0 上线前审视的整改。两件实事：npm 那版之前装不上（入口是 `.ts`），包里也没带探针；外加清掉仓库里的主机名和个人账号。
 
+### Added
+
+- `scripts/bootstrap.mjs`：一条命令按固定顺序装好 Node 之外的三个东西（pnpm → dsh 平台 → profile → 两个包 → 配置 → 自检）。支持 `npm` / `tarball:<目录>` / `dir:<构建目录>` 三种来源，`--demo` 写一份不带 token 的最小配置，`--dry-run` 只打印计划。
+- `scripts/pack-npm.mjs`：从 `build/` 产出可发布目录，`--pack` / `--publish` 两档。
+- `docs/install.md`、`docs/demo.md` 与两张示意图（安装顺序、工作台结构）。前者给依赖表、七步顺序、每步的确认办法和「空板子」日志对照表；后者是从干净机器到看见数据的走查，附真实启动日志。
+- 6 个用例把这一轮的行为钉住：安装顺序、tarball 选择、发布清单形状、hermes 默认路径跟随 `$HOME`、`profileRoot` 必填、作战全景只按名字排序；另加一条仓库卫生用例 `test/no-personal-data.test.ts`，扫全树找真实凭据、作者机器名、家目录与账号，命中即红。
+
 ### Fixed
 
 - **npm 包改为发布构建产物**（`main: ./index.js`）。0.2.0 是 `./src/index.ts`，dsh 加载器 `import()` 时 Node 22 拒绝在 `node_modules` 里剥类型（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），`dsh plugin add` 必失败。产物统一由 `node scripts/pack-npm.mjs` 从 `build/` 出，和 `install_bundle` 用同一份 esbuild 结果。
@@ -18,14 +25,14 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 ### Changed
 
-- 作战全景的泳道排序不再硬编码机器名（原来写死 `['gmk','thunder','macmini']`），改成按名字排；机器名归装机方，代码里不预设。
-- 仓库侧脱敏：fixtures / 测试 / ADR / 脚本里的 `gmk` / `thunder` / `macmini` / `macbook` 换成 `node-a` / `node-b` / `node-c` / `node-d`，`/home/nawenyu` 换 `/home/user`，`nawenyu139` / `slamdunk111` 换 `octocat`；fixture 里那条按机器名编码的事件键用编码器重算，回归锁仍然逐字节对得上。
+- 作战全景的泳道排序不再硬编码机器名，改成按名字排；机器名归装机方，代码里不预设。
+- 仓库侧脱敏：fixtures / 测试 / ADR / 脚本里的真实机器名、家目录路径、个人账号统一换成 `node-a`..`node-d` / `/home/user` / `octocat`；fixture 里那条按机器名编码的事件键用编码器重算，回归锁仍然逐字节对得上。`test/no-personal-data.test.ts` 把这条规矩落成了用例。
 - README（zh / en / 包内）重写安装章节：补 Node 22、`@deepseek-ai/dsh`、pnpm 三个前置，给 npm / tarball / 源码仓三条路，写清"装上只是挂载，配置空的就空板子"，并附一份最小可跑配置。
 
 ### Verified
 
-- 全新容器（`node:22-bookworm-slim`，thunder 上新起）：`npm i -g @deepseek-ai/dsh pnpm` → 两个 tarball `dsh plugin add` → `--dump-config` 两行在席 → 冷启动 `workbench: storage domains opened (11)`、`p5 ready: 1 fleet source(s)`，GitHub 轮询真实打到 API（`poll platform=github ok=true considered=5`）。
-- 本机 `pnpm test` 843 用例全绿，`pnpm typecheck` 0 错，`pnpm build` 与 `pack-npm --pack` 通过。
+- 全新容器（`node:22-bookworm-slim`，另起一台干净机器）：`npm i -g @deepseek-ai/dsh pnpm` → 两个 tarball `dsh plugin add` → `--dump-config` 两行在席 → 冷启动 `workbench: storage domains opened (11)`、`p5 ready: 1 fleet source(s)`，GitHub 轮询真实打到 API（`poll platform=github ok=true considered=5`）。
+- 本机 `pnpm test` 873 用例全绿（54 个文件），`pnpm typecheck` 0 错，`pnpm build` 与 `pack-npm --pack` 通过。
 
 ## 0.2.0 — 2026-12-11
 

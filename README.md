@@ -59,6 +59,49 @@ dsh plugin --profile <你的profile> add build/packages/dsh-forge-gitcode
           host: my-host                  # ~/.ssh/config 里的别名即可
 ```
 
+## 装什么、什么顺序
+
+一条命令能走完，但最好知道它在干什么：
+
+```bash
+node scripts/bootstrap.mjs --profile workbench --demo     # 装 + 写 demo 配置 + 自检
+node scripts/bootstrap.mjs --profile workbench --dry-run  # 只看它打算跑什么
+```
+
+它按固定次序做七件事，跳步会在第三步就失败（`dsh plugin` 只是把参数转发给 profile 里的 pnpm）：
+
+![安装顺序](docs/img/install-flow.svg)
+
+| 依赖 | 谁提供 | 缺了会怎样 |
+|---|---|---|
+| Node.js ≥ 22 | 系统 | 装得上也跑不起来 |
+| pnpm | `npm i -g pnpm` | 第一条 `dsh plugin add` 报 `pnpm was not found` |
+| `@deepseek-ai/dsh`（`>=0.2.2-rc.1 <0.3`） | `npm i -g @deepseek-ai/dsh` | `dsh: command not found` |
+| `agent-cron-dashboard` | npm / tarball / 本仓 build | 侧栏没有「工作台」 |
+| `dsh-forge-gitcode` | 同上 | GitCode 一栏恒为 `down` |
+| `python3` + ssh 免密（被巡检机，可选） | 目标机器 | 那台机的协同连线为空，其余照常 |
+| `GITHUB_TOKEN` / `GITCODE_TOKEN`（可选） | 环境变量 | 公开仓仍可匿名读；GitCode 侧整块 down |
+
+细节和每一步的确认办法在 [`docs/install.md`](docs/install.md)；空板子怎么排查也写在那里面（启动日志那几行各自什么意思）。
+
+## 5 分钟打样
+
+不填任何 token，先用公开仓把链路跑通：
+
+```bash
+corepack pnpm install && pnpm build
+node scripts/bootstrap.mjs --profile demo --source dir:build/packages --demo
+dsh --profile demo web
+```
+
+第一次启动的日志里，`storage domains opened (11)` 说明插件本体起来了，`poll platform=github ok=true` 说明采集真打到 GitHub 了，`p5 idle: withFleet=false` 说明巡检没开（demo 没填机器）。完整走查、真实日志、以及「这一步证明不了什么」都在 [`docs/demo.md`](docs/demo.md)。
+
+![工作台结构](docs/img/workbench-layout.svg)
+
+## 随包的 skill
+
+包里带一个 skill：`skills/workbench-notify/SKILL.md`。安装时跟包一起被 dsh 带走，不需要单独装。它只决定「什么时候提一张动作卡」——缺了不影响采集和页面，只影响通知动作。其余功能不依赖任何外部 skill。
+
 ## 发布形态
 
 | 产物 | 形态 | 现状 |

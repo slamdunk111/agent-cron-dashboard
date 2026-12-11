@@ -857,7 +857,7 @@ function campaignSvgOf(h: H, batch: CampaignRow, tr: Tr, snapshot: UiSnapshot, l
 }
 
 /** 作战全景图: the owner's execution discipline, one stage at a time, from 主控台账. */
-function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
+export function campaignOf(h: H, snapshot: UiSnapshot, tr: Tr): unknown {
   const batches = snapshot.campaign ?? []
   const head = h('div', { style: STYLES.section },
     h('h3', { style: STYLES.sectionTitle }, tr('tab.campaign')),

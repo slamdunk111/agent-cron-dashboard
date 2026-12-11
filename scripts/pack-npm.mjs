@@ -35,21 +35,13 @@ const PACKAGES = [
   { dir: 'packages/dsh-forge-gitcode', files: ['index.js', 'index-impl.js', 'locale/', 'cordis.patch.yml', 'icon.svg', 'README.md', 'LICENSE'] },
 ]
 
-const mode = process.argv.includes('--publish') ? 'publish' : process.argv.includes('--pack') ? 'pack' : 'materialise'
-
-execFileSync(process.execPath, [resolve(here, 'build-bundles.mjs')], { stdio: 'inherit' })
-
-rmSync(npmRoot, { recursive: true, force: true })
-const built = []
-for (const pkg of PACKAGES) {
-  const src = resolve(root, pkg.dir)
-  const bundle = resolve(root, 'build', pkg.dir)
-  if (!existsSync(resolve(bundle, 'index.js'))) throw new Error(`${pkg.dir}: build output missing (index.js)`)
-  const source = JSON.parse(readFileSync(resolve(src, 'package.json'), 'utf8'))
-  const out = resolve(npmRoot, source.name)
-  cpSync(bundle, out, { recursive: true })
-
-  const manifest = JSON.parse(readFileSync(resolve(out, 'package.json'), 'utf8'))
+/**
+ * The manifest that goes into the tarball. Pure so the test can assert the
+ * publish shape without building: `main` must point at the built index, the
+ * `private` flag must be gone, and `assets/` must survive `npm pack`.
+ */
+export function publishManifest(source, bundleManifest, files) {
+  const manifest = { ...bundleManifest }
   delete manifest.private
   manifest.version = source.version
   manifest.description = source.description
@@ -66,20 +58,41 @@ for (const pkg of PACKAGES) {
     './locale/*.json': './locale/*.json',
     './icon': './icon.svg',
   }
-  manifest.files = pkg.files
-  writeFileSync(resolve(out, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-  built.push(out)
-  console.log(`materialised ${source.name}@${source.version} -> ${out.slice(root.length + 1)}`)
+  manifest.files = files
+  return manifest
 }
 
-if (mode !== 'materialise') {
-  for (const dir of built) {
-    const args = mode === 'pack' ? ['pack', '--silent'] : ['publish', '--access', 'public']
-    console.log(`npm ${args[0]} ${dir.slice(root.length + 1)}`)
-    process.stdout.write(execFileSync('npm', args, { cwd: dir, encoding: 'utf8' }))
+function main() {
+  const mode = process.argv.includes('--publish') ? 'publish' : process.argv.includes('--pack') ? 'pack' : 'materialise'
+  execFileSync(process.execPath, [resolve(here, 'build-bundles.mjs')], { stdio: 'inherit' })
+
+  rmSync(npmRoot, { recursive: true, force: true })
+  const built = []
+  for (const pkg of PACKAGES) {
+    const src = resolve(root, pkg.dir)
+    const bundle = resolve(root, 'build', pkg.dir)
+    if (!existsSync(resolve(bundle, 'index.js'))) throw new Error(`${pkg.dir}: build output missing (index.js)`)
+    const source = JSON.parse(readFileSync(resolve(src, 'package.json'), 'utf8'))
+    const out = resolve(npmRoot, source.name)
+    cpSync(bundle, out, { recursive: true })
+
+    const manifest = publishManifest(source, JSON.parse(readFileSync(resolve(out, 'package.json'), 'utf8')), pkg.files)
+    writeFileSync(resolve(out, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+    built.push(out)
+    console.log(`materialised ${source.name}@${source.version} -> ${out.slice(root.length + 1)}`)
   }
+
+  if (mode !== 'materialise') {
+    for (const dir of built) {
+      const args = mode === 'pack' ? ['pack', '--silent'] : ['publish', '--access', 'public']
+      console.log(`npm ${args[0]} ${dir.slice(root.length + 1)}`)
+      process.stdout.write(execFileSync('npm', args, { cwd: dir, encoding: 'utf8' }))
+    }
+  }
+
+  if (mode === 'materialise') console.log('next: node scripts/pack-npm.mjs --pack  (or --publish)')
 }
 
-if (mode === 'materialise') {
-  console.log('next: node scripts/pack-npm.mjs --pack  (or --publish)')
-}
+// Imported by test/pack-manifest.test.ts for the pure manifest; only the CLI
+// invocation builds and copies.
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()

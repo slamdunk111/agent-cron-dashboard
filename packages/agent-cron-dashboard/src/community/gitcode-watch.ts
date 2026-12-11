@@ -41,8 +41,8 @@ export async function makeGitCodeWatchSource(options: {
   const { createRequire } = await import('node:module')
   const { resolve } = await import('node:path')
   const { homedir } = await import('node:os')
-  const profileRoot = options.profileRoot
-  if (profileRoot.trim() === '') throw new Error('makeGitCodeWatchSource: profileRoot is required')
+  const profileRoot = (options.profileRoot ?? '').trim()
+  if (profileRoot === '') throw new Error('makeGitCodeWatchSource: profileRoot is required')
   const requireFromProfile = createRequire(`${profileRoot}/package.json`)
   const { Context } = await import(requireFromProfile.resolve('@deepseek-ai/cordis'))
   const Storage = await import(requireFromProfile.resolve('@deepseek-ai/dsh-storage'))

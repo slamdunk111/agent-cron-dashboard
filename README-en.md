@@ -59,6 +59,49 @@ A minimal working config (written into the profile's `cordis.patch.yml`):
           host: my-host                  # an ~/.ssh/config alias is fine
 ```
 
+## What to install, in what order
+
+One command does it, but the order is the point:
+
+```bash
+node scripts/bootstrap.mjs --profile workbench --demo     # install, write a demo config, verify
+node scripts/bootstrap.mjs --profile workbench --dry-run  # print the plan only
+```
+
+Seven steps, fixed order — skipping one fails at the first `dsh plugin add`, because that command just forwards to the pnpm inside the profile:
+
+![install order](docs/img/install-flow.svg)
+
+| Dependency | Provided by | If missing |
+|---|---|---|
+| Node.js >= 22 | the system | it installs but will not boot |
+| pnpm | `npm i -g pnpm` | first `dsh plugin add` dies with `pnpm was not found` |
+| `@deepseek-ai/dsh` (`>=0.2.2-rc.1 <0.3`) | `npm i -g @deepseek-ai/dsh` | `dsh: command not found` |
+| `agent-cron-dashboard` | npm / tarball / local build | no "Workbench" entry in the sidebar |
+| `dsh-forge-gitcode` | same | the GitCode column stays `down` |
+| `python3` + passwordless ssh (monitored hosts, optional) | that host | its collab lanes stay empty, everything else works |
+| `GITHUB_TOKEN` / `GITCODE_TOKEN` (optional) | environment | public repos still read anonymously; GitCode goes `down` |
+
+Per-step checks and the "why is my board empty" table live in [`docs/install.md`](docs/install.md) (Chinese).
+
+## Five-minute demo
+
+No token needed — prove the chain with a public repo first:
+
+```bash
+corepack pnpm install && pnpm build
+node scripts/bootstrap.mjs --profile demo --source dir:build/packages --demo
+dsh --profile demo web
+```
+
+In the first boot log, `storage domains opened (11)` means the plugin mounted, `poll platform=github ok=true` means the collector really reached GitHub, `p5 idle: withFleet=false` means fleet monitoring is off (the demo config has no hosts). Full walk-through, real log lines and the limits of this check: [`docs/demo.md`](docs/demo.md).
+
+![workbench layout](docs/img/workbench-layout.svg)
+
+## Skills shipped with the package
+
+One skill travels with the package: `skills/workbench-notify/SKILL.md`. dsh picks it up on install; nothing to install separately. It only decides when to raise one action card — without it the collection and the page still work, only the notification action is gone. No other external skill is required.
+
 ## Release form
 
 | Artifact | Form | State |
