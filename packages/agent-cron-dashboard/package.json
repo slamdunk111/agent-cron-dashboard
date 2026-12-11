@@ -1,6 +1,6 @@
 {
   "name": "agent-cron-dashboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking.",
   "license": "MIT",
   "type": "module",

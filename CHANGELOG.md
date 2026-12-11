@@ -2,7 +2,26 @@
 
 All notable changes to this repository. The format follows Keep a Changelog, and versions use SemVer.
 
-## 未发布 — 看板交互修正（2026-12-08）
+## 0.2.0 — 2026-12-11
+
+0.1.0 之后的 87 个提交，三条主线：社区看板（PR / Issue 双页签、GitCode 源、按仓筛选）、巡检页（源健康 + 协同连线树 + 错误台账）、作战全景（读 `.omo` 台账画六步执行纪律）。下面是这一版落地的内容。
+
+### Added
+
+- **PR 表单列仓库名 + 按仓筛选**（#11）：编号列只放编号（`GC #1262`、`GH #9`），仓库单独一列；平台和状态之间加「仓库」下拉，选项按当前采集到的 PR 现算，`filters.prRepo` 不传即全部。
+- **作战全景**：读 `.omo` 的 plan / review.json / evidence 与主控台账，把六步执行纪律画成一张 SVG 状态机；每台机器一行、一条泳道一个批，步数按连续产物算，缺步如实标「没留记录」；轻/重派单按台账区分，跑超预算的步标红但不催。
+- **协同连线图改纵向树**：每台机器一整行，主控在上、worker 用 `├ / └` 往下展开；默认只看进行中，同机器同标题同目录的空闲会话只留最新一条。
+- **社区看板拆成 PR / Issue 两个页签**，各自带平台与状态过滤，默认「待修」；各加两张饼（仓库分布 + 状态构成）。
+- **GitCode 接进采集链路**：新增 `src/community/gitcode.ts`（api/v5 `private-token` 轮询源），与 GitHub 源并列挂载；issue 只收「我创建的 / 指派给我的」。
+- **巡检任务详情**页签：任务表带源 / 状态 / 关键词过滤与命中计数；会话状态翻成人话（`waiting_human` → 等人回话 等）。
+
+### Fixed
+
+- probe 小会话文件只读前 8KB，已结束会话一直显示「运行中」；首条 user 消息超 8KB 被截断，`origin` / `firstPrompt` 一直是 null。
+- 会话明细补「起始 / 最近」两列并含空闲会话；状态色走主题 token，深色模式下不再黑字黑底。
+- `COLLAB_LEAD_CAP` / `COLLAB_WORKER_CAP` 32 / 128 → 400，`EVENT_LIMIT` 200 → 2000，不再把整块看板标成 truncation。
+
+### 0.2.0 之前那批明细（2026-12-08）
 
 ### Changed
 
