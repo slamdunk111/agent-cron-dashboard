@@ -19,6 +19,7 @@ import {
   filterPr,
   lastEventOf,
   recordOf,
+  reposOf,
   resolveCallText,
   segmentTruncated,
   sourcesOf,
@@ -42,6 +43,8 @@ export interface ViewState {
   tab: Tab
   platform: string
   prState: string
+  /** PR board: one repo name, or `all`. */
+  prRepo: string
   issueState: string
   level: string
   note: string
@@ -63,7 +66,7 @@ export interface PageInput {
 /** Callbacks the builder hangs on controls. */
 export interface Actions {
   selectTab(tab: Tab): void
-  setFilter(field: 'platform' | 'prState' | 'issueState' | 'level' | 'note' | 'jobSource' | 'jobStatus' | 'jobQuery' | 'collabScope', value: string): void
+  setFilter(field: 'platform' | 'prState' | 'prRepo' | 'issueState' | 'level' | 'note' | 'jobSource' | 'jobStatus' | 'jobQuery' | 'collabScope', value: string): void
   openRecord(recordId: string): void
   closeRecord(): void
   copyResolve(action: string): void
@@ -78,6 +81,7 @@ export function initialView(): ViewState {
     tab: 'community-pr',
     platform: 'all',
     prState: 'open',
+    prRepo: 'all',
     issueState: 'open',
     level: 'all',
     note: '',
@@ -208,7 +212,7 @@ function tabsOf(h: H, view: ViewState, tr: Tr, actions: Actions): unknown {
 function filterOf(
   h: H,
   label: string,
-  field: 'platform' | 'prState' | 'issueState' | 'level' | 'jobSource' | 'jobStatus',
+  field: 'platform' | 'prState' | 'prRepo' | 'issueState' | 'level' | 'jobSource' | 'jobStatus',
   options: readonly string[],
   view: ViewState,
   tr: Tr,
@@ -1218,7 +1222,8 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
       ? tr('pr.reviewerNone')
       : `${tr('pr.reviewersPending')} ${String(reviewerNames.length)} ${tr('pr.peopleUnit')}：${summarizeList(reviewerNames, 2)}`
     return [
-      linkCell(h, `${platformLabel(row.platform)} ${repoLabel(row.repo, row.number)}`, rowUrl(row.platform, row.repo, row.number, 'pull')),
+      linkCell(h, `${platformLabel(row.platform)} #${String(row.number)}`, rowUrl(row.platform, row.repo, row.number, 'pull')),
+      row.repo,
       row.title,
       tr(prStateKey(row.state, row.draft)),
       tr(stateKey(row.mergeability)),
@@ -1233,13 +1238,14 @@ function communityPrOf(h: H, snapshot: UiSnapshot, view: ViewState, tr: Tr, acti
     txt(h, 'p', STYLES.hint, tr('pr.hint')),
     h('div', { style: STYLES.controls },
       filterOf(h, tr('filters.platform'), 'platform', ['all', 'github', 'gitcode'], view, tr, actions, (option) => `platform.${option}`),
+      filterOf(h, tr('filters.repo'), 'prRepo', ['all', ...reposOf(snapshot.community.pr)], view, tr, actions, (option) => option),
       filterOf(h, tr('filters.state'), 'prState', ['all', 'open', 'merged', 'closed'], view, tr, actions, (option) => prStateKey(option, false))),
     txt(h, 'p', STYLES.hint, tr('pr.pieHint')),
     communityPiesOf(h, snapshot.community.pr, tr('pr.pieRepo'), tr('pr.pieState'), tr, (state) => prStateKey(state, false)),
     capMark(h, snapshot.community.pr.length, PAGE_CAPS.pr, tr),
     pr.length === 0
       ? txt(h, 'p', STYLES.muted, tr('empty.pr'))
-      : tableOf(h, [tr('pr.repo'), tr('pr.title'), tr('pr.state'), tr('pr.mergeability'), tr('pr.reviewers'), tr('pr.comments'), tr('pr.ci'), tr('pr.updatedAt')], rows, tr, [190, 290, 82, 84, 168, 56, 96, 128]),
+      : tableOf(h, [tr('pr.repo'), tr('pr.repoName'), tr('pr.title'), tr('pr.state'), tr('pr.mergeability'), tr('pr.reviewers'), tr('pr.comments'), tr('pr.ci'), tr('pr.updatedAt')], rows, tr, [112, 210, 260, 82, 84, 168, 56, 96, 128]),
   )
 }
 

@@ -15,20 +15,28 @@ export const PAGE_CAPS = { pr: 500, issue: 500, ledger: 1000, jobs: 200, health:
 /** The event ceiling the route slices to (`EVENT_LIMIT`). */
 export const PAGE_EVENT_LIMIT = 2000
 
-/** The four filters the boards expose. */
+/** The filters the boards expose (plus the PR board's own repo picker). */
 export interface Filters {
   readonly platform: string
   readonly prState: string
   readonly issueState: string
   readonly level: string
+  /** PR board only: narrow to one repo. Absent (older callers) means `all`. */
+  readonly prRepo?: string
 }
 
 /** `all` means "no filter"; everything else is an exact match. */
 const keep = (value: string, wanted: string): boolean => wanted === 'all' || value === wanted
 
-/** Filter PR rows by platform and state. */
+/** Filter PR rows by platform, state and repo. */
 export function filterPr(rows: readonly PrRow[], filters: Filters): PrRow[] {
-  return rows.filter((row) => keep(row.platform, filters.platform) && keep(row.state, filters.prState))
+  const repo = filters.prRepo ?? 'all'
+  return rows.filter((row) => keep(row.platform, filters.platform) && keep(row.state, filters.prState) && keep(row.repo, repo))
+}
+
+/** The distinct repos a PR table holds, sorted, for the repo picker. */
+export function reposOf(rows: readonly PrRow[]): string[] {
+  return [...new Set(rows.map((row) => row.repo))].sort()
 }
 
 /** Filter issue rows by platform and state. */

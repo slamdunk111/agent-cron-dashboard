@@ -177,7 +177,7 @@
   "pr.pieHint": "两张饼按采集到的全部 PR 算，不受上面筛选影响。左边各仓多少条，右边待合入、已合并、已关闭各多少。",
   "pr.pieRepo": "PR 仓库分布",
   "pr.pieState": "PR 状态：待合入 / 已合并 / 已关闭",
-  "pr.repo": "仓 / 编号（可点开）",
+  "pr.repo": "编号（可点开）",
   "pr.title": "标题",
   "pr.state": "状态",
   "pr.draft": "草稿",
@@ -325,5 +325,7 @@
   "jobs.okUnit": "成功",
   "jobs.streakUnit": "次",
   "jobs.streakNone": "0（上次没成）",
-  "jobs.badUnit": "失败"
+  "jobs.badUnit": "失败",
+  "pr.repoName": "仓库",
+  "filters.repo": "仓库"
 }
