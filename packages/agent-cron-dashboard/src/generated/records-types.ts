@@ -49,6 +49,8 @@ export interface PrSnapshot {
   readonly mergeability: 'mergeable' | 'conflicting' | 'unknown'
   readonly reviewDecision: 'approved' | 'changes-requested' | 'review-required' | 'none'
   readonly checksRollup: 'none' | 'pending' | 'success' | 'failure'
+  /** What a private CI read (build no. and result), when one is configured. */
+  readonly checksDetail?: string
   /**
    * Reviewers the merge gate still waits on (GitCode `approval_reviewers`,
    * GitHub review authors). Optional: rows collected before P10 lack it.
@@ -223,7 +225,7 @@ export interface CursorRecord {
  * cross-file type that the generator cannot inline (S8.2).
  */
 export interface AgentSessionRecord {
-  /** Fleet source id (`FleetSourceConfig.id`), e.g. `agent-gmk`. */
+  /** Fleet source id (`FleetSourceConfig.id`), e.g. `agent-node-a`. */
   readonly sourceId: string
   /** Machine label the probe ran on (`machine` of the probe report). */
   readonly machine: string
@@ -291,6 +293,13 @@ export interface AgentCollabRecord {
   readonly leadOrigin?: string | null
   /** Clipped copy of the session's first human prompt (who started it, why), or null. */
   readonly leadFirstPrompt?: string | null
+  /** Newest assistant text in the session (what it just said / did). */
+  readonly leadLastSay?: string | null
+  readonly leadStageText?: string | null
+  readonly leadStageEvidence?: string | null
+  readonly leadDigest?: string | null
+  /** Newest human text in the session. */
+  readonly leadLastUser?: string | null
   /** ISO 8601 of the lead's last observed activity, or null. */
   readonly leadLastActivityAt: string | null
   /** The session file was written inside the probe's active window (running now). */
@@ -314,6 +323,8 @@ export interface AgentLedgerStageRecord {
   readonly status: 'done' | 'running' | 'rejected' | 'stopped' | 'unknown' | 'pending'
   /** Ledger rows that land in this stage. */
   readonly rows: number
+  /** Rounds the ledger spelled out for the stage (highest "R<n>", 1 when unnumbered). */
+  readonly rounds: number
   /** Issue counters the ledger spelled out for this stage (0 when it named none). */
   readonly p0: number
   readonly p1: number

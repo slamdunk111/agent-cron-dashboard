@@ -344,7 +344,7 @@ describe('ErrorPipeline.verify: the streak decides, one step only', () => {
   it('leaves fix-applied rows alone when the job record is absent (jiuwenswarm unattributed)', async () => {
     const store = memoryTables()
     const pipeline = new ErrorPipeline({ tables: store.tables, greenRunsToVerify: 3, retentionDays: 90 })
-    await pipeline.ingest([{ ...entryAt('2026-11-07T16:03:18.272+08:00'), sourceId: 'jiuwen-gmk', jobId: 'unknown-job' }], { autoAnalyze: false })
+    await pipeline.ingest([{ ...entryAt('2026-11-07T16:03:18.272+08:00'), sourceId: 'jiuwen-node-a', jobId: 'unknown-job' }], { autoAnalyze: false })
     const record = pipeline.records()[0]!
     await pipeline.save({ ...record, state: 'fix-applied' })
     expect(await pipeline.verify()).toEqual([])
@@ -483,7 +483,7 @@ describe('run-event bridge: script_error rows become error entries', () => {
 describe('event-key codec: path-safe, reversible for every shape the fleet produces', () => {
   const subjects: [string, string, string, number][] = [
     ['2026-11-09T00:00:00.000Z', 'error/hermes-nas-5d086e1fb6d4', 'error-record-opened', 1],
-    ['2026-11-09T08:00:00.000+08:00', 'error/jiuwen_gmk-a1b2c3d4e5f6', 'error-record-verified', 4],
+    ['2026-11-09T08:00:00.000+08:00', 'error/jiuwen_node-a-a1b2c3d4e5f6', 'error-record-verified', 4],
     ['2026-11-09T08:00:00.000-05:00', 'error/fixture-hermes-0123456789ab', 'error-record-reopened', 3],
     ['2026-11-09T09:00:00.000+08:00', 'error/a.b-c_d', 'error-record-opened', 5],
     ['2026-11-09T09:00:00.000+08:00', 'error/hermes-nas-5d086e1fb6d4', 'error-record-verified', 9],

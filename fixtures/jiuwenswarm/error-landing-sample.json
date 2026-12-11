@@ -1,8 +1,8 @@
 {
  "captured_at": "2026-11-08T23:47:33+08:00",
  "source": {
-  "tool_log": "/home/nawenyu/.jiuwenswarm/logs/tool.log",
-  "worker_logs_dir": "/home/nawenyu/.jiuwenswarm/run/worker-logs"
+  "tool_log": "/home/user/.jiuwenswarm/logs/tool.log",
+  "worker_logs_dir": "/home/user/.jiuwenswarm/run/worker-logs"
  },
  "tool_log_error_lines": [
   {

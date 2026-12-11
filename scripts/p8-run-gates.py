@@ -41,7 +41,7 @@ LINKED_PACKAGES = {
     "dsh-forge-gitcode": ROOT / "build" / "packages" / "dsh-forge-gitcode",
 }
 DSH_PACKAGES = Path(os.environ.get("P8_DSH_PACKAGES", "") or
-                    "/home/nawenyu/.npm-global/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai")
+                    "/home/user/.npm-global/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai")
 
 
 def now() -> str:

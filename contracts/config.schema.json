@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/nawenyu/agent-cron-dashboard/contracts/config.schema.json",
+  "$id": "https://github.com/slamdunk111/agent-cron-dashboard/contracts/config.schema.json",
   "title": "agent-cron-dashboard workbench config",
   "description": "Config row of the `workbench` host plugin (design doc §7). Credentials never appear here: only environment variable NAMES are accepted, and any token-shaped literal is rejected.",
   "type": "object",

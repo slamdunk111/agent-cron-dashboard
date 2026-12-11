@@ -1449,7 +1449,7 @@ function makeRunEventBridge(service: WorkbenchService, pipeline: ErrorPipeline, 
     return undefined
   }
   if (source.ssh.layout === 'executions') {
-    // The thunder hermes keeps no `cron_run_events` table at all; its failed
+    // The node-b hermes keeps no `cron_run_events` table at all; its failed
     // runs already reach the pipeline through the P5 executions error stream
     // (fix plan B: hermes-ssh fetchErrorEntries). A second bridge would read
     // a table that does not exist — stay off by name.

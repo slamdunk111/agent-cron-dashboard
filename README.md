@@ -2,33 +2,77 @@
 
 dsh（DeepSeek Harness）个人工作台插件：跨社区 PR/Issue 监控 ＋ 定时任务（cron／fleet）巡检，带错误分析与解决追踪，以及 Web 工作台页。
 
-版本 `0.1.0`（MIT，Copyright (c) 2026 nawenyu）｜monorepo 双包：`packages/agent-cron-dashboard`（主 bundle）与 `packages/dsh-forge-gitcode`（GitCode forge provider）。
+版本 `0.2.1`（MIT，Copyright (c) 2026 nawenyu）｜monorepo 双包：`packages/agent-cron-dashboard`（主 bundle）与 `packages/dsh-forge-gitcode`（GitCode forge provider）。
 
-## 快速上手（安装与激活）
+## 前置条件
+
+- **Node.js 22**（`node -v` 要 ≥ 22）。
+- **dsh 平台本体**：`npm i -g @deepseek-ai/dsh`。本仓 `engines.dsh` 是 `>=0.2.2-rc.1 <0.3`，实测用的是 `0.2.2-rc.5`。
+- **pnpm 在 PATH 上**：`npm i -g pnpm`。`dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm，缺了会直接 `pnpm was not found`。
+- 只有当你要**巡检别的机器**时，才需要额外两样：到那台机的 ssh 免密登录，和远端有 `python3`（探针脚本只用标准库）。
+
+## 装上（三条路，按你手上的东西选一条）
+
+**A. 从 npm 装（0.2.1 起 npm 包里就是构建好的 JS，不用自己 build）**
 
 ```bash
-corepack pnpm install && pnpm build        # 构建出 build/packages/<包名>（dsh 加载器只吃纯 JS）
-dsh plugin --profile <你的profile> add build/packages/agent-cron-dashboard
-dsh plugin --profile <你的profile> add build/packages/dsh-forge-gitcode
-dsh --profile <你的profile> --dump-config   # 确认 workbench / forge-gitcode 两行在席
+npm i -g @deepseek-ai/dsh pnpm
+dsh plugin --profile <你的profile> add agent-cron-dashboard
+dsh plugin --profile <你的profile> add dsh-forge-gitcode
+dsh --profile <你的profile> --dump-config     # 看到 workbench / forge-gitcode 两行即在席
 ```
 
-三步之后打开宿主 Web 页，侧栏出现「工作台」入口即激活成功。**当前安装面以 `build/packages` bundle 形为准**（见下节发布形态）。
+**B. 从 tarball 装（离线、或包还没进 registry）**
 
-## 发布形态（现状，owner D-06 待裁）
+```bash
+dsh plugin --profile <你的profile> add ./agent-cron-dashboard-0.2.1.tgz
+dsh plugin --profile <你的profile> add ./dsh-forge-gitcode-0.2.1.tgz
+```
+
+**C. 从源码仓装**
+
+```bash
+corepack pnpm install && pnpm build        # 构建出 build/packages/<包名>
+dsh plugin --profile <你的profile> add build/packages/agent-cron-dashboard
+dsh plugin --profile <你的profile> add build/packages/dsh-forge-gitcode
+```
+
+装上之后插件是"挂着但没接活"的状态：`identities` / `watch.repos` / `fleet` 默认都是空集合，采集不会启动（启动日志里会写 `p2 idle: identities[] or watch.repos[] is empty`）。**要看到数据，得先填配置**——形参见包内 `config.schema.json`（仓根 `contracts/config.schema.json` 同源）。
+
+一份最小可跑的配置（写进 profile 的 `cordis.patch.yml`）：
+
+```yaml
+- id: workbench
+  config:
+    identities:
+      - platform: github
+        username: your-github-login
+        tokenEnv: GITHUB_TOKEN          # 只写环境变量名，写 token 字面值会被拒
+    watch:
+      repos:
+        - https://github.com/you/your-repo
+    withFleet: true
+    fleet:
+      - id: my-host
+        kind: agent-status-ssh
+        ssh:
+          host: my-host                  # ~/.ssh/config 里的别名即可
+```
+
+## 发布形态
 
 | 产物 | 形态 | 现状 |
 |---|---|---|
-| npm tarball | `main: ./src/index.ts`（TS 源形） | 可被 npm 安装，但 Node 22 拒绝在 `node_modules` 内剥离类型，`import()` 报 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`；主包另缺 `contracts/events.ts`。**当前不可消费** |
-| install bundle | `build/packages/<name>`（`main: ./index.js`，相对导入已内联） | `install_bundle` 激活成功（G1 E2E 实测） |
+| npm tarball | `main: ./index.js`（esbuild 产物，含 `assets/`、`config.schema.json`、`LICENSE`） | 可被 dsh 直接加载（0.2.1 在全新容器里实测：装包 → 两行在席 → `p5 ready: 1 fleet source(s)`） |
+| install bundle | `build/packages/<name>`（`main: ./index.js`） | `install_bundle` 激活成功（G1 E2E 实测） |
 
-两种产物不可混链。完整实测（命令／rc／错误原文）见 `.omo/evidence/p8-master/p8-repo-form-factor.md`。
+npm 包由 `node scripts/pack-npm.mjs`（`--pack` / `--publish`）从 `build/` 产出，和 `install_bundle` 用的是同一份 esbuild 产物，所以两条路不会跑偏。
 
 ## 两个发布包
 
 | 包 | 角色 | 现状 |
 |---|---|---|
-| `packages/agent-cron-dashboard` | 主 bundle：host 服务（配置校验／存储域／采集／分析／通知）＋ Web 工作台页＋ agent 工具 | P0–P7 完成，P8 发布面在办 |
+| `packages/agent-cron-dashboard` | 主 bundle：host 服务（配置校验／存储域／采集／分析／通知）＋ Web 工作台页＋ agent 工具 | P0–P8 完成（npm 包与 install bundle 双形态均已实测） |
 | `packages/dsh-forge-gitcode` | GitCode（api/v5）的 forge provider——PR/MR 状态、检查、可合并性接入 `ctx.forge` | 功能面完成，能力边界见包 README「已知限制」 |
 
 市场索引：根 `market/index.json`（格式 1，`source=git` 指向本仓 package 子目录）；校验件 `node scripts/p8-market-index-check.mjs`。

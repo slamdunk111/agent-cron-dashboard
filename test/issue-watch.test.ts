@@ -41,7 +41,7 @@ const githubCommentPage = JSON.parse(readFileSync(resolve(root, 'fixtures/github
 const githubOtherComment = JSON.parse(readFileSync(resolve(root, 'fixtures/github/issue-10121-lastcomment.json'), 'utf8'))
 
 const TOKEN = 'P3-TEST-TOKEN-0123456789'
-const ME = 'nawenyu139'
+const ME = 'octocat'
 
 function identity(overrides: Partial<PlatformIdentity> = {}): PlatformIdentity {
   return { platform: 'gitcode', login: ME, state: 'up', message: null, checkedAt: '2026-11-08T18:00:00+08:00', tokenEnv: 'GITCODE_TOKEN', ...overrides }
@@ -235,7 +235,7 @@ describe('github reader: ETag 304, conditional detail and the last comment page'
         { link: '<https://api.github.com/search/issues?q=x&page=2>; rel="next", <https://api.github.com/search/issues?q=x&page=1>; rel="last"', 'x-ratelimit-remaining': '28' },
       ),
     )
-    const reader = new GithubIssueReader({ login: 'slamdunk111', transport, now: () => new Date('2026-11-08T18:00:00Z') })
+    const reader = new GithubIssueReader({ login: 'octocat', transport, now: () => new Date('2026-11-08T18:00:00Z') })
     const page = await reader.listPage(1)
     expect(page.ok).toBe(true)
     if (!page.ok) return
@@ -243,12 +243,12 @@ describe('github reader: ETag 304, conditional detail and the last comment page'
     expect(page.value.totalCount).toBe(2)
     expect(page.value.lastPage).toBe(1)
     expect(reader.searchQuotaRemaining).toBe(28)
-    expect(transport.calls[0].url).toContain('q=author%3Aslamdunk111%20is%3Aissue')
+    expect(transport.calls[0].url).toContain('q=author%3Aoctocat%20is%3Aissue')
   })
 
   it('sends If-None-Match only when an ETag exists and maps 304 to unchanged', async () => {
     const transport = scriptedTransport((_url, headers) => (headers['If-None-Match'] === issueEtag ? { status: 304, text: '', headers: { etag: issueEtag } } : json(200, githubIssue, { etag: issueEtag })))
-    const reader = new GithubIssueReader({ login: 'slamdunk111', transport })
+    const reader = new GithubIssueReader({ login: 'octocat', transport })
     const first = await reader.detail({ owner: 'MemTensor', repo: 'MemOS', number: 2538 }, undefined)
     expect(first.ok).toBe(true)
     if (!first.ok) return
@@ -261,7 +261,7 @@ describe('github reader: ETag 304, conditional detail and the last comment page'
   })
 
   it('maps the measured issue detail (labels as objects, open state)', async () => {
-    const reader = new GithubIssueReader({ login: 'slamdunk111', transport: scriptedTransport(() => json(200, githubIssue)) })
+    const reader = new GithubIssueReader({ login: 'octocat', transport: scriptedTransport(() => json(200, githubIssue)) })
     const detail = await reader.detail({ owner: 'MemTensor', repo: 'MemOS', number: 2538 }, undefined)
     expect(detail.ok).toBe(true)
     if (!detail.ok || detail.value === 'unchanged') return
@@ -281,11 +281,11 @@ describe('github reader: ETag 304, conditional detail and the last comment page'
   it('reads the last comment from the page the ascending list implies', async () => {
     // Per-repository fixtures, dispatched by URL (one file cannot answer both).
     const transport = scriptedTransport((url) => json(200, url.includes('/MemTensor/MemOS/') ? githubCommentPage : githubOtherComment))
-    const reader = new GithubIssueReader({ login: 'slamdunk111', transport })
+    const reader = new GithubIssueReader({ login: 'octocat', transport })
     const last = await reader.lastComment({ owner: 'MemTensor', repo: 'MemOS', number: 2538 }, githubIssue.comments)
     expect(last.ok).toBe(true)
     if (!last.ok) return
-    expect(last.value.by).toBe('slamdunk111')
+    expect(last.value.by).toBe('octocat')
     expect(last.value.at).toBe('2026-10-29T13:13:07Z')
     expect(transport.calls[0].url).toContain(`/comments?per_page=1&page=${String(githubIssue.comments)}`)
     const second = await reader.lastComment({ owner: 'code-yeongyu', repo: 'oh-my-openagent', number: 10121 }, githubIssueOther.comments)
@@ -356,7 +356,7 @@ describe('issue watch: first observation, diff table and queue arms', () => {
       issueTable: { get: (key) => tables.issues.get(key), put: async (key, value) => { writes.push(Date.now()); tables.issues.set(key, value) } },
       cursors: tables.cursors,
       sources: { github: source },
-      identities: [identity({ platform: 'github', login: 'slamdunk111', tokenEnv: undefined })],
+      identities: [identity({ platform: 'github', login: 'octocat', tokenEnv: undefined })],
       now: () => new Date('2026-11-08T10:30:00Z'),
       onPair: (pair) => pairs.push(pair),
     })
@@ -1202,9 +1202,9 @@ describe('row binder (community-row): the P3 wiring', () => {
       return json(200, Array.isArray(gitcodeComments) ? gitcodeComments : [gitcodeComments])
     })
     const handle = startIssueWatch({
-      config: { identities: [identityRow('github', 'slamdunk111'), identityRow('gitcode', ME, 'GITCODE_TOKEN')], watch: { repos: ['https://gitcode.com/openJiuwen/jiuwenswarm'], issuePollIntervalMs: 600_000 } },
+      config: { identities: [identityRow('github', 'octocat'), identityRow('gitcode', ME, 'GITCODE_TOKEN')], watch: { repos: ['https://gitcode.com/openJiuwen/jiuwenswarm'], issuePollIntervalMs: 600_000 } },
       env: withEnv,
-      identities: [identity({ platform: 'github', login: 'slamdunk111', tokenEnv: undefined }), identity()],
+      identities: [identity({ platform: 'github', login: 'octocat', tokenEnv: undefined }), identity()],
       tables,
       transport,
       now: () => new Date('2026-11-08T10:00:00Z'),
@@ -1217,7 +1217,7 @@ describe('row binder (community-row): the P3 wiring', () => {
   it('binds both sources, exposes the interval and stops without a timer', async () => {
     const { handle } = await bind({ GITCODE_TOKEN: TOKEN })
     expect(handle.intervalMs).toBe(600_000)
-    expect(handle.logins.github).toBe('slamdunk111')
+    expect(handle.logins.github).toBe('octocat')
     expect(handle.logins.gitcode).toBe(ME)
     await handle.runner.pollRound()
     expect(handle.runner.cursorOf('gitcode').successes).toBeGreaterThanOrEqual(1)

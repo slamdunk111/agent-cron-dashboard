@@ -13,17 +13,17 @@
         "identities": [
           {
             "platform": "github",
-            "username": "nawenyu"
+            "username": "octocat"
           },
           {
             "platform": "gitcode",
-            "username": "nawenyu",
+            "username": "octocat",
             "tokenEnv": "GITCODE_TOKEN"
           }
         ],
         "watch": {
           "repos": [
-            "https://github.com/nawenyu/dsh-dev",
+            "https://github.com/octocat/dsh-dev",
             "https://gitcode.com/openJiuwen/jiuwenswarm"
           ],
           "issuePollIntervalMs": 300000
@@ -39,7 +39,7 @@
             }
           },
           {
-            "id": "jiuwen-gmk",
+            "id": "jiuwen-node-a",
             "kind": "jiuwenswarm-local",
             "paths": {
               "state": "~/.jiuwenswarm"
@@ -82,7 +82,7 @@
         "identities": [
           {
             "platform": "gitcode",
-            "username": "nawenyu",
+            "username": "octocat",
             "token": "glpat-abcdefghijklmnop"
           }
         ]
@@ -95,7 +95,7 @@
         "identities": [
           {
             "platform": "gitcode",
-            "username": "nawenyu",
+            "username": "octocat",
             "tokenEnv": "ghp_0123456789abcdefghij"
           }
         ]
@@ -108,7 +108,7 @@
         "identities": [
           {
             "platform": "gitcode",
-            "username": "nawenyu",
+            "username": "octocat",
             "tokenEnv": "gitcode_token"
           }
         ]
@@ -133,7 +133,7 @@
         "identities": [
           {
             "platform": "gitee",
-            "username": "nawenyu"
+            "username": "octocat"
           }
         ]
       }
@@ -153,7 +153,7 @@
       "config": {
         "watch": {
           "repos": [
-            "https://gitee.com/nawenyu/dsh-dev"
+            "https://gitee.com/octocat/dsh-dev"
           ]
         }
       }
@@ -232,7 +232,7 @@
       "config": {
         "fleet": [
           {
-            "id": "jiuwen-gmk",
+            "id": "jiuwen-node-a",
             "kind": "jiuwenswarm-local"
           }
         ]
@@ -493,10 +493,10 @@
       "config": {
         "fleet": [
           {
-            "id": "agent-gmk",
+            "id": "agent-node-a",
             "kind": "agent-status-ssh",
             "ssh": {
-              "host": "gmk"
+              "host": "node-a"
             }
           }
         ]
@@ -509,10 +509,10 @@
         "withFleet": true,
         "fleet": [
           {
-            "id": "agent-gmk",
+            "id": "agent-node-a",
             "kind": "agent-status-ssh",
             "ssh": {
-              "host": "gmk",
+              "host": "node-a",
               "sshOptions": [
                 "BatchMode=yes"
               ]
@@ -527,10 +527,10 @@
       "config": {
         "fleet": [
           {
-            "id": "agent-gmk",
+            "id": "agent-node-a",
             "kind": "agent-status-ssh",
             "ssh": {
-              "host": "gmk",
+              "host": "node-a",
               "dbPath": "/x.db"
             }
           }
@@ -543,10 +543,10 @@
       "config": {
         "fleet": [
           {
-            "id": "agent-gmk",
+            "id": "agent-node-a",
             "kind": "agent-status-ssh",
             "ssh": {
-              "host": "gmk"
+              "host": "node-a"
             },
             "query": "SELECT id FROM t"
           }
@@ -559,7 +559,7 @@
       "config": {
         "fleet": [
           {
-            "id": "agent-gmk",
+            "id": "agent-node-a",
             "kind": "agent-status-ssh"
           }
         ]
@@ -571,32 +571,32 @@
       "config": {
         "fleet": [
           {
-            "id": "agent-gmk",
+            "id": "agent-node-a",
             "kind": "agent-status-ssh",
             "ssh": {
-              "host": "gmk"
+              "host": "node-a"
             },
             "paths": {
-              "state": "/home/gmk/.opencode"
+              "state": "/home/node-a/.opencode"
             }
           }
         ]
       }
     },
     {
-      "id": "thunder-cron-executions-source",
+      "id": "node-b-cron-executions-source",
       "expect": "accept",
       "config": {
         "withFleet": true,
         "fleet": [
           {
-            "id": "thunder-cron",
+            "id": "node-b-cron",
             "kind": "hermes-ssh",
             "ssh": {
-              "host": "thunder",
-              "jobsJson": "/home/nawenyu/.hermes/cron/jobs.json",
-              "dbPath": "/home/nawenyu/.hermes/cron/executions.db",
-              "errorsLog": "/home/nawenyu/.hermes/logs/errors.log",
+              "host": "node-b",
+              "jobsJson": "/home/user/.hermes/cron/jobs.json",
+              "dbPath": "/home/user/.hermes/cron/executions.db",
+              "errorsLog": "/home/user/.hermes/logs/errors.log",
               "layout": "executions",
               "sshOptions": [
                 "StrictHostKeyChecking=accept-new",
@@ -614,13 +614,13 @@
         "identities": [
           {
             "platform": "github",
-            "username": "slamdunk111",
+            "username": "octocat",
             "tokenEnv": "GITHUB_TOKEN"
           }
         ],
         "watch": {
           "repos": [
-            "https://github.com/slamdunk111/agent-cron-dashboard"
+            "https://github.com/octocat/agent-cron-dashboard"
           ],
           "prPollIntervalMs": 300000,
           "seedIntervalMs": 900000

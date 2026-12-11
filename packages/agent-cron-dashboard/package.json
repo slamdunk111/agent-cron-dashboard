@@ -1,6 +1,6 @@
 {
   "name": "agent-cron-dashboard",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking.",
   "license": "MIT",
   "type": "module",
@@ -13,12 +13,14 @@
   },
   "files": [
     "src/**/*.ts",
+    "src/**/*.json",
     "client/**/*.ts",
     "cordis.patch.yml",
     "locale/*.json",
     "skills/**/*.md",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "assets/**"
   ],
   "keywords": [
     "dsh",
@@ -31,7 +33,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nawenyu/agent-cron-dashboard.git",
+    "url": "git+https://github.com/slamdunk111/agent-cron-dashboard.git",
     "directory": "packages/agent-cron-dashboard"
   },
   "peerDependencies": {

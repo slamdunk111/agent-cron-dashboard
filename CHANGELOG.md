@@ -2,6 +2,31 @@
 
 All notable changes to this repository. The format follows Keep a Changelog, and versions use SemVer.
 
+## 0.2.1 — 2026-12-12
+
+0.2.0 上线前审视的整改。两件实事：npm 那版之前装不上（入口是 `.ts`），包里也没带探针；外加清掉仓库里的主机名和个人账号。
+
+### Fixed
+
+- **npm 包改为发布构建产物**（`main: ./index.js`）。0.2.0 是 `./src/index.ts`，dsh 加载器 `import()` 时 Node 22 拒绝在 `node_modules` 里剥类型（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），`dsh plugin add` 必失败。产物统一由 `node scripts/pack-npm.mjs` 从 `build/` 出，和 `install_bundle` 用同一份 esbuild 结果。
+- **npm 包带上 `assets/agent_status_probe.py`**。之前 `files` 里没有 `assets/**`，装上之后 `probeScriptOf()` 读不到脚本，`agent-status-ssh` 那条源被静默跳过，协同连线 / 作战全景整块是空的，只留一行日志。全新容器实测：装着 assets 时 `p5 ready: 1 fleet source(s)`，把 assets 移走立刻变 `p9: the agent-status probe asset is missing` + 0 源。
+- 包内补 `config.schema.json` 与 `LICENSE`。之前包 README 让人看仓根 `contracts/config.schema.json`，而 npm 用户手里没有这个文件。
+- `HERMES_DEFAULTS` 从 `/root/.hermes/...` 改成 `~/.hermes/...`：原来假定 hermes 以 root 装在 `/root`，hermes 装在 `$HOME` 下的机器直接报错。root 部署的机器显式填 `ssh.dbPath` 即可。
+- `makeGitCodeWatchSource` 的 `profileRoot` 改成必填，不再默认 `~/.dsh/profiles/dsh-workbench-dev`（写死的个人 profile 名）。
+- 两包 `repository.url` 少了 `slamdunk111`（写成 `github.com/nawenyu/...`），npm 页面点进仓库会 404；`market/index.json` 里 icon 的 raw 地址同理。
+- `test/main-control.test.ts` 的 `row()` 返回类型对不上 `CollabRow`，`pnpm typecheck` 一直挂 6 个错，现在 0。
+
+### Changed
+
+- 作战全景的泳道排序不再硬编码机器名（原来写死 `['gmk','thunder','macmini']`），改成按名字排；机器名归装机方，代码里不预设。
+- 仓库侧脱敏：fixtures / 测试 / ADR / 脚本里的 `gmk` / `thunder` / `macmini` / `macbook` 换成 `node-a` / `node-b` / `node-c` / `node-d`，`/home/nawenyu` 换 `/home/user`，`nawenyu139` / `slamdunk111` 换 `octocat`；fixture 里那条按机器名编码的事件键用编码器重算，回归锁仍然逐字节对得上。
+- README（zh / en / 包内）重写安装章节：补 Node 22、`@deepseek-ai/dsh`、pnpm 三个前置，给 npm / tarball / 源码仓三条路，写清"装上只是挂载，配置空的就空板子"，并附一份最小可跑配置。
+
+### Verified
+
+- 全新容器（`node:22-bookworm-slim`，thunder 上新起）：`npm i -g @deepseek-ai/dsh pnpm` → 两个 tarball `dsh plugin add` → `--dump-config` 两行在席 → 冷启动 `workbench: storage domains opened (11)`、`p5 ready: 1 fleet source(s)`，GitHub 轮询真实打到 API（`poll platform=github ok=true considered=5`）。
+- 本机 `pnpm test` 843 用例全绿，`pnpm typecheck` 0 错，`pnpm build` 与 `pack-npm --pack` 通过。
+
 ## 0.2.0 — 2026-12-11
 
 0.1.0 之后的 87 个提交，三条主线：社区看板（PR / Issue 双页签、GitCode 源、按仓筛选）、巡检页（源健康 + 协同连线树 + 错误台账）、作战全景（读 `.omo` 台账画六步执行纪律）。下面是这一版落地的内容。

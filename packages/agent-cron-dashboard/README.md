@@ -4,19 +4,19 @@ dsh 工作台主 bundle：社区 PR/Issue 监控 + 定时任务巡检 + 错误�
 
 安装后在 profile 中出现行 `workbench`（配置在 `cordis.patch.yml`）。P0 提供配置校验、七个存储域与可 inspect 的服务骨架；P2-P7 逐节补齐采集、分析、通知与 UI。
 
-## 安装（bundle 形）／Install (bundle form)
+## 安装／Install
 
 ```bash
-# 从 monorepo 根目录：corepack pnpm install && pnpm build
-dsh plugin --profile <profile> add build/packages/agent-cron-dashboard
-dsh --profile <profile> --dump-config    # 确认 workbench 行
+npm i -g @deepseek-ai/dsh pnpm        # 平台本体 + pnpm（dsh plugin 会转发给 pnpm）
+dsh plugin --profile <profile> add agent-cron-dashboard
+dsh --profile <profile> --dump-config  # 确认 workbench 行在席
 ```
 
-npm tarball（`main: ./src/index.ts`）在 Node 22 下于 `node_modules` 内不可剥离类型，当前不可加载；安装请用 `build/packages` bundle 形（`main: ./index.js`）。发布形态待 owner D-06 裁定。
+离线或本地包：`dsh plugin --profile <profile> add ./agent-cron-dashboard-0.2.1.tgz`；源码仓：`pnpm build` 后 `add build/packages/agent-cron-dashboard`。三种形态的入口都是构建好的 `index.js`。
 
-From the monorepo root: `corepack pnpm install && pnpm build`, then `dsh plugin --profile <profile> add build/packages/agent-cron-dashboard`. The npm tarball keeps `main: ./src/index.ts` and cannot be loaded from `node_modules` on Node 22; install the bundle form instead.
+装上只是挂载，`identities` / `watch.repos` / `fleet` 默认空集合，采集不会启动。配置样例见随包 `config.schema.json`（仓根 `contracts/config.schema.json` 同源）；**凭据只认环境变量名**（`tokenEnv`），配置里出现 token 字面值会被拒绝。
 
-配置样例见仓根 `contracts/config.schema.json`；**凭据只认环境变量名**（`tokenEnv`），配置里出现 token 字面值会被拒绝。
+From npm: `npm i -g @deepseek-ai/dsh pnpm`, then `dsh plugin --profile <profile> add agent-cron-dashboard`. Offline: add the tarball path; from source: `pnpm build` and add `build/packages/agent-cron-dashboard`. All three forms load the built `index.js`.
 
 ## Issue 轮询（P3）
 

@@ -293,13 +293,13 @@
   },
   {
    "id": "32d158da241d",
-   "name": "macmini-ssd-hourly-check",
+   "name": "node-c-ssd-hourly-check",
    "schedule": {
     "kind": "interval",
     "minutes": 60,
     "display": "every 60m"
    },
-   "script": "macmini_ssd_hourly_check.sh",
+   "script": "node-c_ssd_hourly_check.sh",
    "enabled": true,
    "state": "scheduled",
    "last_run_at": "2026-11-08T23:15:09.826833+08:00",
@@ -347,13 +347,13 @@
   },
   {
    "id": "dc9e0000f20e",
-   "name": "gmk-disk-daily-monitor",
+   "name": "node-a-disk-daily-monitor",
    "schedule": {
     "kind": "cron",
     "expr": "40 8 * * *",
     "display": "40 8 * * *"
    },
-   "script": "gmk_disk_daily_monitor.py",
+   "script": "node-a_disk_daily_monitor.py",
    "enabled": true,
    "state": "scheduled",
    "last_run_at": "2026-11-08T08:45:03.713738+08:00",

@@ -14,10 +14,10 @@
     {
       "shape": "codec",
       "at": "2026-11-09T08:00:00.000+08:00",
-      "subjectKey": "error/jiuwen_gmk-a1b2c3d4e5f6",
+      "subjectKey": "error/jiuwen_node-a-a1b2c3d4e5f6",
       "kind": "error-record-verified",
       "index": 4,
-      "key": "2026F11F09T08c00c00D000d08c00WerrorSjiuwen_gmkUa1b2c3d4e5f6VerrorMrecordMverifiedX4"
+      "key": "2026F11F09T08c00c00D000d08c00WerrorSjiuwen_nodeUaUa1b2c3d4e5f6VerrorMrecordMverifiedX4"
     },
     {
       "shape": "codec",
@@ -46,10 +46,10 @@
     {
       "shape": "literal",
       "at": "2026-12-05T10:12:12.000+08:00",
-      "subjectKey": "github/slamdunk111/agent-cron-dashboard/7",
+      "subjectKey": "github/octocat/agent-cron-dashboard/7",
       "kind": "pr-ci-failed",
       "index": 6,
-      "key": "2026-12-05T10:12:12.000+08:00|github/slamdunk111/agent-cron-dashboard/7|pr-ci-failed|6"
+      "key": "2026-12-05T10:12:12.000+08:00|github/octocat/agent-cron-dashboard/7|pr-ci-failed|6"
     },
     {
       "shape": "literal",

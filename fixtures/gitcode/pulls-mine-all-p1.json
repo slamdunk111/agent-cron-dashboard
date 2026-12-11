@@ -367,7 +367,7 @@
         "title": "【致命】fix(supervisor): delivery ledger and placeholder card against silent replies",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p6-silent-sowallow",
@@ -1150,7 +1150,7 @@
         "title": "【致命】fix(supervisor): delivery ledger placeholder misfires on healthy rounds (P7)",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p7-placeholder-misfire",
@@ -1202,7 +1202,7 @@
         "title": "【致命】fix(supervisor): defer heartbeat verdict while dispatches are pending",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p3-heartbeat-grace",
@@ -1254,7 +1254,7 @@
         "title": "【致命】fix(supervisor): delivery ledger and placeholder card against silent replies",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p6-silent-sowallow",
@@ -1306,7 +1306,7 @@
         "title": "fix(cron_guard): cron 失控防御 v2 — 可信身份/硬 deadline/sleep 拦截/预算 rail/隔离�",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/cron-runaway-guard",
@@ -1407,7 +1407,7 @@
         "title": "【致命】fix(supervisor): delivery ledger placeholder misfires on healthy rounds (P7)",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p7-placeholder-misfire",
@@ -1750,7 +1750,7 @@
         "title": "【致命】fix(supervisor): defer heartbeat verdict while dispatches are pending",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p3-heartbeat-grace",
@@ -1854,7 +1854,7 @@
         "title": "【致命】fix(supervisor): delivery ledger and placeholder card against silent replies",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p6-silent-sowallow",
@@ -1955,7 +1955,7 @@
         "title": "fix(supervisor): defer heartbeat verdict while dispatches are pending",
         "check_tasks_num": null,
         "user": {
-          "login": "nawenyu139"
+          "login": "octocat"
         },
         "head": {
           "ref": "fix/p3-heartbeat-grace",

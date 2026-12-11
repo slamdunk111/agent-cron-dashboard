@@ -17,14 +17,14 @@ const ISO = '2026-12-08T10:00:00.000Z'
 /** Minimal node tree matching page.ts's `H` signature. */
 const h = (tag: string, props?: Record<string, unknown> | null, ...children: unknown[]): unknown => ({ tag, props: props ?? {}, children })
 
-function config(id = 'agent-gmk'): FleetSourceConfig {
-  return { id, kind: 'agent-status-ssh', label: 'gmk', ssh: { host: 'gmk' } }
+function config(id = 'agent-node-a'): FleetSourceConfig {
+  return { id, kind: 'agent-status-ssh', label: 'node-a', ssh: { host: 'node-a' } }
 }
 
 /** A canned probe run: answers one JSON body, never spawns ssh. */
 function stubAdapter(body: unknown, code = 0): AgentStatusSshAdapter {
   const run: RunRemote = async () => ({ code, stdout: code === 0 ? JSON.stringify(body) : '', stderr: '' })
-  return new AgentStatusSshAdapter({ config: config(), run, probeScript: 'x', machine: 'gmk', now: () => NOW })
+  return new AgentStatusSshAdapter({ config: config(), run, probeScript: 'x', machine: 'node-a', now: () => NOW })
 }
 
 /** One lead row of a synthetic probe collab section. */
@@ -93,7 +93,7 @@ describe('adapter fetchCollab', () => {
   const collab = { present: true, truncated: true, leads: [lead('01a243a8-abcd', [worker('st_1', 'running'), worker('st_2', 'error')]), lead('01childless-0000', [], { state: 'idle', model: null, title: null })] }
 
   it('projects one typed row per lead, childless included, truncation carried', async () => {
-    const rows = await stubAdapter({ machine: 'gmk', engines: {}, collab }).fetchCollab()
+    const rows = await stubAdapter({ machine: 'node-a', engines: {}, collab }).fetchCollab()
     expect(rows).toHaveLength(2)
     expect(rows[0]?.leadId).toBe('01a243a8-abcd')
     expect(rows[0]?.workers.map((worker) => worker.taskId)).toEqual(['st_1', 'st_2'])
@@ -104,7 +104,7 @@ describe('adapter fetchCollab', () => {
   })
 
   it('emits zero rows for a collab-less probe (never throws)', async () => {
-    const rows = await stubAdapter({ machine: 'gmk', engines: {} }).fetchCollab()
+    const rows = await stubAdapter({ machine: 'node-a', engines: {} }).fetchCollab()
     expect(rows).toEqual([])
   })
 
@@ -116,13 +116,13 @@ describe('adapter fetchCollab', () => {
 
 describe('collab board tree', () => {
   const row: CollabRow = {
-    sourceId: 'agent-gmk',
-    machine: 'gmk',
+    sourceId: 'agent-node-a',
+    machine: 'node-a',
     leadId: '01lead',
     leadTitle: 'board lead',
     leadModel: 'glm-5.3-flash',
     leadState: 'running',
-    leadCwd: '/home/nawenyu/dev/dsh-dev',
+    leadCwd: '/home/user/dev/dsh-dev',
     leadStartedAt: ISO,
     leadOrigin: 'interactive',
     leadFirstPrompt: 'board lead first prompt',
@@ -161,13 +161,13 @@ describe('collab board tree', () => {
     .flatMap((node) => node.children.filter((child): child is string => typeof child === 'string'))
 
   it('stacks one block per machine top to bottom, never side by side', () => {
-    const third: CollabRow = { ...row, machine: 'macbook', leadId: '01mac' }
+    const third: CollabRow = { ...row, machine: 'node-d', leadId: '01mac' }
     const tree = collabGraphOf(h, [row, third], tr) as Node
     // The board is a vertical flex column: machine N+1 always goes under machine N.
     expect(tree.props.className).toBe('collab-board')
     expect((tree.props.style as Record<string, unknown>).flexDirection).toBe('column')
     const lanes = flatten(tree).filter((node) => node.props.className === 'collab-lane')
-    expect(lanes.map((lane) => lane.props['data-machine']).sort()).toEqual(['gmk', 'macbook'])
+    expect(lanes.map((lane) => lane.props['data-machine']).sort()).toEqual(['node-a', 'node-d'])
   })
 
   it('keeps every machine full width (no shrinking with more machines)', () => {
@@ -199,7 +199,7 @@ describe('collab board tree', () => {
     expect(all).toContain('state.running')
     expect(all).toContain('glm-5.3-flash')
     expect(all).toContain('collab.dir')
-    expect(all).toContain('/home/nawenyu/dev/dsh-dev')
+    expect(all).toContain('/home/user/dev/dsh-dev')
     expect(all).toContain('collab.started')
     expect(all).toContain('collab.recent')
     expect(all).toContain('collab.session')

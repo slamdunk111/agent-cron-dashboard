@@ -138,7 +138,7 @@ async function captureP3(argv) {
   console.log(`gitcode user/issues rows=${String(mine.length)} at=${at}`)
   const repoSearch = await gc(`search/issues?q=${encodeURIComponent('repo:openJiuwen/jiuwenswarm')}`)
   writeFileSync(resolve(issueDir, 'search-issues-jiuwenswarm.json'), `${JSON.stringify(repoSearch.filter((row) => row.repository?.full_name === 'openJiuwen/jiuwenswarm'), null, 2)}\n`)
-  const search = await gc('search/issues?q=author:nawenyu139')
+  const search = await gc('search/issues?q=author:octocat')
   writeFileSync(resolve(issueDir, 'search-issues-author.json'), `${JSON.stringify(search, null, 2)}\n`)
   const detail = await gc('repos/openJiuwen/jiuwenswarm/issues/6232')
   const comments = await gc('repos/openJiuwen/jiuwenswarm/issues/6232/comments?per_page=1&page=1')

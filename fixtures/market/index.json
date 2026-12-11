@@ -10,9 +10,9 @@
       "name": "agent-cron-dashboard",
       "title": { "zh": "示例工作台", "en": "Sample workbench" },
       "description": { "zh": "夹具包，非真实发布。", "en": "A fixture package, not a real release." },
-      "icon": "https://raw.githubusercontent.com/nawenyu/agent-cron-dashboard/0000000000000000000000000000000000000000/packages/agent-cron-dashboard/icon.svg",
-      "author": "nawenyu",
-      "repository": { "url": "https://github.com/nawenyu/agent-cron-dashboard", "directory": "packages/agent-cron-dashboard" },
+      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/0000000000000000000000000000000000000000/packages/agent-cron-dashboard/icon.svg",
+      "author": "octocat",
+      "repository": { "url": "https://github.com/octocat/agent-cron-dashboard", "directory": "packages/agent-cron-dashboard" },
       "metadata": { "category": "workbench", "keywords": ["dsh", "fixture"] },
       "versions": [
         {
@@ -20,7 +20,7 @@
           "publishTimestamp": 1796000000,
           "source": {
             "type": "git",
-            "url": "https://github.com/nawenyu/agent-cron-dashboard.git",
+            "url": "https://github.com/octocat/agent-cron-dashboard.git",
             "commit": "0000000000000000000000000000000000000000",
             "path": "packages/agent-cron-dashboard"
           },

@@ -26,7 +26,7 @@ const PULL = {
   merged_at: '',
   updated_at: '2026-12-08T13:13:42+00:00',
   closed_at: null,
-  user: { login: 'nawenyu139' },
+  user: { login: 'octocat' },
   head: { ref: 'work/ci-fix', sha: 'bd97b12' },
   base: { ref: 'main' },
   mergeable: true,
@@ -49,7 +49,7 @@ describe('snapshotOfGitcode', () => {
     expect(snapshot.checksRollup).toBe('none')
     expect(snapshot.checks).toEqual([])
     expect(snapshot.headSha).toBe('bd97b12')
-    expect(snapshot.author).toBe('nawenyu139')
+    expect(snapshot.author).toBe('octocat')
   })
 
   it('treats merged_at as the merged state and refuses mergeReady', () => {

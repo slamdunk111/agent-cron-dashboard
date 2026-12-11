@@ -55,12 +55,12 @@ function judgeG1(text) {
   note(scriptErrors.some((value) => value > 0), 'nas round replaying historical script_error rows')
   note(nas.every((line) => /at=\d{4}-\d{2}-\d{2}T/.test(line)), 'nas rounds carry timestamps')
 
-  // gmk three rounds up with 34 jobs
-  const gmk = lines.filter((line) => line.startsWith('gmk round='))
-  note(gmk.length >= 3, `gmk rounds >=3 (got ${String(gmk.length)})`)
-  note(gmk.every((line) => line.includes('health=up')), 'gmk health=up every round')
-  note(gmk.every((line) => /jobs=34/.test(line)), 'gmk job list is the measured 34')
-  note(gmk.every((line) => /at=\d{4}-\d{2}-\d{2}T/.test(line)), 'gmk rounds carry timestamps')
+  // node-a three rounds up with 34 jobs
+  const node-a = lines.filter((line) => line.startsWith('node-a round='))
+  note(node-a.length >= 3, `node-a rounds >=3 (got ${String(node-a.length)})`)
+  note(node-a.every((line) => line.includes('health=up')), 'node-a health=up every round')
+  note(node-a.every((line) => /jobs=34/.test(line)), 'node-a job list is the measured 34')
+  note(node-a.every((line) => /at=\d{4}-\d{2}-\d{2}T/.test(line)), 'node-a rounds carry timestamps')
 
   // injected failure: down with a growing backoff while the others stay up
   const bad = lines.filter((line) => line.startsWith('bad round='))

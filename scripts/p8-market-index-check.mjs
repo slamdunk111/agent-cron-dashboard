@@ -102,7 +102,7 @@ function manifestProblems(parsed) {
     const repoUrl = manifest.repository.url.replace(/^git\+/, '')
     if (version.source.url !== repoUrl) problems.push(`${plugin.name}: source.url ${version.source.url} is not the repository url minus the git+ prefix (${repoUrl})`)
     if (version.source.path !== manifest.repository.directory) problems.push(`${plugin.name}: source.path ${version.source.path} != repository.directory ${manifest.repository.directory}`)
-    const icon = `https://raw.githubusercontent.com/nawenyu/agent-cron-dashboard/${version.source.commit}/packages/${plugin.name}/icon.svg`
+    const icon = `https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/${version.source.commit}/packages/${plugin.name}/icon.svg`
     if (plugin.icon !== icon) problems.push(`${plugin.name}: icon ${plugin.icon} is not the single GitHub raw https form (${icon})`)
   }
   return problems

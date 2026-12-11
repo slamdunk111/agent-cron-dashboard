@@ -13,14 +13,21 @@ import type { SourceHealth } from '../../../../contracts/records.ts'
 import type { FleetSource } from '../../../../contracts/fleet-source.ts'
 import type { FleetSourceConfig } from '../../../../contracts/fleet-source.ts'
 import { redact } from '../community/identity.ts'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { RunRemote, SshTarget } from './ssh-exec.ts'
 import { advance, parseLogLines, type FileMark } from './log-tail.ts'
 
-/** Default state paths measured on the NAS (probes/hermes.md §8). */
+/**
+ * Default state paths, resolved against the monitored account's home directory
+ * (`~/.hermes/...`). A hermes installed elsewhere — including the root-owned
+ * `/root/.hermes` layout of the reference NAS — is expressed by setting
+ * `fleet[].ssh.dbPath` / `jobsJson` / `errorsLog` explicitly.
+ */
 export const HERMES_DEFAULTS = {
-  dbPath: '/root/.hermes/state.db',
-  jobsJson: '/root/.hermes/cron/jobs.json',
-  errorsLog: '/root/.hermes/logs/errors.log',
+  dbPath: join(homedir(), '.hermes', 'state.db'),
+  jobsJson: join(homedir(), '.hermes', 'cron', 'jobs.json'),
+  errorsLog: join(homedir(), '.hermes', 'logs', 'errors.log'),
 } as const
 
 /** Bytes read from the tail of `errors.log` per tick. */
@@ -36,7 +43,7 @@ export interface HermesRunRow {
   readonly occurred_at: string
 }
 
-/** One `executions` row of the thunder layout (fix plan B: id is a 32-char hex, times are ISO). */
+/** One `executions` row of the node-b layout (fix plan B: id is a 32-char hex, times are ISO). */
 export interface ExecutionRow {
   readonly id: string
   readonly job_id: string

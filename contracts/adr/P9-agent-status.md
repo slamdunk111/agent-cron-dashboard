@@ -1,8 +1,8 @@
 # ADR P9-1：agent-status-ssh 源与 agent 会话记录增量
 
 - 批次：P9（三机 coding agent 状态源）｜日期：2026-12-06
-- 动机：三机（thunder/gmk/macmini）三引擎（omo/opencode/zcode）会话状态需进工作台。实探测证
-  thunder 无 sqlite3 CLI、macmini 库 1.8GB、omo 无 SQL 面、活体判定需 /proc 交叉——现役四形白名单
+- 动机：三机（node-b/node-a/node-c）三引擎（omo/opencode/zcode）会话状态需进工作台。实探测证
+  node-b 无 sqlite3 CLI、node-c 库 1.8GB、omo 无 SQL 面、活体判定需 /proc 交叉——现役四形白名单
   与 ssh-sqlite 泛化均不可承载（详设 §5），故新增本 kind 与一次性 stdin 探针形。
 
 ## 决策
@@ -26,7 +26,7 @@
 | 7 | **零改动显名**：`FleetJob/FleetRun/ErrorEntry/SourceHealth/SinceCursor/CursorRecord/CHANGE_LEVELS`＋`grade-fleet.ts` 评级语义＋`log-tail.ts` 九面全部原样；`hermes-ssh`/`jiuwenswarm-local`/`generic-ssh-sqlite` 三适配器文件零修改 | — | 否定性声明（静态断言锚 `test/fleet-agent-status.test.ts` 的 zero-drift 用例） |
 | 8 | `src/index.ts` 接线：`buildSources` 第四分支（`makeRunRemote(target, {spawn}, 45_000)`）＋新存储域 `workbench_fleet_agent_sessions`（`DOMAINS` 8→9，`layout` 沿 jobs/cursors 默认形，表名 `sessions`）＋`snapshotTablesOf`/`fleetTables` 增 `agentSessions` 可选表＋`spawnProcess` 的 stdin 形参＋`mountP6` 的 `setErrorSink` 接线；适配器**交付协议**＝可选方法 `fetchSessions?(): Promise<AgentSessionRecord[]>`（不入冻结 `FleetSource` 必需面，watch 以类型守卫取用）＋`fetchErrorEntries` 仍按既有形返回，错误由 watch 显式喂管线 | `src/index.ts`、`src/fleet/agent-status-ssh.ts` | 加法（既有三分支与既有域零感知） |
 | 9 | 生成拷贝重冻：`npm run sync:contracts`；`scripts/build-bundles.mjs` 拷贝清单增 `assets`，**按包 `existsSync(pkgDir/assets)` 条件拷贝**（`dsh-forge-gitcode` 无 assets，无条件 `cpSync` 必 ENOENT） | `scripts/sync-contracts.mjs` 产物、`scripts/build-bundles.mjs` | 配置同步义务显名 |
-| 10 | **P9 附加 0（MacBook 实测 A3 根因）**：`withFleet` 从 `RowOptions` 下放到配置面——schema `withFleet: boolean`（default false）、`WorkbenchConfig.withFleet`、`config.ts` schemastery 同步；`mountP5` 判定＝`options.withFleet === true \|\| service.config.withFleet === true`（smoke 注入形零变更） | `contracts/config.schema.json`、`contracts/config-validate.ts`、`src/config.ts`、`src/index.ts` | 加法配置键 |
+| 10 | **P9 附加 0（笔记本 实测 A3 根因）**：`withFleet` 从 `RowOptions` 下放到配置面——schema `withFleet: boolean`（default false）、`WorkbenchConfig.withFleet`、`config.ts` schemastery 同步；`mountP5` 判定＝`options.withFleet === true \|\| service.config.withFleet === true`（smoke 注入形零变更） | `contracts/config.schema.json`、`contracts/config-validate.ts`、`src/config.ts`、`src/index.ts` | 加法配置键 |
 
 ## 探针合同（packages/agent-cron-dashboard/assets/agent_status_probe.py）
 

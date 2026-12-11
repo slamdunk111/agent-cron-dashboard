@@ -12,12 +12,12 @@ import type { ChangeRequestSnapshot } from '../packages/agent-cron-dashboard/src
 
 function snapshotOfState(state: 'open' | 'closed' | 'merged', sha: string): ChangeRequestSnapshot {
   return {
-    ref: { repository: { forge: 'github', host: 'github.com', owner: 'slamdunk111', name: 'agent-cron-dashboard' }, number: 5 },
-    url: 'https://github.com/slamdunk111/agent-cron-dashboard/pull/5',
+    ref: { repository: { forge: 'github', host: 'github.com', owner: 'octocat', name: 'agent-cron-dashboard' }, number: 5 },
+    url: 'https://github.com/octocat/agent-cron-dashboard/pull/5',
     title: 'fix: community mounts',
     state,
     draft: false,
-    author: 'slamdunk111',
+    author: 'octocat',
     headBranch: 'work/fix-community-hermes',
     headSha: sha,
     baseBranch: 'main',
@@ -52,7 +52,7 @@ function stubSource(updates: WatchUpdate[]): { source: WatchSource; listeners: A
   return { source, listeners, disposed }
 }
 
-const REF: WatchRef = { platform: 'github', owner: 'slamdunk111', repo: 'agent-cron-dashboard', number: 5 }
+const REF: WatchRef = { platform: 'github', owner: 'octocat', repo: 'agent-cron-dashboard', number: 5 }
 
 describe('p2 mount replay: seed → applyWatchSet → one update → snapshot_pr row', () => {
   it('writes the first observation into the pr table and the pair queue', async () => {
@@ -65,7 +65,7 @@ describe('p2 mount replay: seed → applyWatchSet → one update → snapshot_pr
     expect(watch.size).toBe(1)
     await vi.waitFor(() => expect(prs.get(watchKey(REF))).toBeDefined())
     const row = prs.get(watchKey(REF))!
-    expect(row).toMatchObject({ platform: 'github', owner: 'slamdunk111', repo: 'agent-cron-dashboard', number: 5, state: 'open', headSha: 'abc123' })
+    expect(row).toMatchObject({ platform: 'github', owner: 'octocat', repo: 'agent-cron-dashboard', number: 5, state: 'open', headSha: 'abc123' })
     expect(row.firstSeenAt).toBe('2026-12-08T10:05:00.000Z')
     const queue = JSON.parse(cursors.get(`${watchKey(REF)}:queue`)!.token) as { pairs: unknown[]; pending: unknown }
     expect(queue.pairs).toHaveLength(1)
@@ -122,9 +122,9 @@ describe('fetchGithubRunner (fix plan R3: no gh CLI needed)', () => {
       return new Response(JSON.stringify({ ok: 1 }), { status: 200 })
     })
     const runner = fetchGithubRunner('ghp_test_token')
-    const body = await runner('repos/slamdunk111/agent-cron-dashboard/pulls/5')
+    const body = await runner('repos/octocat/agent-cron-dashboard/pulls/5')
     expect(body).toBe('{"ok":1}')
-    expect(calls[0]?.url).toBe('https://api.github.com/repos/slamdunk111/agent-cron-dashboard/pulls/5')
+    expect(calls[0]?.url).toBe('https://api.github.com/repos/octocat/agent-cron-dashboard/pulls/5')
     const headers = calls[0]?.init.headers as Record<string, string>
     expect(headers.Authorization).toBe('Bearer ghp_test_token')
     expect(headers.Accept).toContain('application/vnd.github+json')
@@ -140,22 +140,22 @@ describe('fetchGithubRunner (fix plan R3: no gh CLI needed)', () => {
 })
 
 describe('typed config additions (fix plan schema surface)', () => {
-  it('accepts the thunder-cron executions source and the new watch keys', () => {
+  it('accepts the node-b-cron executions source and the new watch keys', () => {
     const config = {
       withFleet: true,
-      identities: [{ platform: 'github', username: 'slamdunk111', tokenEnv: 'GITHUB_TOKEN' }],
-      watch: { repos: ['https://github.com/slamdunk111/agent-cron-dashboard'], prPollIntervalMs: 300000, seedIntervalMs: 900000 },
+      identities: [{ platform: 'github', username: 'octocat', tokenEnv: 'GITHUB_TOKEN' }],
+      watch: { repos: ['https://github.com/octocat/agent-cron-dashboard'], prPollIntervalMs: 300000, seedIntervalMs: 900000 },
       fleet: [{
-        id: 'thunder-cron',
+        id: 'node-b-cron',
         kind: 'hermes-ssh',
-        ssh: { host: 'thunder', jobsJson: '/home/nawenyu/.hermes/cron/jobs.json', dbPath: '/home/nawenyu/.hermes/cron/executions.db', errorsLog: '/home/nawenyu/.hermes/logs/errors.log', layout: 'executions', sshOptions: ['StrictHostKeyChecking=accept-new', 'ConnectTimeout=15'] },
+        ssh: { host: 'node-b', jobsJson: '/home/user/.hermes/cron/jobs.json', dbPath: '/home/user/.hermes/cron/executions.db', errorsLog: '/home/user/.hermes/logs/errors.log', layout: 'executions', sshOptions: ['StrictHostKeyChecking=accept-new', 'ConnectTimeout=15'] },
       }],
     }
     expect(() => validateWorkbenchConfig(config)).not.toThrow()
   })
 
   it('rejects layout=executions without ssh.dbPath (typed rule)', () => {
-    const config = { fleet: [{ id: 'thunder-cron', kind: 'hermes-ssh', ssh: { host: 'thunder', layout: 'executions' } }] }
+    const config = { fleet: [{ id: 'node-b-cron', kind: 'hermes-ssh', ssh: { host: 'node-b', layout: 'executions' } }] }
     expect(() => validateWorkbenchConfig(config)).toThrow(ConfigValidationError)
   })
 
@@ -166,7 +166,7 @@ describe('typed config additions (fix plan schema surface)', () => {
   })
 
   it('still rejects the new ssh keys on agent-status-ssh sources', () => {
-    const config = { fleet: [{ id: 'gmk', kind: 'agent-status-ssh', ssh: { host: 'gmk', layout: 'executions' } }] }
+    const config = { fleet: [{ id: 'node-a', kind: 'agent-status-ssh', ssh: { host: 'node-a', layout: 'executions' } }] }
     expect(() => validateWorkbenchConfig(config)).toThrow(ConfigValidationError)
   })
 })

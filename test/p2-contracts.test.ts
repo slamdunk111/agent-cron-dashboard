@@ -50,7 +50,7 @@ describe('P2 fixtures (captured 2026-11-08, tokens redacted)', () => {
   it('keeps the GitCode authored-request page and the single request', () => {
     const page = JSON.parse(readFileSync(resolve(root, 'fixtures/gitcode/pulls-mine-all-p1.json'), 'utf8'))
     expect(Array.isArray(page)).toBe(true)
-    const mine = page[0].items.filter((entry: { user: { login: string } }) => entry.user.login === 'nawenyu139')
+    const mine = page[0].items.filter((entry: { user: { login: string } }) => entry.user.login === 'octocat')
     expect(mine.map((entry: { number: number }) => entry.number).sort()).toEqual([9691, 9693, 9695, 9702, 9704, 9705, 9706, 9707, 9722])
     const one = JSON.parse(readFileSync(resolve(root, 'fixtures/gitcode/pull-9722.json'), 'utf8'))
     expect(one.number).toBe(9722)
@@ -61,7 +61,7 @@ describe('P2 fixtures (captured 2026-11-08, tokens redacted)', () => {
   it('keeps the GitHub request (including the empty status case)', () => {
     const pull = JSON.parse(readFileSync(resolve(root, 'fixtures/github/pull-75.json'), 'utf8'))
     expect(pull.number).toBe(75)
-    expect(pull.user.login).toBe('slamdunk111')
+    expect(pull.user.login).toBe('octocat')
     const status = JSON.parse(readFileSync(resolve(root, 'fixtures/github/status-uni-core-75.json'), 'utf8'))
     expect(status.state).toBe('pending')
     expect(status.total_count).toBe(0)

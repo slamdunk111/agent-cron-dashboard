@@ -202,7 +202,7 @@ export interface CursorRecord {
  * cross-file type that the generator cannot inline (S8.2).
  */
 export interface AgentSessionRecord {
-  /** Fleet source id (`FleetSourceConfig.id`), e.g. `agent-gmk`. */
+  /** Fleet source id (`FleetSourceConfig.id`), e.g. `agent-node-a`. */
   readonly sourceId: string
   /** Machine label the probe ran on (`machine` of the probe report). */
   readonly machine: string

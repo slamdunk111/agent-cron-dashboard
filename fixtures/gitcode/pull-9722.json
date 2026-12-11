@@ -11,7 +11,7 @@
   "title": "【致命】fix(supervisor): delivery ledger and placeholder card against silent replies",
   "check_tasks_num": null,
   "user": {
-    "login": "nawenyu139"
+    "login": "octocat"
   },
   "head": {
     "ref": "fix/p6-silent-sowallow",
