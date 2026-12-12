@@ -9,6 +9,10 @@
 3. **出包**。`node scripts/pack-npm.mjs --pack`，产物在 `build/npm/<包名>/`。这里出什么，npm 上就发什么，不做二次加工。
 4. **过门禁**。`node scripts/pack-npm.mjs --publish` 会自己先跑闸门，闸门不过 `exit 1`，一个字节都不发。手动单跑是 `node scripts/release-gate.mjs --require-mac`。
 5. **发布**。闸门过了才会 `npm publish`，两个包都发，版本号对齐。令牌从 `~/.npmrc` 的 `_authToken` 取，不要写进任何仓库文件。
+
+   发之前 `pack-npm` 会先查两件事：这个 registry 上有没有身份、这个版本号是不是已经发过。任一不过就 `exit 1`，一个包都不发——比发出去一个再 409 强。
+
+   **registry 必须点名**，这是踩过的坑：构建机的 `~/.npmrc` 里常留着 `registry=https://registry.npmmirror.com/`，而 token 是 npmjs 签的。不点名时 `npm whoami` 直接 `ENEEDAUTH`，PUT 也会被镜像拒，两个包一个上了一个没上。脚本现在固定 `--registry=https://registry.npmjs.org/`，只在私有镜像演练时用 `NPM_REGISTRY` 覆盖。自己手敲 `npm publish` 时也别忘。
 6. **打 tag、发 Release**。tag 形如 `v0.2.1`，Release 正文直接引 CHANGELOG 那一段，别另写一份。
 7. **关 issue**。同号 issue 在 PR 合入后关闭（本仓习惯是一仓同号 issue + PR 双件提交）。
 

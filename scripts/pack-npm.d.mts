@@ -4,3 +4,13 @@ export declare function publishManifest(
   bundleManifest: Record<string, unknown>,
   files: readonly string[],
 ): Record<string, unknown>
+
+export declare const REGISTRY: string
+
+export declare function publishArgs(registry?: string): string[]
+
+export declare function publishBlocker(input: {
+  whoami?: string | null
+  alreadyPublished?: readonly string[]
+  registry?: string
+}): string | null

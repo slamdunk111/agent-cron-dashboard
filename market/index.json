@@ -29,7 +29,7 @@
         "zh": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking.",
         "en": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
       },
-      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/131aad7456210141f620eb8fb5b105bd1cdcd0ac/packages/agent-cron-dashboard/icon.svg",
+      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb/packages/agent-cron-dashboard/icon.svg",
       "author": "nawenyu",
       "homepage": "https://github.com/slamdunk111/agent-cron-dashboard",
       "repository": {
@@ -55,7 +55,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
-            "commit": "131aad7456210141f620eb8fb5b105bd1cdcd0ac",
+            "commit": "afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb",
             "path": "packages/agent-cron-dashboard"
           },
           "engines": {
@@ -74,7 +74,7 @@
         "zh": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability.",
         "en": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability."
       },
-      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/131aad7456210141f620eb8fb5b105bd1cdcd0ac/packages/dsh-forge-gitcode/icon.svg",
+      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb/packages/dsh-forge-gitcode/icon.svg",
       "author": "nawenyu",
       "homepage": "https://github.com/slamdunk111/agent-cron-dashboard",
       "repository": {
@@ -98,7 +98,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
-            "commit": "131aad7456210141f620eb8fb5b105bd1cdcd0ac",
+            "commit": "afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb",
             "path": "packages/dsh-forge-gitcode"
           },
           "engines": {
