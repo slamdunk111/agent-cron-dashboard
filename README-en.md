@@ -92,8 +92,8 @@ The workbench has five tabs. Only the two community tabs are collected by this p
 | Tab | Where the data comes from | What you do |
 |---|---|---|
 | Community · PR / Community · Issue | the plugin polls GitHub / GitCode itself | set `identities` + `watch.repos`; a token helps |
-| Fleet board / Job detail | a task system already running on your machines; the plugin only reads | point `fleet[]` at at least one task source |
-| Campaign view | engineering traces on the target host (the master ledger, `.omo/`) | add an `agent-status-ssh` source, and make sure batches actually ran there |
+| Inspect ops room / Inspect jobs | a task system already running on your machines; the plugin only reads | point `fleet[]` at at least one task source |
+| Campaign | engineering traces on the target host (the master ledger, `.omo/`) | add an `agent-status-ssh` source, and make sure batches actually ran there |
 
 ### The cron tabs: no source, always empty
 
