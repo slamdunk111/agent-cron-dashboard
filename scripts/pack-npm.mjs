@@ -42,6 +42,55 @@ const PACKAGES = [
 ]
 
 /**
+ * npm on a build box is usually pointed at a mirror (`registry.npmmirror.com`)
+ * while the token in `~/.npmrc` was issued by `registry.npmjs.org`. Publishing
+ * without naming the registry half-fails: `npm whoami` answers ENEEDAUTH and the
+ * mirror refuses the PUT. The tarball was verified against the real registry, so
+ * that is where it has to land; `NPM_REGISTRY` is only for a private mirror run.
+ */
+export const REGISTRY = 'https://registry.npmjs.org/'
+
+export function publishArgs(registry = REGISTRY) {
+  return ['publish', '--access', 'public', `--registry=${registry}`]
+}
+
+/**
+ * Why publishing now would be a mistake, or null when it is safe.
+ *
+ * Two ways to end up with one package out and the other not: no identity for
+ * this registry (npm dies on the first publish) and a version that already
+ * exists (409 on the first). Both are cheap to check before touching anything.
+ */
+export function publishBlocker({ whoami, alreadyPublished = [], registry = REGISTRY }) {
+  const who = String(whoami ?? '').trim()
+  if (who === '' || who.startsWith('npm error')) {
+    return `no npm identity for ${registry} — 看 ~/.npmrc 里这个 registry 的 _authToken，别让默认镜像把认证吃掉`
+  }
+  if (alreadyPublished.length > 0) {
+    return `${alreadyPublished.join(', ')} 已经挂在 ${registry} 上了，改版本号再发`
+  }
+  return null
+}
+
+function probeWhoami(registry) {
+  try {
+    return execFileSync('npm', ['whoami', `--registry=${registry}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return ''
+  }
+}
+
+function probePublished(dir, registry) {
+  const { name, version } = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'))
+  try {
+    execFileSync('npm', ['view', `${name}@${version}`, 'version', `--registry=${registry}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return `${name}@${version}`
+  } catch {
+    return null
+  }
+}
+
+/**
  * The manifest that goes into the tarball. Pure so the test can assert the
  * publish shape without building: `main` must point at the built index, the
  * `private` flag must be gone, and `assets/` must survive `npm pack`.
@@ -88,6 +137,8 @@ function main() {
     console.log(`materialised ${source.name}@${source.version} -> ${out.slice(root.length + 1)}`)
   }
 
+  const registry = process.env.NPM_REGISTRY || REGISTRY
+
   if (mode === 'publish') {
     const skip = process.argv.includes('--skip-gate')
     if (skip) {
@@ -102,11 +153,18 @@ function main() {
         process.exit(1)
       }
     }
+
+    const alreadyPublished = built.map((dir) => probePublished(dir, registry)).filter(Boolean)
+    const blocker = publishBlocker({ whoami: probeWhoami(registry), alreadyPublished, registry })
+    if (blocker) {
+      console.error(`publish blocked: ${blocker}`)
+      process.exit(1)
+    }
   }
 
   if (mode !== 'materialise') {
     for (const dir of built) {
-      const args = mode === 'pack' ? ['pack', '--silent'] : ['publish', '--access', 'public']
+      const args = mode === 'pack' ? ['pack', '--silent'] : publishArgs(registry)
       console.log(`npm ${args[0]} ${dir.slice(root.length + 1)}`)
       process.stdout.write(execFileSync('npm', args, { cwd: dir, encoding: 'utf8' }))
     }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { publishManifest } from '../scripts/pack-npm.mjs'
+import { publishArgs, publishBlocker, publishManifest } from '../scripts/pack-npm.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const source = JSON.parse(readFileSync(resolve(root, 'packages/agent-cron-dashboard/package.json'), 'utf8'))
@@ -51,5 +51,33 @@ describe('npm publish manifest', () => {
     const forge = JSON.parse(readFileSync(resolve(root, 'packages/dsh-forge-gitcode/package.json'), 'utf8'))
     const published = publishManifest(forge, { ...forge }, ['index.js']) as Record<string, any>
     expect(published.exports['./client']).toBeUndefined()
+  })
+})
+
+/**
+ * The build box keeps `registry=npmmirror` in ~/.npmrc while the token belongs
+ * to npmjs. Publishing without naming the registry gives ENEEDAUTH on `whoami`
+ * and a refused PUT, and the loop leaves the first package out and the second
+ * not — which is worse than a clean failure. These pin the guard.
+ */
+describe('publishing to the registry', () => {
+  it('spells out npmjs and public access', () => {
+    expect(publishArgs()).toEqual(['publish', '--access', 'public', '--registry=https://registry.npmjs.org/'])
+    expect(publishArgs('https://mirror.internal/')).toContain('--registry=https://mirror.internal/')
+  })
+
+  it('blocks when the mirror ate the identity', () => {
+    expect(publishBlocker({ whoami: '' })).toMatch(/no npm identity/)
+    expect(publishBlocker({ whoami: 'npm error code ENEEDAUTH' })).toMatch(/no npm identity/)
+  })
+
+  it('lets a clean publish through', () => {
+    expect(publishBlocker({ whoami: 'octocat', alreadyPublished: [] })).toBeNull()
+  })
+
+  it('refuses a version that is already up', () => {
+    const blocked = publishBlocker({ whoami: 'octocat', alreadyPublished: ['agent-cron-dashboard@0.2.1'] })
+    expect(blocked).toContain('agent-cron-dashboard@0.2.1')
+    expect(blocked).toContain('改版本号')
   })
 })

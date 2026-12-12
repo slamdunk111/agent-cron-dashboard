@@ -32,7 +32,8 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 - `HERMES_DEFAULTS` 从 `/root/.hermes/...` 改成 `~/.hermes/...`：原来假定 hermes 以 root 装在 `/root`，hermes 装在 `$HOME` 下的机器直接报错。root 部署的机器显式填 `ssh.dbPath` 即可。
 - `makeGitCodeWatchSource` 的 `profileRoot` 改成必填，不再默认 `~/.dsh/profiles/dsh-workbench-dev`（写死的个人 profile 名）。
 - 两包 `repository.url` 少了 `slamdunk111`（写成 `github.com/nawenyu/...`），npm 页面点进仓库会 404；`market/index.json` 里 icon 的 raw 地址同理。
-- `test/main-control.test.ts` 的 `row()` 返回类型对不上 `CollabRow`，`pnpm typecheck` 一直挂 6 个错，现在 0。
+- `test/main-control.test.ts` 的 `row()` 返回类型对不上 `CollabRow`，`pnpm typecheck` 一直挂
+- **发布可能只发出去一半**。构建机 `~/.npmrc` 里是 npmmirror，token 却是 npmjs 签的：不点名 registry 时 `npm whoami` 直接 `ENEEDAUTH`，PUT 被镜像拒，两个包里前一个发出去、后一个没发。现在 `pack-npm --publish` 固定 `--registry=https://registry.npmjs.org/`，发之前先查身份和版本号是否已在，任一不过就一个包都不发。 6 个错，现在 0。
 
 ### Changed
 - `scripts/bootstrap.mjs` 新装 pnpm 时钉 `pnpm@10`（实测版本）；已装 12+ 会先提醒一句 `pnpm approve` 的事，而不是让人对着 "Packages awaiting approval" 猜是不是装挂了。
