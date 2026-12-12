@@ -83,12 +83,25 @@ export function publishBlocker({ whoami, alreadyPublished = [], registry = REGIS
  * opened it. "Published" is not "in effect"; this compares the tarball the
  * registry hands back with the one just packed.
  */
-export async function verifyPublished(dir, registry = REGISTRY) {
+export async function verifyPublished(dir, registry = REGISTRY, { attempts = 10, delayMs = 30000 } = {}) {
   const { name, version } = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'))
   const base = registry.replace(/\/$/, '')
-  const doc = await fetch(`${base}/${name}/${version}`, { headers: { accept: 'application/json' } })
-  if (!doc.ok) throw new Error(`${name}@${version}: registry answered ${doc.status}`)
-  const document = await doc.json()
+  // npm answers 404 for a few minutes after a successful publish ("being
+  // processed"); a single immediate read reports a failure that did not happen.
+  let document
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const doc = await fetch(`${base}/${name}/${version}`, { headers: { accept: 'application/json' } })
+    if (doc.ok) {
+      document = await doc.json()
+      break
+    }
+    if (doc.status !== 404) throw new Error(`${name}@${version}: registry answered ${doc.status}`)
+    if (attempt === attempts) {
+      throw new Error(`${name}@${version}: still 404 after ${attempts} reads over ${Math.round((attempts * delayMs) / 1000)}s — 可能还在处理，去 registry 手动看一眼`)
+    }
+    console.log(`waiting for ${name}@${version} to show up on ${base} (${attempt}/${attempts})`)
+    await new Promise((resolve_) => setTimeout(resolve_, delayMs))
+  }
   const tarball = document?.dist?.tarball
   if (!tarball) throw new Error(`${name}@${version}: registry document has no dist.tarball`)
   const download = await fetch(tarball)
