@@ -10,6 +10,7 @@ dsh（DeepSeek Harness）个人工作台插件：跨社区 PR/Issue 监控 ＋ �
 - **dsh 平台本体**：`npm i -g @deepseek-ai/dsh`。本仓 `engines.dsh` 是 `>=0.2.2-rc.1 <0.3`，实测用的是 `0.2.2-rc.5`。
 - **pnpm 在 PATH 上**：`npm i -g pnpm`。`dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm，缺了会直接 `pnpm was not found`。
 - 只有当你要**巡检别的机器**时，才需要额外两样：到那台机的 ssh 免密登录，和远端有 `python3`（探针脚本只用标准库）。
+- 想看**作战 · 全景**的话，目标机上还得跑着 OMO Master Harness（或按同一套约定落盘的编排 skill），它把台账和 `.omo/` 写在家目录下。不做这块，其他四栏照常。
 
 ## 装上（三条路，按你手上的东西选一条）
 
@@ -107,6 +108,8 @@ node scripts/bootstrap.mjs --profile workbench --dry-run  # 只看它打算跑�
 
 一个都不接，`withFleet: true` 也只是让启动日志多一句 `p5 ready: 0 fleet source(s)`，那两栏一直空着。**这是没接上，不是装坏了。**
 
+只读到 `jobs.json` 时，详情页有任务名和排期，但没有历史：运行记录和失败原因要 `state.db`（新版布局是 `cron/executions.db`）和 `errors.log` 才拿得到。这几个路径读不到，定时任务栏就只有一张任务清单。
+
 接 Hermes 的最小写法（写进 profile 的 `cordis.patch.yml`）：
 
 ```yaml
@@ -124,16 +127,23 @@ node scripts/bootstrap.mjs --profile workbench --dry-run  # 只看它打算跑�
 
 ### 作战 · 全景：画的是你流程的进度，不是插件内置的流程
 
-那条「写 plan → 双精度 → 外审 → 实施 → 批报告 → 提 PR」的状态机，是把目标机器上**已经发生过的事**投影出来。它认这些文件：
+这条的**第一前提是目标机上跑着 OMO Master Harness**（或者按同一套约定落盘的等价编排 skill）。那六个阶段——写 plan、双精度、外审、实施、批报告、提 PR——本来就是这套 harness 的纪律，插件只是把它落到盘上的痕迹画成图。它读这些：
 
-- `project/report/*主控台账*.md` —— 六段状态的唯一来源。
-- `.omo/plans`、`.omo/evidence` —— 每步的 plan、回执和批报告。
-- `.omo/agent/projects/*/senpi-task/tasks/*.json`、`.omo/agent/sessions/*.jsonl` —— 装配员在干什么、会话停在哪。
-- 目标机的 `python3` 和 ssh 免密 —— 探针脚本在远端跑，只读，不写任何东西。
+- `~/project/report/*主控台账*.md` —— 六段状态的唯一来源，harness 每批写一张。
+- `~/.omo/agent/projects/*/senpi-task/tasks/*.json` —— 派出去的装配员任务，主控到 worker 的连线靠 `parent_session_id`。
+- `~/.omo/agent/rpc/shards/*.meta.json` —— 主控会话的分片；缺了，worker 会掉成孤点。
+- `~/.omo/agent/sessions/*/*.jsonl` —— 会话停在哪、最后一句说了什么。
+- `~/project/*/.omo/evidence/*/steps.json` —— 还挂着的 running 步和真实耗时。台账没写进度时，靠它补一条「在飞」的批。
+- 远端 `python3` + ssh 免密 —— 探针在远端跑，只读不写。
 
-没写台账的机器会退一步：按 48 小时内落下的「启动提示词 / 质量报告 / 交接文档」给一条标着 `inferred` 的推断批次，只列产物，不画六步。什么都没有，那栏就显示「没台账，48 小时里也没有落下的产物」。
+两个容易踩的点：
 
-所以别指望装完就有一张热闹的图。你的编排 skill、harness 不产出这些文件，插件就没有东西可画，它不会替你编进度。
+- **探针从远端账号的 `~` 开始扫。** 项目放在家目录之外（比如挂到 `/data/...`），台账和 `.omo` 一个都读不到，全景就是空的。
+- 没装 harness、也没写台账的机器会退一步：按 48 小时内落下的「启动提示词 / 质量报告 / 交接文档」给一条标着 `inferred` 的推断批次，只列产物，不画六步。什么都没有，那栏显示「没台账，48 小时里也没有落下的产物」。
+
+所以别指望装完就有一张热闹的图。harness 不跑、不落文件，插件就没有东西可画，它不会替你编进度。
+
+会话和协同那两块另算：探针还读远端 `~/.omo/agent/sessions`、opencode 的 `~/.local/share/opencode/opencode.db`、zcode 的 `~/.zcode/cli/db/db.sqlite`。这几个 CLI 一个都没用过，那两块就只有进程行，六步不受影响。
 
 ## 5 分钟打样
 

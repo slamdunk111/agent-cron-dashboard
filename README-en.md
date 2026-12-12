@@ -10,6 +10,7 @@ Version `0.2.1` (MIT, Copyright (c) 2026 nawenyu). Monorepo with two packages: `
 - **The dsh platform**: `npm i -g @deepseek-ai/dsh`. This repo pins `engines.dsh` to `>=0.2.2-rc.1 <0.3`; the measured install used `0.2.2-rc.5`.
 - **pnpm on PATH**: `npm i -g pnpm`. `dsh plugin` forwards its arguments to the pnpm inside the profile directory and fails with `pnpm was not found` without it.
 - Only if you want to **monitor other machines**: passwordless ssh to that host, and `python3` on it (the probe uses the standard library only).
+- For the **campaign view**, the host also has to run OMO Master Harness (or an orchestration skill writing the same layout), with the ledger and `.omo/` under its home directory. Skip this and the other four tabs still work.
 
 ## Install (pick one of three)
 
@@ -107,6 +108,8 @@ This plugin ships no scheduler and dispatches nothing. It reads the ledgers of t
 
 With none of them wired, `withFleet: true` just adds `p5 ready: 0 fleet source(s)` to the boot log and both tabs stay empty. **That means not connected, not broken.**
 
+When only `jobs.json` is readable, the detail tab shows job names and schedules but no history: run records and failure reasons need `state.db` (or `cron/executions.db` under the newer layout) and `errors.log`. Miss those and the cron tabs stay a bare job list.
+
 Smallest Hermes wiring (into the profile's `cordis.patch.yml`):
 
 ```yaml
@@ -124,16 +127,23 @@ If Hermes is not in the default `~/.hermes` layout — installed under another u
 
 ### Campaign view: it draws your process, not a built-in one
 
-The six-stage state machine (plan → dual review → external review → implement → batch report → PR) is a projection of things that **already happened** on the target host. It reads:
+The **first requirement is OMO Master Harness running on the target host** (or an equivalent orchestration skill that writes the same files). Those six stages — plan, dual review, external review, implement, batch report, PR — are that harness's own discipline; the plugin only turns the traces it leaves on disk into a picture. It reads:
 
-- `project/report/*主控台账*.md` — the only source of the six stages.
-- `.omo/plans`, `.omo/evidence` — per-step plans, receipts and batch reports.
-- `.omo/agent/projects/*/senpi-task/tasks/*.json`, `.omo/agent/sessions/*.jsonl` — what the workers are doing, where a session stopped.
+- `~/project/report/*主控台账*.md` — the only source of the six stages; the harness writes one per batch.
+- `~/.omo/agent/projects/*/senpi-task/tasks/*.json` — dispatched worker tasks; the lead-to-worker edge is `parent_session_id`.
+- `~/.omo/agent/rpc/shards/*.meta.json` — lead session shards; without them workers show up as orphans.
+- `~/.omo/agent/sessions/*/*.jsonl` — where a session stopped, what it said last.
+- `~/project/*/.omo/evidence/*/steps.json` — steps still running and their real elapsed time; when the ledger says nothing, this is what flags a batch as in flight.
 - `python3` and passwordless ssh on that host — the probe runs remotely and only reads.
 
-A host that keeps no ledger falls back to an `inferred` batch built from start-prompt / quality-report / handoff files from the last 48 hours: it lists artifacts and draws no stages. With nothing at all, the tab says there is no ledger and nothing landed in 48 hours.
+Two things that bite:
 
-So do not expect a lively board right after install. If your orchestration skills and harness write none of these files, the plugin has nothing to draw and will not invent progress.
+- **The probe scans from the remote account's `~`.** A project living outside the home directory (mounted under `/data/...`, say) has none of these files where the probe looks, so the tab stays empty.
+- A host with no harness and no ledger falls back to an `inferred` batch built from start-prompt / quality-report / handoff files from the last 48 hours: it lists artifacts and draws no stages. With nothing at all, the tab says there is no ledger and nothing landed in 48 hours.
+
+So do not expect a lively board right after install. If the harness never runs and writes nothing, the plugin has nothing to draw and will not invent progress.
+
+The session and collab lanes are separate: the probe also reads `~/.omo/agent/sessions`, `~/.local/share/opencode/opencode.db` and `~/.zcode/cli/db/db.sqlite` on the host. If none of those CLIs was ever used there, those two lanes show process rows only; the six stages are unaffected.
 
 ## Five-minute demo
 
