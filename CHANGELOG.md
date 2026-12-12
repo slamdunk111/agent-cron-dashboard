@@ -10,6 +10,8 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 - **包内 README 开头补依赖前置**。先讲明白这个插件自己不产数据：定时任务栏要有 Hermes 在跑（或等价的 `jiuwenswarm-local` / `ssh-sqlite`），作战 · 全景要有 OMO Master Harness 落主控台账和 `.omo`，只有社区那两栏是插件自己去 GitHub / GitCode 拉的。缺哪块就少哪栏，不报错，是空的。原来那张「装完还是空的」表格并进这一节，不再重复讲两遍。
 
+- **发完回读**。`pack-npm --publish` 以前发完就收工，0.2.2 就是这么「发布成功」的——仓库换了 README，包里还是旧的，npm 页面一直没变。现在发布之后会把 registry 上那个 tarball 重新拉下来，跟刚打的包比 README 的 sha256，不一致直接报错退出，别等用户打开才发现。
+
 ## 0.2.2 — 2026-12-12
 
 只动文档和版本号，代码没改。0.2.1 的包里入口、探针、pnpm 那些都修好了，但 npm 页面上的说明还是旧的，等于修好了没人知道。
