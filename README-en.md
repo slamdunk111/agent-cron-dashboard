@@ -84,6 +84,57 @@ Seven steps, fixed order — skipping one fails at the first `dsh plugin add`, b
 
 Per-step checks and the "why is my board empty" table live in [`docs/install.md`](docs/install.md) (Chinese).
 
+## Nothing on the page? Three kinds of data, three owners
+
+The workbench has five tabs. Only the two community tabs are collected by this plugin. The other two read ledgers somebody else wrote, so with no ledger they stay empty.
+
+| Tab | Where the data comes from | What you do |
+|---|---|---|
+| Community · PR / Community · Issue | the plugin polls GitHub / GitCode itself | set `identities` + `watch.repos`; a token helps |
+| Fleet board / Job detail | a task system already running on your machines; the plugin only reads | point `fleet[]` at at least one task source |
+| Campaign view | engineering traces on the target host (the master ledger, `.omo/`) | add an `agent-status-ssh` source, and make sure batches actually ran there |
+
+### The cron tabs: no source, always empty
+
+This plugin ships no scheduler and dispatches nothing. It reads the ledgers of task systems that already exist — four kinds:
+
+| kind | Reads | Needs |
+|---|---|---|
+| `hermes-ssh` | a remote Hermes install: `~/.hermes/cron/jobs.json`, `~/.hermes/state.db`, `~/.hermes/logs/errors.log`; with `layout: executions`, `cron/executions.db` | Hermes installed there and jobs have actually run; passwordless ssh to it |
+| `jiuwenswarm-local` | the local `agent/home/cron_jobs.json` and `agent/.checkpoint/cron_run_ledger.db` | jiuwenswarm installed on this host |
+| `ssh-sqlite` | whatever sqlite tables you point it at; you write the SQL (one `SELECT` only) | you maintain those tables |
+| `agent-status-ssh` | no jobs at all — it measures sessions, collab workers and the campaign view | pick this only if you want the campaign view |
+
+With none of them wired, `withFleet: true` just adds `p5 ready: 0 fleet source(s)` to the boot log and both tabs stay empty. **That means not connected, not broken.**
+
+Smallest Hermes wiring (into the profile's `cordis.patch.yml`):
+
+```yaml
+- id: workbench
+  config:
+    withFleet: true
+    fleet:
+      - id: task-host
+        kind: hermes-ssh
+        ssh:
+          host: task-host            # an ~/.ssh/config alias
+```
+
+If Hermes is not in the default `~/.hermes` layout — installed under another user, or a newer version that keeps runs in `cron/executions.db` — override with `ssh.jobsJson` / `ssh.dbPath` / `ssh.errorsLog` / `layout`. Paths only, never credentials.
+
+### Campaign view: it draws your process, not a built-in one
+
+The six-stage state machine (plan → dual review → external review → implement → batch report → PR) is a projection of things that **already happened** on the target host. It reads:
+
+- `project/report/*主控台账*.md` — the only source of the six stages.
+- `.omo/plans`, `.omo/evidence` — per-step plans, receipts and batch reports.
+- `.omo/agent/projects/*/senpi-task/tasks/*.json`, `.omo/agent/sessions/*.jsonl` — what the workers are doing, where a session stopped.
+- `python3` and passwordless ssh on that host — the probe runs remotely and only reads.
+
+A host that keeps no ledger falls back to an `inferred` batch built from start-prompt / quality-report / handoff files from the last 48 hours: it lists artifacts and draws no stages. With nothing at all, the tab says there is no ledger and nothing landed in 48 hours.
+
+So do not expect a lively board right after install. If your orchestration skills and harness write none of these files, the plugin has nothing to draw and will not invent progress.
+
 ## Five-minute demo
 
 No token needed — prove the chain with a public repo first:
@@ -100,7 +151,7 @@ In the first boot log, `storage domains opened (11)` means the plugin mounted, `
 
 ## Skills shipped with the package
 
-One skill travels with the package: `skills/workbench-notify/SKILL.md`. dsh picks it up on install; nothing to install separately. It only decides when to raise one action card — without it the collection and the page still work, only the notification action is gone. No other external skill is required.
+One skill travels with the package: `skills/workbench-notify/SKILL.md`. dsh picks it up on install; nothing to install separately. It only decides when to raise one action card — without it the collection and the page still work, only the notification action is gone. The plugin needs no external skill; the cron and campaign tabs, however, read your task systems and engineering traces (see the section above).
 
 ## Release form
 

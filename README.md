@@ -84,6 +84,57 @@ node scripts/bootstrap.mjs --profile workbench --dry-run  # 只看它打算跑�
 
 细节和每一步的确认办法在 [`docs/install.md`](docs/install.md)；空板子怎么排查也写在那里面（启动日志那几行各自什么意思）。
 
+## 装完看不到东西？三块数据各有各的主人
+
+工作台五栏，只有社区那两栏是这个插件自己抓的。剩下两栏是「读别人的账」，没账就是空的。
+
+| 你看到的 | 数据从哪来 | 要做什么 |
+|---|---|---|
+| 社区 · PR / 社区 · Issue | 插件自己轮询 GitHub / GitCode | 配 `identities` + `watch.repos`，有 token 更好 |
+| 巡检作战指挥仓 / 巡检任务详情 | 你机器上已经在跑的任务系统，插件只读不写 | `fleet[]` 里至少接一个任务源，见下 |
+| 作战 · 全景 | 目标机器上的工程痕迹（主控台账、`.omo/`） | 接 `agent-status-ssh` 源，且那台机真跑过批 |
+
+### 定时任务栏：不接源就永远是空的
+
+插件不带调度器，也不替你发任务。它读的是现成任务系统的账本，支持四种：
+
+| kind | 读什么 | 前提 |
+|---|---|---|
+| `hermes-ssh` | 远端 Hermes 的 `~/.hermes/cron/jobs.json`、`~/.hermes/state.db`、`~/.hermes/logs/errors.log`；`layout: executions` 时读 `cron/executions.db` | 那台机装着 Hermes 且真跑过任务，ssh 能免密上去 |
+| `jiuwenswarm-local` | 本机的 `agent/home/cron_jobs.json`、`agent/.checkpoint/cron_run_ledger.db` | 本机装过 jiuwenswarm |
+| `ssh-sqlite` | 远端任意 sqlite 里的任务表和运行表，SQL 由你写（只认单条 `SELECT`） | 你自己维护这套表 |
+| `agent-status-ssh` | 不提供任务。它量的是会话、协同 worker 和全景 | 只想要全景就接这个 |
+
+一个都不接，`withFleet: true` 也只是让启动日志多一句 `p5 ready: 0 fleet source(s)`，那两栏一直空着。**这是没接上，不是装坏了。**
+
+接 Hermes 的最小写法（写进 profile 的 `cordis.patch.yml`）：
+
+```yaml
+- id: workbench
+  config:
+    withFleet: true
+    fleet:
+      - id: task-host
+        kind: hermes-ssh
+        ssh:
+          host: task-host            # ~/.ssh/config 里的别名
+```
+
+远端不是默认的 `~/.hermes` 布局（比如装在别的用户下、或者新版把运行记录放进 `cron/executions.db`），再用 `ssh.jobsJson` / `ssh.dbPath` / `ssh.errorsLog` / `layout` 一个个改过去。写的都是路径，不是凭据。
+
+### 作战 · 全景：画的是你流程的进度，不是插件内置的流程
+
+那条「写 plan → 双精度 → 外审 → 实施 → 批报告 → 提 PR」的状态机，是把目标机器上**已经发生过的事**投影出来。它认这些文件：
+
+- `project/report/*主控台账*.md` —— 六段状态的唯一来源。
+- `.omo/plans`、`.omo/evidence` —— 每步的 plan、回执和批报告。
+- `.omo/agent/projects/*/senpi-task/tasks/*.json`、`.omo/agent/sessions/*.jsonl` —— 装配员在干什么、会话停在哪。
+- 目标机的 `python3` 和 ssh 免密 —— 探针脚本在远端跑，只读，不写任何东西。
+
+没写台账的机器会退一步：按 48 小时内落下的「启动提示词 / 质量报告 / 交接文档」给一条标着 `inferred` 的推断批次，只列产物，不画六步。什么都没有，那栏就显示「没台账，48 小时里也没有落下的产物」。
+
+所以别指望装完就有一张热闹的图。你的编排 skill、harness 不产出这些文件，插件就没有东西可画，它不会替你编进度。
+
 ## 5 分钟打样
 
 不用改配置，先用本项目自己的公开仓把链路跑通：
@@ -100,7 +151,7 @@ dsh --profile demo web
 
 ## 随包的 skill
 
-包里带一个 skill：`skills/workbench-notify/SKILL.md`。安装时跟包一起被 dsh 带走，不需要单独装。它只决定「什么时候提一张动作卡」——缺了不影响采集和页面，只影响通知动作。其余功能不依赖任何外部 skill。
+包里带一个 skill：`skills/workbench-notify/SKILL.md`。安装时跟包一起被 dsh 带走，不需要单独装。它只决定「什么时候提一张动作卡」——缺了不影响采集和页面，只影响通知动作。插件本身不依赖外部 skill；但页面上的定时任务和全景读的是你任务系统、工程痕迹里的东西，见上面那节。
 
 ## 发布形态
 
