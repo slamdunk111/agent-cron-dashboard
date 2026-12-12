@@ -1,6 +1,6 @@
 {
   "name": "dsh-forge-gitcode",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability.",
   "license": "MIT",
   "type": "module",
