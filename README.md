@@ -111,17 +111,21 @@ dsh --profile demo web
 
 npm 包由 `node scripts/pack-npm.mjs`（`--pack` / `--publish`）从 `build/` 产出，和 `install_bundle` 用的是同一份 esbuild 产物，所以两条路不会跑偏。
 
-### 发布前必须过闸门
+### 发布前必须过闸门（两条腿）
 
-`--publish` 现在会先跑 `scripts/release-gate.mjs`：把这批 tarball 拷进一台构建机上的干净容器，`bootstrap --demo` 真装一遍、`dsh web` 起一分钟，然后读日志。装不上、包里的探针丢了、干净机器上缺 `gh`、pnpm 缺 peer，任何一条命中就 `exit 1`，一个字节都不会发出去。
+`--publish` 会先跑 `scripts/release-gate.mjs`，把和真要发的一模一样的 tarball 真装两遍：
+
+- **Linux 干净容器**：`bootstrap --demo` 装 → `dsh web` 起 60 秒 → 读日志。装不上、探针丢了、缺 `gh`、pnpm 缺 peer，命中一条就 `exit 1`。
+- **macOS 真机**（`scripts/gate-macos.sh`）：一次性 `$HOME` 里装 dsh、装两个包、起 45 秒、按原 pnpm 卸干净，再核对真实 `~/.dsh` 一个字节没动。pnpm 11/12 装出空壳、`/tmp` 软链导致脚本静默退出这类问题只有这条腿抓得到。
 
 ```bash
-export RELEASE_GATE_HOST=<构建机的 ssh 别名>     # 只需要一台能跑 docker 的机器
+export RELEASE_GATE_HOST=<能跑 docker 的机器 ssh 别名>
+export RELEASE_GATE_MAC_HOST=<macOS 的 ssh 别名>
 node scripts/pack-npm.mjs --publish              # 先过闸门，再 npm publish
 node scripts/release-gate.mjs --dry-run          # 只看它打算干什么
 ```
 
-这条闸门是补上两次踩雷的教训：0.2.0 是源码投放装不上，0.2.1 的探针没进 `files`、PR 详情还偷偷依赖 `gh`。两次都是第一个装它的人发现的。`--skip-gate` 只在真出事时用，会打一行警告。
+完整流程、判定规则、绕过与回滚都写在 [`docs/release.md`](docs/release.md)。`--skip-gate` 只在真出事时用，会打一行警告。
 
 ## 两个发布包
 

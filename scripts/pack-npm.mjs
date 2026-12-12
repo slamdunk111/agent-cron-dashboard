@@ -94,7 +94,9 @@ function main() {
       console.log('WARNING: --skip-gate — publishing without installing the tarballs on a clean machine')
     } else {
       console.log('release gate: installing these tarballs on a clean container first')
-      const verdict = runGate({ dirs: built })
+      // Both legs or nothing: the container covers Linux, the Mac covers the
+      // pnpm/symlink class of bugs that only shows up on macOS.
+      const verdict = runGate({ dirs: built, requireMac: true })
       if (!verdict.ok) {
         console.error('release gate failed; nothing was published')
         process.exit(1)

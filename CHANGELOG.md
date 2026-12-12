@@ -8,6 +8,9 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 ### Added
 
+- `scripts/gate-macos.sh` + 闸门的第二条腿：发布前在一台真 Mac 上把同批 tarball 装一遍（一次性 `$HOME`、独立 npm prefix、独立缓存），起 web、按装它时那个 pnpm 卸干净，再核对真实 `~/.dsh` 条目数与 mtime 没动。`pack-npm --publish` 现在要求两条腿都过，缺一条就 `exit 1`。pnpm 11/12 装出空壳、`/tmp` 软链让脚本静默退出这类 bug 只有这条腿抓得到，Linux 容器复现不了。
+- `docs/release.md`：从改版本号到打 tag 的完整流程、两条腿各验什么、判定规则为什么长这样、`--skip-gate` 什么时候才配用、发坏了怎么回滚。README 中英文都指过去了。
+
 - `scripts/release-gate.mjs`：发布前的闸门。把 `npm pack` 出来的 tarball 拷进远程构建机上的干净容器，`bootstrap --demo` 真装、`dsh web` 起一分钟，然后按日志判定：`- verify: dsh plugin rows in seat`、两行 `--dump-config`、`storage domains opened`、`poll platform=github` 必须在；`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` / `spawn gh ENOENT` / `missing peer` / 探针缺失 / `npm error code` 任何一条出现即失败。`pack-npm.mjs --publish` 已经接上，闸门不过就不发。
 - `scripts/bootstrap.mjs`：一条命令按固定顺序装好 Node 之外的三个东西（pnpm → dsh 平台 → profile → 两个包 → 配置 → 自检）。支持 `npm` / `tarball:<目录>` / `dir:<构建目录>` 三种来源，`--demo` 写一份不带 token 的最小配置，`--dry-run` 只打印计划。
 - `--demo` 的默认身份与仓库换成「本项目自己的公开仓 + 仓库作者」：播种只认这个身份开的 open PR，换别的账号会永远是 0 行，README / `docs/demo.md` 里把这一点和「本仓 12 个 PR 全合了所以 open 是 0」写清楚了。

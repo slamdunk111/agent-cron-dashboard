@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { FORBIDDEN, judgeGate, REQUIRED_BOOT, toolsetFor } from '../scripts/release-gate.mjs'
+import { FORBIDDEN, judgeGate, judgeMacLeg, REQUIRED_BOOT, REQUIRED_MAC, toolsetFor } from '../scripts/release-gate.mjs'
 
 /**
  * The gate exists because 0.2.0 and 0.2.1 both shipped a package nobody had
@@ -118,7 +118,7 @@ describe('release gate: it is wired in front of npm publish', () => {
   it('packs the same dirs npm would publish and gates them', () => {
     expect(pack).toContain("import { runGate } from './release-gate.mjs'")
     expect(pack).toContain("mode === 'publish'")
-    expect(pack).toContain('runGate({ dirs: built })')
+    expect(pack).toContain('runGate({ dirs: built, requireMac: true })')
     expect(pack).toContain('nothing was published')
   })
 
@@ -149,5 +149,50 @@ describe('release gate: the container gets the whole toolset, not just the entry
   it('never ships a file twice', () => {
     const tools = toolsetFor(entry)
     expect(new Set(tools).size).toBe(tools.length)
+  })
+})
+
+/** Real lines from the macOS leg on 2026-12-12 (arm64, Node 26, pnpm 12). */
+const PASSING_MAC = `mac node: v26.5.1
+mac dsh: 0.2.2-rc.5
+- add:agent-cron-dashboard: install agent-cron-dashboard
+- verify: dsh plugin rows in seat
+mac install: rows=2
+mac boot: storage-ok
+mac boot: poll-ran
+mac boot: rate-limited-lines=0
+mac uninstall: rows=0 nm=0
+mac residue: real-dsh-before=30 after=30
+mac residue: real-dsh-unchanged
+mac gate: PASS`
+
+describe('release gate: the macOS leg is not optional decoration', () => {
+  it('passes a leg that installed, booted, uninstalled and left ~/.dsh alone', () => {
+    expect(judgeMacLeg({ log: PASSING_MAC })).toEqual({ ok: true, problems: [] })
+  })
+
+  it('fails when the uninstall never happened', () => {
+    const log = PASSING_MAC.replace('mac uninstall: rows=0 nm=0\n', '')
+    const verdict = judgeMacLeg({ log })
+    expect(verdict.ok).toBe(false)
+    expect(verdict.problems.join(' ')).toContain('mac uninstall: rows=0 nm=0')
+  })
+
+  it('fails when the leg touched the real profile', () => {
+    const log = PASSING_MAC.replace('mac residue: real-dsh-unchanged', 'mac residue: real-dsh-before=30 after=31')
+    expect(judgeMacLeg({ log }).ok).toBe(false)
+  })
+
+  it('fails when the leg did not run at all', () => {
+    const verdict = judgeMacLeg({ log: '' })
+    expect(verdict.ok).toBe(false)
+    expect(verdict.problems.length).toBe(REQUIRED_MAC.length)
+  })
+
+  it('carries the failure lines the script printed', () => {
+    const log = `${PASSING_MAC}\nmac FAIL: pnpm parked the tarballs\nmac gate: FAIL`
+    const verdict = judgeMacLeg({ log })
+    expect(verdict.ok).toBe(false)
+    expect(verdict.problems).toContain('mac FAIL: pnpm parked the tarballs')
   })
 })

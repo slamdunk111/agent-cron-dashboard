@@ -111,6 +111,8 @@ One skill travels with the package: `skills/workbench-notify/SKILL.md`. dsh pick
 
 The npm package is produced by `node scripts/pack-npm.mjs` (`--pack` / `--publish`) from `build/`, i.e. the same esbuild output the `install_bundle` path uses, so the two forms cannot drift.
 
+Nothing goes to npm before `scripts/release-gate.mjs` installs the very same tarballs twice: once in a clean Linux container, once on a real Mac (`scripts/gate-macos.sh`, throwaway `$HOME`, install → boot → uninstall → check the real `~/.dsh` did not move). `--publish` runs both legs and refuses on failure. The full process, the rules it enforces, and how to roll back are in [`docs/release.md`](docs/release.md).
+
 ## The two packages
 
 | Package | Role | State |
