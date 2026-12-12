@@ -1,111 +1,137 @@
 {
-  "format": 1,
-  "title": {
+ "format": 1,
+ "title": {
+  "zh": "dsh 个人工作台",
+  "en": "dsh personal workbench"
+ },
+ "description": {
+  "zh": "跨社区 PR/Issue 监控与定时任务巡检插件，带错误分析与解决追踪。",
+  "en": "Community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
+ },
+ "metadata": {
+  "categories": {
+   "workbench": {
+    "title": {
+     "zh": "工作台",
+     "en": "Workbench"
+    }
+   }
+  }
+ },
+ "plugins": [
+  {
+   "name": "agent-cron-dashboard",
+   "title": {
     "zh": "dsh 个人工作台",
     "en": "dsh personal workbench"
-  },
-  "description": {
-    "zh": "跨社区 PR/Issue 监控与定时任务巡检插件，带错误分析与解决追踪。",
-    "en": "Community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
-  },
-  "metadata": {
-    "categories": {
-      "workbench": {
-        "title": {
-          "zh": "工作台",
-          "en": "Workbench"
-        }
-      }
-    }
-  },
-  "plugins": [
+   },
+   "description": {
+    "zh": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking.",
+    "en": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
+   },
+   "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/7b01a60a95a4431fbc115a7ed8579ac2a9e7b252/packages/agent-cron-dashboard/icon.svg",
+   "author": "nawenyu",
+   "homepage": "https://github.com/slamdunk111/agent-cron-dashboard",
+   "repository": {
+    "url": "https://github.com/slamdunk111/agent-cron-dashboard",
+    "directory": "packages/agent-cron-dashboard"
+   },
+   "metadata": {
+    "category": "workbench",
+    "keywords": [
+     "dsh",
+     "cordis",
+     "cron",
+     "monitoring",
+     "github",
+     "gitcode",
+     "workbench"
+    ]
+   },
+   "versions": [
     {
-      "name": "agent-cron-dashboard",
-      "title": {
-        "zh": "dsh 个人工作台",
-        "en": "dsh personal workbench"
-      },
-      "description": {
-        "zh": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking.",
-        "en": "dsh personal workbench: community PR/issue watch plus cron fleet monitoring with error analysis and resolution tracking."
-      },
-      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb/packages/agent-cron-dashboard/icon.svg",
-      "author": "nawenyu",
-      "homepage": "https://github.com/slamdunk111/agent-cron-dashboard",
-      "repository": {
-        "url": "https://github.com/slamdunk111/agent-cron-dashboard",
-        "directory": "packages/agent-cron-dashboard"
-      },
-      "metadata": {
-        "category": "workbench",
-        "keywords": [
-          "dsh",
-          "cordis",
-          "cron",
-          "monitoring",
-          "github",
-          "gitcode",
-          "workbench"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.2.1",
-          "publishTimestamp": 1797029635,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
-            "commit": "afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb",
-            "path": "packages/agent-cron-dashboard"
-          },
-          "engines": {
-            "dsh": ">=0.2.2-rc.1 <0.3"
-          }
-        }
-      ]
+     "version": "0.2.2",
+     "publishTimestamp": 1797062851,
+     "source": {
+      "type": "git",
+      "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
+      "commit": "7b01a60a95a4431fbc115a7ed8579ac2a9e7b252",
+      "path": "packages/agent-cron-dashboard"
+     },
+     "engines": {
+      "dsh": ">=0.2.2-rc.1 <0.3"
+     }
     },
     {
-      "name": "dsh-forge-gitcode",
-      "title": {
-        "zh": "GitCode forge 提供者",
-        "en": "GitCode forge provider"
-      },
-      "description": {
-        "zh": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability.",
-        "en": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability."
-      },
-      "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb/packages/dsh-forge-gitcode/icon.svg",
-      "author": "nawenyu",
-      "homepage": "https://github.com/slamdunk111/agent-cron-dashboard",
-      "repository": {
-        "url": "https://github.com/slamdunk111/agent-cron-dashboard",
-        "directory": "packages/dsh-forge-gitcode"
-      },
-      "metadata": {
-        "category": "workbench",
-        "keywords": [
-          "dsh",
-          "cordis",
-          "forge",
-          "gitcode",
-          "pull-request"
-        ]
-      },
-      "versions": [
-        {
-          "version": "0.2.1",
-          "publishTimestamp": 1797029635,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
-            "commit": "afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb",
-            "path": "packages/dsh-forge-gitcode"
-          },
-          "engines": {
-            "dsh": ">=0.2.2-rc.1 <0.3"
-          }
-        }
-      ]
+     "version": "0.2.1",
+     "publishTimestamp": 1797029635,
+     "source": {
+      "type": "git",
+      "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
+      "commit": "afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb",
+      "path": "packages/agent-cron-dashboard"
+     },
+     "engines": {
+      "dsh": ">=0.2.2-rc.1 <0.3"
+     }
     }
-  ]
+   ]
+  },
+  {
+   "name": "dsh-forge-gitcode",
+   "title": {
+    "zh": "GitCode forge 提供者",
+    "en": "GitCode forge provider"
+   },
+   "description": {
+    "zh": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability.",
+    "en": "GitCode (api/v5) provider for the dsh experimental forge registry: PR/MR status, checks and mergeability."
+   },
+   "icon": "https://raw.githubusercontent.com/slamdunk111/agent-cron-dashboard/7b01a60a95a4431fbc115a7ed8579ac2a9e7b252/packages/dsh-forge-gitcode/icon.svg",
+   "author": "nawenyu",
+   "homepage": "https://github.com/slamdunk111/agent-cron-dashboard",
+   "repository": {
+    "url": "https://github.com/slamdunk111/agent-cron-dashboard",
+    "directory": "packages/dsh-forge-gitcode"
+   },
+   "metadata": {
+    "category": "workbench",
+    "keywords": [
+     "dsh",
+     "cordis",
+     "forge",
+     "gitcode",
+     "pull-request"
+    ]
+   },
+   "versions": [
+    {
+     "version": "0.2.2",
+     "publishTimestamp": 1797062851,
+     "source": {
+      "type": "git",
+      "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
+      "commit": "7b01a60a95a4431fbc115a7ed8579ac2a9e7b252",
+      "path": "packages/dsh-forge-gitcode"
+     },
+     "engines": {
+      "dsh": ">=0.2.2-rc.1 <0.3"
+     }
+    },
+    {
+     "version": "0.2.1",
+     "publishTimestamp": 1797029635,
+     "source": {
+      "type": "git",
+      "url": "https://github.com/slamdunk111/agent-cron-dashboard.git",
+      "commit": "afd338ccc6cd29b16e60a1b63d7818d3aa4a32cb",
+      "path": "packages/dsh-forge-gitcode"
+     },
+     "engines": {
+      "dsh": ">=0.2.2-rc.1 <0.3"
+     }
+    }
+   ]
+  }
+ ]
 }
