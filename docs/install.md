@@ -11,7 +11,8 @@
 | 依赖 | 谁提供 | 为什么需要 | 缺了会怎样 |
 |---|---|---|---|
 | Node.js ≥ 22 | 系统 | dsh 用 `import()` 加载插件入口，只认纯 JS | 装得上也跑不起来，22 以下直接报错 |
-| pnpm | `npm i -g pnpm` | `dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm | 第一条 `dsh plugin add` 就 `pnpm was not found` |
+| `gh` CLI | **不需要** | PR 详情走 HTTPS（`fetch`），有 token 就带上；以前走 `gh api` | 干净机器上每条 PR 都打 `unavailable: spawn gh ENOENT` |
+| pnpm 10（实测版本） | `npm i -g pnpm@10` | `dsh plugin` 的实现是把参数转发给 profile 目录里的 pnpm | 第一条 `dsh plugin add` 就 `pnpm was not found`；pnpm 12 会多一步 `pnpm approve`（见下） |
 | `@deepseek-ai/dsh`（`>=0.2.2-rc.1 <0.3`） | `npm i -g @deepseek-ai/dsh` | 宿主平台；注意 npm 上那个叫 `dsh` 的包是个无关的 shell | `dsh: command not found` |
 | `agent-cron-dashboard` | 本仓 / npm | 工作台本体：采集、分析、Web 页、agent 工具 | 侧栏没有「工作台」 |
 | `dsh-forge-gitcode` | 本仓 / npm | GitCode 的 PR/CI/可合并性接入 `ctx.forge` | 社区看板里 GitCode 一栏恒为 `down` |
@@ -29,7 +30,7 @@
 node -v                     # 要 v22.x 或更高
 
 # 2. pnpm
-npm i -g pnpm && pnpm -v
+npm i -g pnpm@10 && pnpm -v      # 12 也能装，但会要求 pnpm approve 才能落 tarball 依赖
 
 # 3. 平台
 npm i -g @deepseek-ai/dsh && dsh --version
@@ -83,6 +84,20 @@ node scripts/bootstrap.mjs --profile workbench --demo
 
 字段全集见包内 `config.schema.json`。三种数据源各自独立：不填 `watch.repos` 就没有社区看板，不填 `fleet` 就没有巡检，互不影响。
 
+## pnpm 11/12：别信 “Packages awaiting approval”，它会装出半条命
+
+pnpm 11/12 对 tarball 依赖加了供应链审批。装的时候会看到：
+
+```
+Packages awaiting approval:
+  agent-cron-dashboard (tarball)  skills
+Run "pnpm approve" to review the packages awaiting approval.
+```
+
+在容器里（pnpm 10）这包是装好的；在 macOS + pnpm 12.18.0 上实测是**假的**：`--dump-config` 里两行都在席，`node_modules/` 却是空的，`dsh web` 一启动就 `Cannot find module .../agent-cron-dashboard/index.js`。所以「行在席」不等于「代码在盘上」。
+
+`scripts/bootstrap.mjs` 现在的做法是：检测到 pnpm 11+，就顺手在 `~/.dsh/.tools/pnpm10` 装一套 pnpm 10，profile 那几步全部走它；装完再逐个检查 `node_modules/<name>/index.js` 是否真在，不在就报 `installed but not on disk` 并退出。
+
 ## 装上之后为什么还是空的
 
 因为「挂载」和「采集」是两件事。启动日志会直说原因，把这几句认全就够排查了：
@@ -94,3 +109,20 @@ node scripts/bootstrap.mjs --profile workbench --demo
 | `p9: the agent-status probe asset is missing` | 包里缺探针脚本 | 0.2.0 的 npm 包就是这样，升到 0.2.1 |
 | `identity gitcode state=down` | 没配 GitCode 令牌 | 设 `GITCODE_TOKEN` 并在 `identities` 里加一行 |
 | `no LLM service is mounted` | profile 没配模型 | 分析结果会停在 pending，采集本身不受影响 |
+
+## 卸干净（别留 profile 目录）
+
+装的时候如果 pnpm 是 11/12，bootstrap 会替你装一套 pnpm 10 放在 `~/.dsh/.tools/pnpm10`。**卸载也得用它**，否则 `dsh plugin remove` 会报 `node_modules was installed with a different major version of pnpm`，包删不掉、行还留在席上——macOS 上实测过。
+
+```bash
+# 有钉住的 pnpm 10（pnpm 11/12 的机器）
+PATH="$HOME/.dsh/.tools/pnpm10/bin:$PATH" \
+  dsh plugin --profile workbench remove agent-cron-dashboard dsh-forge-gitcode
+
+# 本来就是 pnpm 10 的机器，直接
+dsh plugin --profile workbench remove agent-cron-dashboard dsh-forge-gitcode
+```
+
+bootstrap 装完最后一行会直接把这条命令打出来，连 PATH 一起，照抄即可。
+
+确认干净的两条命令：`dsh --profile workbench --dump-config | grep -cE 'agent-cron-dashboard|dsh-forge-gitcode'` 应该是 `0`，`ls ~/.dsh/profiles/workbench/node_modules` 应该是空的。要连 profile 一起清掉，`rm -rf ~/.dsh/profiles/workbench` 即可，storage 在 `~/.dsh/storages` 下，不动它就只是留了个空壳。

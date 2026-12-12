@@ -8,13 +8,24 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 
 ### Added
 
+- `scripts/gate-macos.sh` + 闸门的第二条腿：发布前在一台真 Mac 上把同批 tarball 装一遍（一次性 `$HOME`、独立 npm prefix、独立缓存），起 web、按装它时那个 pnpm 卸干净，再核对真实 `~/.dsh` 条目数与 mtime 没动。`pack-npm --publish` 现在要求两条腿都过，缺一条就 `exit 1`。pnpm 11/12 装出空壳、`/tmp` 软链让脚本静默退出这类 bug 只有这条腿抓得到，Linux 容器复现不了。
+- `docs/release.md`：从改版本号到打 tag 的完整流程、两条腿各验什么、判定规则为什么长这样、`--skip-gate` 什么时候才配用、发坏了怎么回滚。README 中英文都指过去了。
+
+- `scripts/release-gate.mjs`：发布前的闸门。把 `npm pack` 出来的 tarball 拷进远程构建机上的干净容器，`bootstrap --demo` 真装、`dsh web` 起一分钟，然后按日志判定：`- verify: dsh plugin rows in seat`、两行 `--dump-config`、`storage domains opened`、`poll platform=github` 必须在；`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` / `spawn gh ENOENT` / `missing peer` / 探针缺失 / `npm error code` 任何一条出现即失败。`pack-npm.mjs --publish` 已经接上，闸门不过就不发。
 - `scripts/bootstrap.mjs`：一条命令按固定顺序装好 Node 之外的三个东西（pnpm → dsh 平台 → profile → 两个包 → 配置 → 自检）。支持 `npm` / `tarball:<目录>` / `dir:<构建目录>` 三种来源，`--demo` 写一份不带 token 的最小配置，`--dry-run` 只打印计划。
+- `--demo` 的默认身份与仓库换成「本项目自己的公开仓 + 仓库作者」：播种只认这个身份开的 open PR，换别的账号会永远是 0 行，README / `docs/demo.md` 里把这一点和「本仓 12 个 PR 全合了所以 open 是 0」写清楚了。
 - `scripts/pack-npm.mjs`：从 `build/` 产出可发布目录，`--pack` / `--publish` 两档。
 - `docs/install.md`、`docs/demo.md` 与两张示意图（安装顺序、工作台结构）。前者给依赖表、七步顺序、每步的确认办法和「空板子」日志对照表；后者是从干净机器到看见数据的走查，附真实启动日志。
 - 6 个用例把这一轮的行为钉住：安装顺序、tarball 选择、发布清单形状、hermes 默认路径跟随 `$HOME`、`profileRoot` 必填、作战全景只按名字排序；另加一条仓库卫生用例 `test/no-personal-data.test.ts`，扫全树找真实凭据、作者机器名、家目录与账号，命中即红。
 
 ### Fixed
 
+- **pnpm 11/12 装出来的 profile 是半条命**。它把 tarball 依赖挂在 “awaiting approval”，`--dump-config` 两行都在席，`node_modules/` 却是空的，`dsh web` 起不来（`Cannot find module .../index.js`）。macOS + pnpm 12.18.0 实测复现。现在检测到 pnpm 11+ 就在 `~/.dsh/.tools/pnpm10` 旁装一套 pnpm 10 并让 profile 走它；装完再核对 `node_modules/<name>/index.js` 是否真在盘上。
+- **闸门自己先死了一回：只把 `bootstrap.mjs` 拷进容器，漏了它 `import` 的 `is-main.mjs`**。第一次在远程构建机上真跑就是 `Cannot find module '/opt/tools/is-main.mjs'`。现在 `toolsetFor()` 顺着相对 `import` 递归收齐整套脚本再拷，容器缺哪个都跑不起来之前先在这里报。
+- **装得上、卸不掉**。profile 是用钉住的 pnpm 10 装的，用户拿 pnpm 12 跑 `dsh plugin remove` 会撞 `node_modules was installed with a different major version of pnpm`，包删不掉、行还在席上（macOS 实测）。bootstrap 装完最后一行现在直接打出带 PATH 的卸载命令，`docs/install.md` 也补了「卸干净」一节和两条确认命令。
+- **从 `/tmp` 这类软链路径启动脚本会静默退出 0**。macOS 的 `/tmp` 是 `/private/tmp` 的软链，`resolve(argv[1]) === fileURLToPath(import.meta.url)` 永远不等，`bootstrap.mjs` 一行不打印就返回 0。改成两侧 `realpath` 比较（`scripts/is-main.mjs`），并加一条软链启动的用例。
+- **干净机器不再需要 `gh` CLI**。PR 详情以前没有 token 就走 `gh api`，容器 / 新机器上逐条打 `unavailable: spawn gh ENOENT`，PR 页整块降级。现在统一走 HTTPS（`fetchGithubRunner(token?)`），token 可选、匿名也能跑。
+- **评论翻页不再把「评论被删」当平台故障**。`comments` 计数过期时最后一页是空的，旧代码直接判 `unavailable`，一个 issue 就能让整轮 `poll ok=false`。现在退一页重读，仍空就记「没有最后一条」，不编造、不标红。
 - **npm 包改为发布构建产物**（`main: ./index.js`）。0.2.0 是 `./src/index.ts`，dsh 加载器 `import()` 时 Node 22 拒绝在 `node_modules` 里剥类型（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`），`dsh plugin add` 必失败。产物统一由 `node scripts/pack-npm.mjs` 从 `build/` 出，和 `install_bundle` 用同一份 esbuild 结果。
 - **npm 包带上 `assets/agent_status_probe.py`**。之前 `files` 里没有 `assets/**`，装上之后 `probeScriptOf()` 读不到脚本，`agent-status-ssh` 那条源被静默跳过，协同连线 / 作战全景整块是空的，只留一行日志。全新容器实测：装着 assets 时 `p5 ready: 1 fleet source(s)`，把 assets 移走立刻变 `p9: the agent-status probe asset is missing` + 0 源。
 - 包内补 `config.schema.json` 与 `LICENSE`。之前包 README 让人看仓根 `contracts/config.schema.json`，而 npm 用户手里没有这个文件。
@@ -24,6 +35,9 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 - `test/main-control.test.ts` 的 `row()` 返回类型对不上 `CollabRow`，`pnpm typecheck` 一直挂 6 个错，现在 0。
 
 ### Changed
+- `scripts/bootstrap.mjs` 新装 pnpm 时钉 `pnpm@10`（实测版本）；已装 12+ 会先提醒一句 `pnpm approve` 的事，而不是让人对着 "Packages awaiting approval" 猜是不是装挂了。
+- 两个包的 `peerDependencies` 标成 `optional`：`@deepseek-ai/*` 由 dsh 平台在运行时提供，pnpm 原来会刷四行 `missing peer`，看着像缺依赖。
+
 
 - 作战全景的泳道排序不再硬编码机器名，改成按名字排；机器名归装机方，代码里不预设。
 - 仓库侧脱敏：fixtures / 测试 / ADR / 脚本里的真实机器名、家目录路径、个人账号统一换成 `node-a`..`node-d` / `/home/user` / `octocat`；fixture 里那条按机器名编码的事件键用编码器重算，回归锁仍然逐字节对得上。`test/no-personal-data.test.ts` 把这条规矩落成了用例。

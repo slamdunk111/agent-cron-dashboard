@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -11,6 +14,7 @@ import {
   pluginAddArgs,
   renderProfilePatch,
   tarballFor,
+  uninstallHint,
 } from '../scripts/bootstrap.mjs'
 
 /**
@@ -35,6 +39,18 @@ describe('bootstrap: install order', () => {
     expect(ids(steps)).toEqual(['node', ...PACKAGES.map((name) => `add:${name}`)])
   })
 
+  it('puts pnpm 10 beside a pnpm 11+ instead of trusting the approval prompt', () => {
+    const steps = planSteps({ nodeMajor: 22, hasPnpm: true, hasDsh: true, source: { kind: 'npm' }, pnpmMajor: 12 })
+    const toolchain = steps.find((step) => step.id === 'pnpm-toolchain')
+    expect(toolchain?.run).toEqual(['npm', 'i', '-g', '--prefix', '__PNPM_TOOLCHAIN__', 'pnpm@10'])
+    expect(toolchain?.note).toMatch(/approve/)
+  })
+
+  it('pins the pnpm major that was measured when it has to install one', () => {
+    const steps = planSteps({ nodeMajor: 22, hasPnpm: false, hasDsh: true, source: { kind: 'npm' } })
+    expect(steps.find((step) => step.id === 'pnpm')?.run?.join(' ')).toContain('pnpm@10')
+  })
+
   it('adds one step per package, both of them', () => {
     const steps = planSteps({ nodeMajor: 22, hasPnpm: true, hasDsh: true, source: { kind: 'npm' } })
     expect(ids(steps).filter((id) => id.startsWith('add:'))).toEqual(['add:agent-cron-dashboard', 'add:dsh-forge-gitcode'])
@@ -43,7 +59,7 @@ describe('bootstrap: install order', () => {
   it('installs the dsh platform package, not the shell that shares the name', () => {
     const steps = planSteps({ nodeMajor: 22, hasPnpm: true, hasDsh: false, source: { kind: 'npm' } })
     const dsh = steps.find((step) => step.id === 'dsh')
-    expect(dsh?.run?.[1]).toContain(`${DSH_PACKAGE}@latest`)
+    expect((dsh?.run ?? []).join(' ')).toContain(`${DSH_PACKAGE}@latest`)
     expect(DSH_PACKAGE.startsWith('@deepseek-ai/')).toBe(true)
   })
 
@@ -70,6 +86,11 @@ describe('bootstrap: source forms', () => {
     expect(tarballFor('/pkg', 'agent-cron-dashboard', available)).toBe('/pkg/agent-cron-dashboard-0.2.1.tgz')
     expect(tarballFor('/pkg', 'dsh-forge-gitcode', available)).toBe('/pkg/dsh-forge-gitcode-0.2.1.tgz')
     expect(() => tarballFor('/pkg', 'missing-pkg', available)).toThrow(/no missing-pkg-/)
+  })
+
+  it('prints a resolvable pattern when the directory is not listed yet', () => {
+    const args = pluginAddArgs({ kind: 'tarball', path: '/pkg' }, 'agent-cron-dashboard')
+    expect(args[args.length - 1]).toBe('/pkg/agent-cron-dashboard-*.tgz')
   })
 
   it('joins the directory when a tarball set is passed as a folder', () => {
@@ -108,9 +129,10 @@ describe('bootstrap: the config it writes', () => {
     expect(patch).not.toMatch(/token\s*:\s*\S/)
   })
 
-  it('watches a public repo so a fresh machine shows data without credentials', () => {
+  it('watches a public repo and names the token variable without holding one', () => {
     expect(patch).toContain('platform: github')
-    expect(patch).toContain('https://github.com/octocat/Hello-World')
+    expect(patch).toContain('https://github.com/slamdunk111/agent-cron-dashboard')
+    expect(patch).toContain('tokenEnv: GITHUB_TOKEN')
     expect(patch).not.toContain('withFleet')
   })
 
@@ -130,5 +152,47 @@ describe('bootstrap: dry run', () => {
     expect(output).toContain('add:agent-cron-dashboard')
     expect(output).toContain('add:dsh-forge-gitcode')
     expect(output).toContain('dsh --profile demo web')
+  })
+})
+
+describe('bootstrap: arguments', () => {
+  it('says what --patch expects instead of "file not found: undefined"', () => {
+    expect(() => parseArgs(['--patch'])).toThrow(/needs a file path/)
+  })
+
+  it('still accepts a real path after --patch', () => {
+    expect(parseArgs(['--patch', './x.yml']).patch).toBe('./x.yml')
+  })
+})
+
+describe('bootstrap: started through a symlinked path', () => {
+  it('still runs (macOS /tmp is a symlink to /private/tmp)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bootstrap-link-'))
+    const link = join(dir, 'bootstrap.mjs')
+    symlinkSync(resolve(import.meta.dirname, '../scripts/bootstrap.mjs'), link)
+    const output = execFileSync(process.execPath, [link, '--help'], { encoding: 'utf8' })
+    expect(output).toContain('usage:')
+  })
+})
+
+describe('bootstrap: a row in --dump-config is not proof the code landed', () => {
+  it('checks the package file itself before saying done', () => {
+    const source = readFileSync(resolve(import.meta.dirname, '../scripts/bootstrap.mjs'), 'utf8')
+    expect(source).toContain("'node_modules', name, 'index.js'")
+    expect(source).toContain('installed but not on disk')
+  })
+})
+
+describe('bootstrap: the way back out', () => {
+  it('names the pinned pnpm when one was installed', () => {
+    const hint = uninstallHint({ profile: 'workbench', pinnedBin: '/Users/me/.dsh/.tools/pnpm10/bin' })
+    expect(hint).toContain('PATH="/Users/me/.dsh/.tools/pnpm10/bin:$PATH"')
+    expect(hint).toContain('dsh plugin --profile workbench remove agent-cron-dashboard dsh-forge-gitcode')
+  })
+
+  it('stays plain when the machine had pnpm 10 all along', () => {
+    const hint = uninstallHint({ profile: 'workbench' })
+    expect(hint.startsWith('to remove it later: dsh plugin')).toBe(true)
+    expect(hint).not.toContain('PATH=')
   })
 })

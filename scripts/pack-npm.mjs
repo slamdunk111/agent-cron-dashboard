@@ -19,9 +19,15 @@
  * Usage:
  *   node scripts/pack-npm.mjs                 # build + materialise the dirs
  *   node scripts/pack-npm.mjs --pack          # ... and `npm pack` each one
- *   node scripts/pack-npm.mjs --publish       # ... and `npm publish` each one
+ *   node scripts/pack-npm.mjs --publish       # ... gate on a clean container, then `npm publish`
+ *
+ * `--publish` refuses to publish until `scripts/release-gate.mjs` has installed
+ * these same tarballs on a fresh container and seen the board boot. `--skip-gate`
+ * exists for an emergency and prints what you just skipped.
  */
 import { execFileSync } from 'node:child_process'
+import { isMain } from './is-main.mjs'
+import { runGate } from './release-gate.mjs'
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,6 +88,22 @@ function main() {
     console.log(`materialised ${source.name}@${source.version} -> ${out.slice(root.length + 1)}`)
   }
 
+  if (mode === 'publish') {
+    const skip = process.argv.includes('--skip-gate')
+    if (skip) {
+      console.log('WARNING: --skip-gate — publishing without installing the tarballs on a clean machine')
+    } else {
+      console.log('release gate: installing these tarballs on a clean container first')
+      // Both legs or nothing: the container covers Linux, the Mac covers the
+      // pnpm/symlink class of bugs that only shows up on macOS.
+      const verdict = runGate({ dirs: built, requireMac: true })
+      if (!verdict.ok) {
+        console.error('release gate failed; nothing was published')
+        process.exit(1)
+      }
+    }
+  }
+
   if (mode !== 'materialise') {
     for (const dir of built) {
       const args = mode === 'pack' ? ['pack', '--silent'] : ['publish', '--access', 'public']
@@ -95,4 +117,4 @@ function main() {
 
 // Imported by test/pack-manifest.test.ts for the pure manifest; only the CLI
 // invocation builds and copies.
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
+if (isMain(import.meta.url)) main()

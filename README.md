@@ -86,7 +86,7 @@ node scripts/bootstrap.mjs --profile workbench --dry-run  # 只看它打算跑�
 
 ## 5 分钟打样
 
-不填任何 token，先用公开仓把链路跑通：
+不用改配置，先用本项目自己的公开仓把链路跑通：
 
 ```bash
 corepack pnpm install && pnpm build
@@ -94,7 +94,7 @@ node scripts/bootstrap.mjs --profile demo --source dir:build/packages --demo
 dsh --profile demo web
 ```
 
-第一次启动的日志里，`storage domains opened (11)` 说明插件本体起来了，`poll platform=github ok=true` 说明采集真打到 GitHub 了，`p5 idle: withFleet=false` 说明巡检没开（demo 没填机器）。完整走查、真实日志、以及「这一步证明不了什么」都在 [`docs/demo.md`](docs/demo.md)。
+第一次启动的日志里，`storage domains opened (11)` 说明插件本体起来了，`identity github state=up` 说明身份认出来了（不需要装 `gh`），`poll platform=github ok=true considered=43` 说明采集真打到 GitHub 了，`p5 idle: withFleet=false` 说明巡检没开（demo 没填机器）。匿名每小时只有 60 次，跑两次就会看见 403，`export GITHUB_TOKEN=...` 即解。完整走查、真实日志、以及「这一步证明不了什么」都在 [`docs/demo.md`](docs/demo.md)。
 
 ![工作台结构](docs/img/workbench-layout.svg)
 
@@ -110,6 +110,22 @@ dsh --profile demo web
 | install bundle | `build/packages/<name>`（`main: ./index.js`） | `install_bundle` 激活成功（G1 E2E 实测） |
 
 npm 包由 `node scripts/pack-npm.mjs`（`--pack` / `--publish`）从 `build/` 产出，和 `install_bundle` 用的是同一份 esbuild 产物，所以两条路不会跑偏。
+
+### 发布前必须过闸门（两条腿）
+
+`--publish` 会先跑 `scripts/release-gate.mjs`，把和真要发的一模一样的 tarball 真装两遍：
+
+- **Linux 干净容器**：`bootstrap --demo` 装 → `dsh web` 起 60 秒 → 读日志。装不上、探针丢了、缺 `gh`、pnpm 缺 peer，命中一条就 `exit 1`。
+- **macOS 真机**（`scripts/gate-macos.sh`）：一次性 `$HOME` 里装 dsh、装两个包、起 45 秒、按原 pnpm 卸干净，再核对真实 `~/.dsh` 一个字节没动。pnpm 11/12 装出空壳、`/tmp` 软链导致脚本静默退出这类问题只有这条腿抓得到。
+
+```bash
+export RELEASE_GATE_HOST=<能跑 docker 的机器 ssh 别名>
+export RELEASE_GATE_MAC_HOST=<macOS 的 ssh 别名>
+node scripts/pack-npm.mjs --publish              # 先过闸门，再 npm publish
+node scripts/release-gate.mjs --dry-run          # 只看它打算干什么
+```
+
+完整流程、判定规则、绕过与回滚都写在 [`docs/release.md`](docs/release.md)。`--skip-gate` 只在真出事时用，会打一行警告。
 
 ## 两个发布包
 
