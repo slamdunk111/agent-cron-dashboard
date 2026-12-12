@@ -14,6 +14,7 @@ import {
   pluginAddArgs,
   renderProfilePatch,
   tarballFor,
+  uninstallHint,
 } from '../scripts/bootstrap.mjs'
 
 /**
@@ -179,5 +180,19 @@ describe('bootstrap: a row in --dump-config is not proof the code landed', () =>
     const source = readFileSync(resolve(import.meta.dirname, '../scripts/bootstrap.mjs'), 'utf8')
     expect(source).toContain("'node_modules', name, 'index.js'")
     expect(source).toContain('installed but not on disk')
+  })
+})
+
+describe('bootstrap: the way back out', () => {
+  it('names the pinned pnpm when one was installed', () => {
+    const hint = uninstallHint({ profile: 'workbench', pinnedBin: '/Users/me/.dsh/.tools/pnpm10/bin' })
+    expect(hint).toContain('PATH="/Users/me/.dsh/.tools/pnpm10/bin:$PATH"')
+    expect(hint).toContain('dsh plugin --profile workbench remove agent-cron-dashboard dsh-forge-gitcode')
+  })
+
+  it('stays plain when the machine had pnpm 10 all along', () => {
+    const hint = uninstallHint({ profile: 'workbench' })
+    expect(hint.startsWith('to remove it later: dsh plugin')).toBe(true)
+    expect(hint).not.toContain('PATH=')
   })
 })

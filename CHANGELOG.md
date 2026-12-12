@@ -18,6 +18,8 @@ All notable changes to this repository. The format follows Keep a Changelog, and
 ### Fixed
 
 - **pnpm 11/12 装出来的 profile 是半条命**。它把 tarball 依赖挂在 “awaiting approval”，`--dump-config` 两行都在席，`node_modules/` 却是空的，`dsh web` 起不来（`Cannot find module .../index.js`）。macOS + pnpm 12.18.0 实测复现。现在检测到 pnpm 11+ 就在 `~/.dsh/.tools/pnpm10` 旁装一套 pnpm 10 并让 profile 走它；装完再核对 `node_modules/<name>/index.js` 是否真在盘上。
+- **闸门自己先死了一回：只把 `bootstrap.mjs` 拷进容器，漏了它 `import` 的 `is-main.mjs`**。第一次在远程构建机上真跑就是 `Cannot find module '/opt/tools/is-main.mjs'`。现在 `toolsetFor()` 顺着相对 `import` 递归收齐整套脚本再拷，容器缺哪个都跑不起来之前先在这里报。
+- **装得上、卸不掉**。profile 是用钉住的 pnpm 10 装的，用户拿 pnpm 12 跑 `dsh plugin remove` 会撞 `node_modules was installed with a different major version of pnpm`，包删不掉、行还在席上（macOS 实测）。bootstrap 装完最后一行现在直接打出带 PATH 的卸载命令，`docs/install.md` 也补了「卸干净」一节和两条确认命令。
 - **从 `/tmp` 这类软链路径启动脚本会静默退出 0**。macOS 的 `/tmp` 是 `/private/tmp` 的软链，`resolve(argv[1]) === fileURLToPath(import.meta.url)` 永远不等，`bootstrap.mjs` 一行不打印就返回 0。改成两侧 `realpath` 比较（`scripts/is-main.mjs`），并加一条软链启动的用例。
 - **干净机器不再需要 `gh` CLI**。PR 详情以前没有 token 就走 `gh api`，容器 / 新机器上逐条打 `unavailable: spawn gh ENOENT`，PR 页整块降级。现在统一走 HTTPS（`fetchGithubRunner(token?)`），token 可选、匿名也能跑。
 - **评论翻页不再把「评论被删」当平台故障**。`comments` 计数过期时最后一页是空的，旧代码直接判 `unavailable`，一个 issue 就能让整轮 `poll ok=false`。现在退一页重读，仍空就记「没有最后一条」，不编造、不标红。

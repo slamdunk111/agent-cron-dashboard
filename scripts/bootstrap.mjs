@@ -152,6 +152,19 @@ function has(binary) {
   }
 }
 
+/**
+ * The line users need later, when they want the profile gone. It names the
+ * pinned pnpm explicitly because a profile installed with pnpm 10 cannot be
+ * `remove`d by pnpm 12: pnpm refuses with "node_modules was installed with a
+ * different major version". Measured on macOS (pnpm 12.18.0 + pnpm 10.34.10).
+ * @param {{ profile: string, pinnedBin?: string }} options
+ * @returns {string} one shell line, ready to paste
+ */
+export function uninstallHint({ profile, pinnedBin }) {
+  const prefix = pinnedBin === undefined ? '' : `PATH="${pinnedBin}:$PATH" `
+  return `to remove it later: ${prefix}dsh plugin --profile ${profile} remove ${PACKAGES.join(' ')}`
+}
+
 function run(argv, dryRun, env) {
   const line = argv.join(' ')
   console.log(`  $ ${line}`)
@@ -229,6 +242,10 @@ function main(argv) {
 
   console.log('')
   console.log(`next: dsh --profile ${options.profile} web`)
+  if (!options.dryRun) {
+    // Same pnpm the install used, or `remove` fails on a store-major mismatch.
+    console.log(uninstallHint({ profile: options.profile, pinnedBin: existsSync(pnpmToolchain) ? join(pnpmToolchain, 'bin') : undefined }))
+  }
   if (wantsPatch && !options.dryRun) {
     if (process.env.GITHUB_TOKEN === undefined || process.env.GITHUB_TOKEN === '') {
       console.log('demo watches slamdunk111/agent-cron-dashboard anonymously: GitHub allows 60 requests/hour per IP, so a couple of boots can hit "HTTP 403 remaining 0".')

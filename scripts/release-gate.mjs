@@ -98,6 +98,30 @@ function ssh(host, extraArgs, command, input) {
   })
 }
 
+/**
+ * The bootstrap entry plus every local module it pulls in, transitively. The
+ * container only gets what this returns, so a new `import './x.mjs'` inside
+ * bootstrap must show up here or the gate dies with ERR_MODULE_NOT_FOUND —
+ * which is what happened the first time this gate ran after `is-main.mjs`
+ * was extracted.
+ * @param {string} entry absolute path of the entry script
+ * @returns {string[]} absolute paths, entry first, no duplicates
+ */
+export function toolsetFor(entry) {
+  const seen = new Set()
+  const walk = (file) => {
+    const abs = resolve(file)
+    if (seen.has(abs)) return
+    seen.add(abs)
+    for (const match of readFileSync(abs, 'utf8').matchAll(/from\s+['"]\.\/([^'"]+)['"]/g)) {
+      const next = resolve(abs, '..', match[1])
+      if (existsSync(next)) walk(next)
+    }
+  }
+  walk(entry)
+  return [...seen]
+}
+
 /** Push one local file onto the host through ssh's stdin (no scp, no quoting games). */
 function pushFile(host, extraArgs, localPath, remotePath) {
   ssh(host, extraArgs, `mkdir -p "$(dirname '${remotePath}')" && cat > '${remotePath}'`, readFileSync(localPath))
@@ -128,11 +152,13 @@ export function runGate(options = {}) {
     log(`host ${host}, image ${image}, container ${container}`)
     ssh(host, extraArgs, `docker rm -f ${container} >/dev/null 2>&1; rm -rf /tmp/release-gate; mkdir -p /tmp/release-gate; true`)
     for (const tgz of tarballs) pushFile(host, extraArgs, tgz, `/tmp/release-gate/${basename(tgz)}`)
-    pushFile(host, extraArgs, resolve(root, 'scripts/bootstrap.mjs'), '/tmp/release-gate/bootstrap.mjs')
+    const tools = toolsetFor(resolve(root, 'scripts/bootstrap.mjs'))
+    for (const tool of tools) pushFile(host, extraArgs, tool, `/tmp/release-gate/${basename(tool)}`)
+    log(`shipping bootstrap + ${String(tools.length - 1)} local module(s): ${tools.map((tool) => basename(tool)).join(', ')}`)
 
     ssh(host, extraArgs, `docker run -d --name ${container} ${image} sleep infinity >/dev/null && docker exec ${container} mkdir -p /opt/pkgs /opt/tools`)
     for (const tgz of tarballs) ssh(host, extraArgs, `docker cp /tmp/release-gate/${basename(tgz)} ${container}:/opt/pkgs/`)
-    ssh(host, extraArgs, `docker cp /tmp/release-gate/bootstrap.mjs ${container}:/opt/tools/bootstrap.mjs`)
+    for (const tool of tools) ssh(host, extraArgs, `docker cp /tmp/release-gate/${basename(tool)} ${container}:/opt/tools/${basename(tool)}`)
 
     log('installing with bootstrap --demo (the part that has to survive)')
     const installLog = ssh(host, extraArgs, `docker exec ${container} sh -c "node /opt/tools/bootstrap.mjs --profile gate --source tarball:/opt/pkgs --demo 2>&1"`)
@@ -153,7 +179,8 @@ export function runGate(options = {}) {
     log('gate passed: install, profile, boot and poll all clean on a fresh container')
     return { ...verdict, installLog, dumpConfig, bootLog }
   } finally {
-    if (options.keep !== true) ssh(host, extraArgs, `docker rm -f ${container} >/dev/null 2>&1; true`)
+    // Tarballs of an unreleased version should not sit around on the build host.
+    if (options.keep !== true) ssh(host, extraArgs, `docker rm -f ${container} >/dev/null 2>&1; rm -rf /tmp/release-gate; true`)
   }
 }
 

@@ -8,6 +8,8 @@ export declare function judgeGate(captured: { installLog: string; dumpConfig: st
   problems: string[]
 }
 
+export declare function toolsetFor(entry: string): string[]
+
 export declare function packDir(dir: string): string
 
 export declare function runGate(options?: {

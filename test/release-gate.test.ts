@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { FORBIDDEN, judgeGate, REQUIRED_BOOT } from '../scripts/release-gate.mjs'
+import { FORBIDDEN, judgeGate, REQUIRED_BOOT, toolsetFor } from '../scripts/release-gate.mjs'
 
 /**
  * The gate exists because 0.2.0 and 0.2.1 both shipped a package nobody had
@@ -130,6 +130,24 @@ describe('release gate: it is wired in front of npm publish', () => {
   it('boots long enough for one poll cycle to print', () => {
     const gate = readFileSync(resolve(import.meta.dirname, '../scripts/release-gate.mjs'), 'utf8')
     expect(gate).toContain('bootSeconds ?? 60')
+    expect(gate).toContain('rm -rf /tmp/release-gate')
     expect(REQUIRED_BOOT).toContain('poll platform=github')
+  })
+})
+
+describe('release gate: the container gets the whole toolset, not just the entry', () => {
+  const entry = resolve(import.meta.dirname, '../scripts/bootstrap.mjs')
+
+  it('ships the entry first, then every local module it imports', () => {
+    const tools = toolsetFor(entry).map((tool) => tool.split('/').pop())
+    expect(tools[0]).toBe('bootstrap.mjs')
+    // The gate died on exactly this: bootstrap imports is-main.mjs, the
+    // container only had bootstrap.mjs, and node shouted ERR_MODULE_NOT_FOUND.
+    expect(tools).toContain('is-main.mjs')
+  })
+
+  it('never ships a file twice', () => {
+    const tools = toolsetFor(entry)
+    expect(new Set(tools).size).toBe(tools.length)
   })
 })

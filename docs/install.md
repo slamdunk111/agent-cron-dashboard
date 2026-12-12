@@ -109,3 +109,20 @@ Run "pnpm approve" to review the packages awaiting approval.
 | `p9: the agent-status probe asset is missing` | 包里缺探针脚本 | 0.2.0 的 npm 包就是这样，升到 0.2.1 |
 | `identity gitcode state=down` | 没配 GitCode 令牌 | 设 `GITCODE_TOKEN` 并在 `identities` 里加一行 |
 | `no LLM service is mounted` | profile 没配模型 | 分析结果会停在 pending，采集本身不受影响 |
+
+## 卸干净（别留 profile 目录）
+
+装的时候如果 pnpm 是 11/12，bootstrap 会替你装一套 pnpm 10 放在 `~/.dsh/.tools/pnpm10`。**卸载也得用它**，否则 `dsh plugin remove` 会报 `node_modules was installed with a different major version of pnpm`，包删不掉、行还留在席上——macOS 上实测过。
+
+```bash
+# 有钉住的 pnpm 10（pnpm 11/12 的机器）
+PATH="$HOME/.dsh/.tools/pnpm10/bin:$PATH" \
+  dsh plugin --profile workbench remove agent-cron-dashboard dsh-forge-gitcode
+
+# 本来就是 pnpm 10 的机器，直接
+dsh plugin --profile workbench remove agent-cron-dashboard dsh-forge-gitcode
+```
+
+bootstrap 装完最后一行会直接把这条命令打出来，连 PATH 一起，照抄即可。
+
+确认干净的两条命令：`dsh --profile workbench --dump-config | grep -cE 'agent-cron-dashboard|dsh-forge-gitcode'` 应该是 `0`，`ls ~/.dsh/profiles/workbench/node_modules` 应该是空的。要连 profile 一起清掉，`rm -rf ~/.dsh/profiles/workbench` 即可，storage 在 `~/.dsh/storages` 下，不动它就只是留了个空壳。

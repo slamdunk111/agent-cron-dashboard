@@ -17,6 +17,7 @@ export declare function planSteps(input: { nodeMajor: number; hasPnpm: boolean; 
 export declare function pluginAddArgs(source: Source, name: string, available?: readonly string[]): string[]
 export declare function tarballFor(dir: string, name: string, available: readonly string[]): string
 export declare function renderProfilePatch(input?: { login?: string; repo?: string; withFleet?: boolean }): string
+export declare function uninstallHint(input: { profile: string; pinnedBin?: string }): string
 export declare function parseSource(spec: string): Source
 export declare function parseArgs(argv: string[]): {
   profile: string
