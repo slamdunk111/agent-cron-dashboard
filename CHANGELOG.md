@@ -2,6 +2,14 @@
 
 All notable changes to this repository. The format follows Keep a Changelog, and versions use SemVer.
 
+## 0.2.3 — 2026-12-13
+
+又是只动文档的一版。0.2.2 的包能装，但 npm 页面上那份说明还是老的，有人装完发现页面全空，不知道缺什么。这次把依赖写进包内 README，跟着包走。
+
+### Fixed
+
+- **包内 README 开头补依赖前置**。先讲明白这个插件自己不产数据：定时任务栏要有 Hermes 在跑（或等价的 `jiuwenswarm-local` / `ssh-sqlite`），作战 · 全景要有 OMO Master Harness 落主控台账和 `.omo`，只有社区那两栏是插件自己去 GitHub / GitCode 拉的。缺哪块就少哪栏，不报错，是空的。原来那张「装完还是空的」表格并进这一节，不再重复讲两遍。
+
 ## 0.2.2 — 2026-12-12
 
 只动文档和版本号，代码没改。0.2.1 的包里入口、探针、pnpm 那些都修好了，但 npm 页面上的说明还是旧的，等于修好了没人知道。
