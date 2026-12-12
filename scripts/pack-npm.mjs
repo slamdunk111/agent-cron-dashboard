@@ -26,10 +26,12 @@
  * exists for an emergency and prints what you just skipped.
  */
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { isMain } from './is-main.mjs'
 import { runGate } from './release-gate.mjs'
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -70,6 +72,39 @@ export function publishBlocker({ whoami, alreadyPublished = [], registry = REGIS
     return `${alreadyPublished.join(', ')} 已经挂在 ${registry} 上了，改版本号再发`
   }
   return null
+}
+
+/**
+ * What the registry served back, not what we believe we uploaded.
+ *
+ * A publish can return 0 while the page keeps whatever the previous version
+ * shipped — 0.2.2 went out exactly that way: new README in the repo, old
+ * README inside the tarball, npm page unchanged, nobody noticed until a user
+ * opened it. "Published" is not "in effect"; this compares the tarball the
+ * registry hands back with the one just packed.
+ */
+export async function verifyPublished(dir, registry = REGISTRY) {
+  const { name, version } = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'))
+  const base = registry.replace(/\/$/, '')
+  const doc = await fetch(`${base}/${name}/${version}`, { headers: { accept: 'application/json' } })
+  if (!doc.ok) throw new Error(`${name}@${version}: registry answered ${doc.status}`)
+  const document = await doc.json()
+  const tarball = document?.dist?.tarball
+  if (!tarball) throw new Error(`${name}@${version}: registry document has no dist.tarball`)
+  const download = await fetch(tarball)
+  if (!download.ok) throw new Error(`${name}@${version}: tarball download answered ${download.status}`)
+  const scratch = mkdtempSync(join(tmpdir(), 'acd-verify-'))
+  try {
+    writeFileSync(join(scratch, 'p.tgz'), Buffer.from(await download.arrayBuffer()))
+    const published = execFileSync('tar', ['xzOf', join(scratch, 'p.tgz'), 'package/README.md'], { encoding: 'utf8' })
+    const digest = (text) => createHash('sha256').update(text).digest('hex')
+    if (digest(published) !== digest(readFileSync(resolve(dir, 'README.md'), 'utf8'))) {
+      throw new Error(`${name}@${version}: the registry README is not the one we packed — 发上去了，但页面上还是旧的`)
+    }
+    console.log(`verified ${name}@${version}: registry tarball README matches what we packed`)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 }
 
 function probeWhoami(registry) {
@@ -117,7 +152,7 @@ export function publishManifest(source, bundleManifest, files) {
   return manifest
 }
 
-function main() {
+async function main() {
   const mode = process.argv.includes('--publish') ? 'publish' : process.argv.includes('--pack') ? 'pack' : 'materialise'
   execFileSync(process.execPath, [resolve(here, 'build-bundles.mjs')], { stdio: 'inherit' })
 
@@ -170,9 +205,14 @@ function main() {
     }
   }
 
+  if (mode === 'publish') {
+    for (const dir of built) await verifyPublished(dir, registry)
+    console.log('publish verified: the registry is serving the tarballs we just packed')
+  }
+
   if (mode === 'materialise') console.log('next: node scripts/pack-npm.mjs --pack  (or --publish)')
 }
 
 // Imported by test/pack-manifest.test.ts for the pure manifest; only the CLI
 // invocation builds and copies.
-if (isMain(import.meta.url)) main()
+if (isMain(import.meta.url)) await main()

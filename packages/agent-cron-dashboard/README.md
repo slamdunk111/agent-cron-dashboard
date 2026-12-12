@@ -4,6 +4,20 @@ dsh（DeepSeek Harness）工作台插件。把三件事收进一个 Web 页面�
 
 Node.js ≥ 22 ｜ dsh `>=0.2.2-rc.1 <0.3` ｜ MIT
 
+## 装之前先明白：数据不在这个插件里
+
+它只是一张页面，把别处已经在跑的东西读出来。下面三块各有主人，缺一个就少一栏，不会报错，就是空的。
+
+定时任务那一栏，读的是机器上真在跑的任务系统，最直接的是 Hermes。Hermes 把任务定义和运行记录落在 `~/.hermes/` 下，插件 ssh 过去读 `cron/jobs.json`，再要 `state.db`（或 `executions.db`）和 `logs/errors.log` 才拿得到失败原因。机器上没有 Hermes，或者 `fleet[]` 里一个都没配，这栏就是空板，启动日志会写 `p5 ready: 0 fleet source(s)`。`jiuwenswarm-local`、`ssh-sqlite` 也是一回事：先有任务系统，才有这一栏。
+
+作战 · 全景画的是批处理走到哪一步，数据来自 **OMO Master Harness** 落盘的东西：`~/project/report/*主控台账*.md` 和 `~/.omo/agent/**`。没装这套 harness，或者没有按同一套约定在跑编排 skill，它不会替你编一张图，只会显示「没台账」。harness 底下那些 skill 也要装齐，缺一环就少一个阶段。
+
+社区那两栏是插件自己去 GitHub / GitCode 拉的，配好 `identities` 和 `watch.repos` 就有。
+
+一句话：先让 Hermes 和 OMO Master Harness 跑起来，再来看这面板有没有内容。
+
+两个容易踩的坑：探针从远端账号的 `~` 开始扫，项目挂在家目录外，一个文件都读不到；只读到 `jobs.json` 时，详情页只有任务名和排期，运行记录和失败原因得靠 `state.db`（或 `executions.db`）加 `errors.log`。
+
 ## 安装
 
 ```bash
@@ -39,18 +53,6 @@ pnpm 11/12 会对 tarball 依赖要求 `pnpm approve`，`--dump-config` 里行�
 ```
 
 字段全集在随包 `config.schema.json`。`identities` / `watch.repos` / `fleet` 不填，插件就是挂着的，采集不启动。
-
-## 装完还是空的？因为两栏数据不是它自己产的
-
-工作台五栏，只有社区那两栏是插件抓的。
-
-| 页面 | 数据从哪来 | 缺了会怎样 |
-|---|---|---|
-| 社区 · PR / 社区 · Issue | 自己轮询 GitHub / GitCode | 配 `identities` + `watch.repos` |
-| 巡检作战指挥仓 / 巡检任务详情 | 机器上已经在跑的任务系统，插件只读不写 | `fleet[]` 至少接一个：`hermes-ssh`、`jiuwenswarm-local`、`ssh-sqlite`；不接就是空板，启动日志写 `p5 ready: 0 fleet source(s)` |
-| 作战 · 全景 | 目标机的工程痕迹：`~/project/report/*主控台账*.md`、`~/.omo/agent/**` | 那台机得跑着 **OMO Master Harness**（或按同一套约定落盘的编排 skill），否则只会显示「没台账」 |
-
-两个容易踩的：探针从远端账号的 `~` 开始扫，项目挂在家目录外就一个文件都读不到；只读到 Hermes 的 `jobs.json` 时，详情页只有任务名和排期，运行记录和失败原因要 `state.db`（或 `executions.db`）加 `errors.log`。
 
 ## 文档
 
