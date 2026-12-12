@@ -84,6 +84,87 @@ node scripts/bootstrap.mjs --profile workbench --demo
 
 字段全集见包内 `config.schema.json`。三种数据源各自独立：不填 `watch.repos` 就没有社区看板，不填 `fleet` 就没有巡检，互不影响。
 
+## 三块数据从哪来（这条不搞清，装完就是一整块空板）
+
+工作台五栏，只有社区那两栏是插件自己抓的；巡检和全景读的是你机器上已有的账。账不在，栏就空着。
+
+### 一、社区 PR / Issue：自带
+
+配 `identities` 和 `watch.repos` 就有。token 可选，公开仓匿名也能读，只是每小时 60 次容易见底。
+
+### 二、定时任务：外接，至少接一个
+
+插件不带调度器，只读任务系统的账本。四类源，按你手上有什么挑：
+
+```yaml
+- id: workbench
+  config:
+    withFleet: true
+    fleet:
+      # A. 远端 Hermes，最常见的一类
+      - id: task-host
+        kind: hermes-ssh
+        ssh:
+          host: task-host                     # ~/.ssh/config 别名
+          # 不是默认 ~/.hermes 布局时才补下面几行
+          # jobsJson: /path/to/.hermes/cron/jobs.json
+          # dbPath: /path/to/.hermes/state.db
+          # errorsLog: /path/to/.hermes/logs/errors.log
+          # layout: executions              # 新版把运行记录放 cron/executions.db
+
+      # B. 本机装了 jiuwenswarm
+      - id: local-swarm
+        kind: jiuwenswarm-local
+        paths:
+          state: /path/to/jiuwenswarm        # 里面要有 agent/home/cron_jobs.json
+
+      # C. 你自己的 sqlite 任务表
+      - id: my-scheduler
+        kind: ssh-sqlite
+        ssh:
+          host: task-host
+          dbPath: /path/to/jobs.db
+        query: SELECT id, name, schedule, last_status FROM jobs
+
+      # D. 只想要会话、协同和全景（这一类不提供定时任务）
+      - id: agent-host
+        kind: agent-status-ssh
+        ssh:
+          host: agent-host
+```
+
+几个会踩的点：
+
+- `ssh-sqlite` 的 `query` 是必填的**任务列表**查询；运行记录、错误流分别用 `runsQuery`、`errorsQuery` 补，`jobsQuery` 用于任务列表换一种取法。
+- 所有 SQL 只认单条 `SELECT`。`INSERT` / `UPDATE` / `DELETE` / `PRAGMA` / `ATTACH` 在配置校验阶段就被拒，跑不到适配器里。
+- `agent-status-ssh` 只接受 `ssh.host` 和 `ssh.sshOptions`，塞 `dbPath`、`jobsJson`、`query` 会被点名拒掉——探针自己决定读什么。
+- 凭据一律写环境变量名，不写字面值。
+
+接上以后启动日志会有 `p5 ready: N fleet source(s)`。N 是你启用的源数，写 `0` 就是一条都没接上，两栏保持空。
+
+### 三、作战 · 全景：画的是已经发生的事
+
+这条的第一前提不是 ssh，是**目标机上跑着 OMO Master Harness**（或按同一套约定落盘的等价编排 skill）。六步状态机本来就是这套 harness 的纪律：它写 plan、跑双精度、送外审、下发实施、收批报告、提 PR，每一步在盘上留一份东西，插件才有得画。没这套 skill，装完只是挂了个显示器。
+
+那条六步状态机（写 plan → 双精度 → 外审 → 实施 → 批报告 → 提 PR）从目标机器的工程痕迹里投影出来。要有东西看，那台机上得留下这些：
+
+| 文件 | 给页面什么 |
+|---|---|
+| `~/project/report/*主控台账*.md` | 六段状态的唯一来源，harness 每批写一张 |
+| `~/.omo/agent/projects/*/senpi-task/tasks/*.json` | 装配员（worker）在干什么，主控到 worker 的连线靠 `parent_session_id` |
+| `~/.omo/agent/rpc/shards/*.meta.json` | 主控会话分片；缺了 worker 会掉成孤点 |
+| `~/.omo/agent/sessions/*/*.jsonl` | 会话停在哪、最后说了什么 |
+| `~/project/*/.omo/evidence/*/steps.json` | 还挂着的 running 步和真实耗时，台账没写时靠它标「在飞」 |
+| 远端 `python3` + ssh 免密 | 探针执行的前提，只读不写 |
+
+**探针从远端账号的 `~` 开始扫。** 项目放在家目录之外（比如挂到 `/data/...`），上面这些一个都读不到，全景恒空。要么把项目放家目录下，要么在家目录里建软链指过去。
+
+没有台账的机器会退一步：读 `~/project/report/` 下的启动提示词、质量报告、交接文档（48 小时内，最多 5 个），拼出一条标着 `inferred` 的推断批次，只列文件、不画六步。什么都没有，那栏显示「没台账，48 小时里也没有落下的产物」。
+
+会话和协同那两块另算：探针还读远端 `~/.omo/agent/sessions/**/*.jsonl`、opencode 的 `~/.local/share/opencode/opencode.db`、zcode 的 `~/.zcode/cli/db/db.sqlite`。这几个 CLI 一个都没用过，那两块就只剩进程行，六步和台账不受影响。
+
+这套东西是观测，不是模拟。harness 不跑、不落这些文件，页面就没有内容，插件也不会替你编一段进度出来。
+
 ## pnpm 11/12：别信 “Packages awaiting approval”，它会装出半条命
 
 pnpm 11/12 对 tarball 依赖加了供应链审批。装的时候会看到：
@@ -106,6 +187,8 @@ Run "pnpm approve" to review the packages awaiting approval.
 |---|---|---|
 | `p2 idle: identities[] or watch.repos[] is empty` | 没有仓库可看 | 填 `watch.repos` |
 | `p5 idle: withFleet=false` | 巡检没开 | 配置加 `withFleet: true` 和 `fleet[]` |
+| `p5 ready: 0 fleet source(s)` | 巡检开了，但一条源都没接 | 至少接一个任务源（见上一节），否则定时任务两栏必然空 |
+| `digest cron skipped` | 宿主没给 cron 服务，日摘要挂不上 | 每天那封摘要不会自己发；采集和页面不受影响 |
 | `p9: the agent-status probe asset is missing` | 包里缺探针脚本 | 0.2.0 的 npm 包就是这样，升到 0.2.1 |
 | `identity gitcode state=down` | 没配 GitCode 令牌 | 设 `GITCODE_TOKEN` 并在 `identities` 里加一行 |
 | `no LLM service is mounted` | profile 没配模型 | 分析结果会停在 pending，采集本身不受影响 |
