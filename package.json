@@ -1,6 +1,6 @@
 {
   "name": "agent-cron-dashboard-workspace",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "Monorepo for the dsh personal workbench: community PR/issue watch + fleet cron monitoring.",

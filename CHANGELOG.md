@@ -2,6 +2,16 @@
 
 All notable changes to this repository. The format follows Keep a Changelog, and versions use SemVer.
 
+## 0.2.2 — 2026-12-12
+
+只动文档和版本号，代码没改。0.2.1 的包里入口、探针、pnpm 那些都修好了，但 npm 页面上的说明还是旧的，等于修好了没人知道。
+
+### Fixed
+
+- **主包 README 换掉**。原来那份是 P0–P7 的开发笔记（「P2-P7 逐节补齐采集、分析、通知与 UI」），npm 用户打开只看到内部进度，不知道这插件能干什么、装完为什么没数据。现在从定位、安装、最小配置讲到三块数据各自的来源，写清定时任务栏不接源就是空、作战全景得目标机跑着 OMO Master Harness 并落主控台账和 `.omo`，探针又只从远端 `~` 扫。
+- **forge 包 README 里那句「npm tarball 无法加载」删了**。0.2.1 起 npm 包就是构建好的 `index.js`，那句话已经过期，会把人劝去走本地构建。安装段改成直接 `dsh plugin add dsh-forge-gitcode`。
+- 两个包的 README 都补了 pnpm 11/12 会挂 tarball 审批的提醒，和「凭据只写环境变量名」这条。
+
 ## 0.2.1 — 2026-12-12
 
 0.2.0 上线前审视的整改。两件实事：npm 那版之前装不上（入口是 `.ts`），包里也没带探针；外加清掉仓库里的主机名和个人账号。
