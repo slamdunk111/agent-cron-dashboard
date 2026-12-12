@@ -27,8 +27,9 @@
  */
 import { execFileSync } from 'node:child_process'
 import { isMain } from './is-main.mjs'
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -79,6 +80,69 @@ export function judgeGate({ installLog, dumpConfig, bootLog }) {
     if (everything.includes(needle)) problems.push(`logs contain "${needle}" — a clean machine would hit this`)
   }
   return { ok: problems.length === 0, problems }
+}
+
+/**
+ * Lines the macOS leg must print. Written by `scripts/gate-macos.sh`, which
+ * runs the whole cycle in a throwaway $HOME and only prints a marker once the
+ * thing it describes actually happened.
+ */
+export const REQUIRED_MAC = [
+  'mac install: rows=2',
+  'mac boot: storage-ok',
+  'mac boot: poll-ran',
+  'mac uninstall: rows=0 nm=0',
+  'mac residue: real-dsh-unchanged',
+]
+
+/**
+ * Pass/fail for the macOS leg, from its stdout. Same forbidden needles as the
+ * container leg, plus the markers above — a leg that never ran cannot pass by
+ * staying silent, which is exactly how the `/tmp` symlink bug hid.
+ * @param {{ log: string }} captured
+ * @returns {{ ok: boolean, problems: string[] }}
+ */
+export function judgeMacLeg({ log }) {
+  const problems = []
+  for (const needle of REQUIRED_MAC) {
+    if (!log.includes(needle)) problems.push(`macOS leg is missing "${needle}"`)
+  }
+  for (const needle of FORBIDDEN) {
+    if (log.includes(needle)) problems.push(`macOS leg contains "${needle}" — the install is broken there too`)
+  }
+  if (log.includes('mac FAIL:')) {
+    for (const line of log.split('\n').filter((one) => one.startsWith('mac FAIL:'))) problems.push(line)
+  }
+  return { ok: problems.length === 0, problems }
+}
+
+/**
+ * The macOS leg: push the tarballs and the toolset to a Mac over ssh, run
+ * `gate-macos.sh` there, read what it printed. Returns the log either way —
+ * the caller judges it, so a crash reads as a failed leg, not as "no result".
+ * @param {{ host: string, extraArgs: string[], tarballDir: string, log: (line: string) => void, bootSeconds?: number }} options
+ * @returns {string}
+ */
+export function runMacLeg({ host, extraArgs, tarballDir, log, bootSeconds }) {
+  const remote = '/tmp/acd-gate-mac'
+  const tarballs = existsSync(tarballDir)
+    ? readdirSync(tarballDir).filter((name) => name.endsWith('.tgz')).map((name) => resolve(tarballDir, name))
+    : []
+  if (tarballs.length === 0) throw new Error(`no tarballs in ${tarballDir}`)
+  ssh(host, extraArgs, `rm -rf ${remote}; mkdir -p ${remote}/pkgs ${remote}/tools; true`)
+  for (const tgz of tarballs) pushFile(host, extraArgs, tgz, `${remote}/pkgs/${basename(tgz)}`)
+  for (const tool of toolsetFor(resolve(root, 'scripts/bootstrap.mjs'))) pushFile(host, extraArgs, tool, `${remote}/tools/${basename(tool)}`)
+  log(`macOS leg on ${host}: ${String(tarballs.length)} tarball(s), boot ${String(bootSeconds ?? 45)}s`)
+  let output = ''
+  try {
+    output = ssh(host, extraArgs, `bash -s -- ${remote}/pkgs ${remote}/tools ${String(bootSeconds ?? 45)}`, readFileSync(resolve(root, 'scripts/gate-macos.sh')))
+  } catch (error) {
+    output = `${error instanceof Error ? error.message : String(error)}\n${String(error.stdout ?? '')}`
+  } finally {
+    ssh(host, extraArgs, `rm -rf ${remote}; true`)
+  }
+  for (const line of output.split('\n')) if (line.startsWith('mac ')) log(`  ${line}`)
+  return output
 }
 
 /** `npm pack` a materialised dir and return the tgz it wrote. */
@@ -175,9 +239,38 @@ export function runGate(options = {}) {
       if (options.keep === true) log(`container ${container} kept for poking`)
       return { ...verdict, installLog, dumpConfig, bootLog }
     }
-    log('')
     log('gate passed: install, profile, boot and poll all clean on a fresh container')
-    return { ...verdict, installLog, dumpConfig, bootLog }
+
+    const macHost = options.macHost ?? process.env.RELEASE_GATE_MAC_HOST
+    const requireMac = options.requireMac ?? process.env.RELEASE_GATE_REQUIRE_MAC === '1'
+    const problems = [...verdict.problems]
+    let macLog = ''
+    if (macHost !== undefined && macHost !== '') {
+      const staging = mkdtempSync(join(tmpdir(), 'acd-gate-'))
+      for (const tgz of tarballs) copyFileSync(tgz, join(staging, basename(tgz)))
+      try {
+        macLog = runMacLeg({ host: macHost, extraArgs, tarballDir: staging, log, bootSeconds: options.macBootSeconds ?? 45 })
+      } finally {
+        rmSync(staging, { recursive: true, force: true })
+      }
+      const mac = judgeMacLeg({ log: macLog })
+      problems.push(...mac.problems)
+      if (mac.ok) log('macOS leg passed: install, boot, uninstall and no residue in the real ~/.dsh')
+    } else if (requireMac) {
+      problems.push('this release requires the macOS leg but RELEASE_GATE_MAC_HOST is unset')
+    } else {
+      log('macOS leg SKIPPED: RELEASE_GATE_MAC_HOST unset (the container only proves Linux)')
+    }
+
+    if (problems.length > 0) {
+      log('')
+      log('GATE FAILED — do not publish:')
+      for (const problem of problems) log(`  - ${problem}`)
+      return { ok: false, problems, installLog, dumpConfig, bootLog, macLog }
+    }
+    log('')
+    log('gate passed: both legs — Linux container and macOS')
+    return { ok: true, problems, installLog, dumpConfig, bootLog, macLog }
   } finally {
     // Tarballs of an unreleased version should not sit around on the build host.
     if (options.keep !== true) ssh(host, extraArgs, `docker rm -f ${container} >/dev/null 2>&1; rm -rf /tmp/release-gate; true`)
@@ -187,7 +280,7 @@ export function runGate(options = {}) {
 function main() {
   const args = process.argv.slice(2)
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('usage: node scripts/release-gate.mjs [--dry-run] [--keep] [--host <ssh-host>] [--image <docker-image>] [--seconds <n>]')
+    console.log('usage: node scripts/release-gate.mjs [--dry-run] [--keep] [--host <ssh-host>] [--image <docker-image>] [--seconds <n>]\n         [--mac <ssh-host>] [--mac-seconds <n>] [--require-mac]')
     return
   }
   const readArg = (name) => {
@@ -198,13 +291,24 @@ function main() {
   const image = readArg('--image') ?? process.env.RELEASE_GATE_IMAGE ?? 'docker.m.daocloud.io/library/node:22-bookworm-slim'
   const dirs = [resolve(root, 'build/npm/agent-cron-dashboard'), resolve(root, 'build/npm/dsh-forge-gitcode')]
 
+  const macHost = readArg('--mac') ?? process.env.RELEASE_GATE_MAC_HOST
   if (args.includes('--dry-run')) {
     for (const dir of dirs) console.log(`would pack ${dir.slice(root.length + 1)} and install it on ${host} (${image})`)
     console.log('steps: docker run -> bootstrap --demo -> dsh --dump-config -> dsh web 60s -> judgeGate')
+    console.log(macHost === undefined ? 'macOS leg: skipped (no --mac / RELEASE_GATE_MAC_HOST)' : `macOS leg: ${macHost} — install, boot, uninstall, residue check`)
     return
   }
 
-  const verdict = runGate({ dirs, host, image, keep: args.includes('--keep'), bootSeconds: Number(readArg('--seconds') ?? '60') })
+  const verdict = runGate({
+    dirs,
+    host,
+    image,
+    keep: args.includes('--keep'),
+    bootSeconds: Number(readArg('--seconds') ?? '60'),
+    macHost,
+    requireMac: args.includes('--require-mac'),
+    macBootSeconds: Number(readArg('--mac-seconds') ?? '45'),
+  })
   process.exit(verdict.ok ? 0 : 1)
 }
 
