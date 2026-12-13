@@ -2,6 +2,10 @@
 
 All notable changes to this repository. The format follows Keep a Changelog, and versions use SemVer.
 
+## 未发布
+
+- **发布后回读别被 404 吓到**。0.2.3 发布时两个包其实都上去了，回读却在第一次 404 上直接报错退出，看着像发失败。npm 刚 publish 完要几分钟才查得到，现在改成轮询：最多 10 次、每次隔 30 秒，等待过程打印出来，真超时了再说。
+
 ## 0.2.3 — 2026-12-13
 
 又是只动文档的一版。0.2.2 的包能装，但 npm 页面上那份说明还是老的，有人装完发现页面全空，不知道缺什么。这次把依赖写进包内 README，跟着包走。
